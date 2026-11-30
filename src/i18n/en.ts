@@ -522,6 +522,7 @@ export const en = {
   "dash.noExplorePodsTitle": "No open forming pods right now",
   "dash.noExplorePodsDesc":
     "Be the first to start a new savings pool for your delivery fleet!",
+  "dash.noExplorePodsDescNoFleet": "Be the first to start a new savings pool!",
   "dash.createPodBtn": "Create Pod",
   "dash.swipeLeftToExplore": "Swipe left for Explore Pods →",
   "dash.swipeRightToMyPods": "← Swipe right for My Pods",
@@ -536,6 +537,7 @@ export const en = {
   "header.stripeTreasuryBalance": "Treasury Balance",
   "header.welcomeMatchPill": "Deposit Tier Welcome Match",
   "header.editProfile": "Edit Profile, Fleet & Role",
+  "header.editProfileNoFleet": "Edit Profile",
   "header.advertiserPortal": "Advertiser & Campaign Metrics",
   "header.mediaKit": "Advertise with Us",
   "header.returnToLanding": "Return to Landing Page",

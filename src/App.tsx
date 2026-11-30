@@ -542,7 +542,9 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser?.id]);
 
-  const syncUserWithBackend = async (user: User) => {
+  // Only send fields the client actually changed: echoing the whole record back
+  // can overwrite a newer server value (e.g. the fleet picked at sign-up).
+  const syncUserWithBackend = async (user: Partial<User>) => {
     try {
       const syncRes = await fetch('/api/users/sync', {
         method: 'POST',
@@ -591,7 +593,8 @@ export default function App() {
           }
           firestoreUser.accountAgeDays = calculateAccountAgeDays(firestoreUser.createdAt, firestoreUser.accountAgeDays);
           setCurrentUser(firestoreUser);
-          await syncUserWithBackend(firestoreUser);
+          // Server copy: nothing to write back, just refresh the member directory.
+          await syncUserWithBackend({});
         } else {
           // Fetch current user from backend
           const userRes = await fetch('/api/users/current').catch(() => null);
@@ -790,7 +793,7 @@ export default function App() {
               saveUserToFirestore(dbUser).catch(console.error);
             }
             setCurrentUser(dbUser);
-            syncUserWithBackend(dbUser).catch(console.error);
+            syncUserWithBackend(modified ? { avatarUrl: dbUser.avatarUrl } : {}).catch(console.error);
           } else {
             const resolvedName = fbUser.displayName || fbUser.phoneNumber || 'MutualPool Member';
             const userCreationTime = fbUser.metadata?.creationTime || new Date().toISOString();
@@ -824,7 +827,7 @@ export default function App() {
             };
             saveUserToFirestore(newUser).catch(console.error);
             setCurrentUser(newUser);
-            syncUserWithBackend(newUser).catch(console.error);
+            syncUserWithBackend({ displayName: newUser.displayName, avatarUrl: newUser.avatarUrl }).catch(console.error);
           }
         })().catch(console.error);
       }
@@ -973,6 +976,8 @@ export default function App() {
   const isAdmin = isAdminUser(activeUser);
   const isAdvertiser = isAdvertiserUser(activeUser);
   const isCourier = isCourierUser(activeUser);
+  // Brand Campaigns are for fleet couriers; members with no fleet ("Other") don't see them.
+  const showCampaigns = isAdvertiser || isAdmin || hasFleet(activeUser.platform);
 
   // Strictly synchronize and enforce activeTab permissions based on role
   useEffect(() => {
@@ -980,8 +985,10 @@ export default function App() {
       setActiveTab('campaigns');
     } else if (!isAdmin && activeTab === 'admin-ops') {
       setActiveTab(isAdvertiser ? 'campaigns' : 'my-pods');
+    } else if (!showCampaigns && activeTab === 'campaigns') {
+      setActiveTab('my-pods');
     }
-  }, [isAdvertiser, isAdmin, activeTab]);
+  }, [isAdvertiser, isAdmin, showCampaigns, activeTab]);
 
   const handleSwitchRole = async (newRole: UserRole) => {
     const isNewAdmin = newRole === 'Admin' || newRole === 'SUPER_ADMIN' || newRole === 'ADMIN';
@@ -2224,7 +2231,7 @@ export default function App() {
           )}
 
           {/* 4. AD CAMPAIGNS TAB (All Roles: Advertisers, Couriers, and Admins) */}
-          {activeTab === 'campaigns' && (
+          {showCampaigns && activeTab === 'campaigns' && (
             <div id="section-campaigns" data-section="campaigns" className="scroll-mt-24 sm:scroll-mt-28 min-h-[450px]">
               <CampaignsPage
                 currentUser={currentUser}

@@ -3,6 +3,7 @@ import { Pod, User, PodDetailTab } from '../types';
 import { PodCard } from './PodCard';
 import { PlusCircle, Layers, Users, ArrowRight, ArrowLeft } from 'lucide-react';
 import { useTranslation } from '../i18n';
+import { hasFleet } from '../lib/gigPlatform';
 
 interface SwipeablePodContainerProps {
   activeTab: 'my-pods' | 'explore-pods';
@@ -308,7 +309,7 @@ export const SwipeablePodContainer: React.FC<SwipeablePodContainerProps> = ({
                 <Users className="w-10 h-10 text-gray-400 mx-auto" />
                 <h4 className="text-base font-bold text-[#111827]">{t('dash.noExplorePodsTitle')}</h4>
                 <p className="text-xs text-[#6B7280] max-w-md mx-auto">
-                  {t('dash.noExplorePodsDesc')}
+                  {t(hasFleet(activeUser.platform) ? 'dash.noExplorePodsDesc' : 'dash.noExplorePodsDescNoFleet')}
                 </p>
                 <button
                   type="button"

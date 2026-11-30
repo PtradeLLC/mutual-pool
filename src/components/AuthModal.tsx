@@ -12,8 +12,9 @@ import {
 import { 
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword, 
-  signInWithPopup, 
-  RecaptchaVerifier, 
+  signInWithPopup,
+  getAdditionalUserInfo,
+  RecaptchaVerifier,
   signInWithPhoneNumber,
   ConfirmationResult,
   updateProfile,
@@ -127,9 +128,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     platform: GigPlatform = 'DoorDash',
     phoneNumber?: string,
     photoURL?: string | null,
-    traditionId?: string
+    traditionId?: string,
+    isNewAccount = false
   ): Promise<User> => {
     let existing = await getUserFromFirestore(uid);
+
+    // The server creates a default record (DoorDash) on the first signed-in
+    // request, so for a brand-new account save what the member picked at sign-up.
+    if (existing && isNewAccount) {
+      try {
+        const res = await fetch('/api/users/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ platform, ...(traditionId ? { traditionId } : {}) }),
+        });
+        const data = res.ok ? await res.json().catch(() => null) : null;
+        existing = data?.user ? (data.user as User) : { ...existing, platform, ...(traditionId ? { traditionId } : {}) };
+      } catch {
+        existing = { ...existing, platform, ...(traditionId ? { traditionId } : {}) };
+      }
+    }
     const resolvedName = displayName || (phoneNumber ? `Member ${phoneNumber.slice(-4)}` : 'MutualPool Member');
     const defaultAvatar = avatarUrlFor(resolvedName, photoURL);
 
@@ -228,7 +246,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           regPlatform,
           undefined,
           userCredential.user.photoURL,
-          regTraditionId || undefined
+          regTraditionId || undefined,
+          true
         );
         // The member ticked the agreement box: record the acceptance server-side.
         try {
@@ -339,7 +358,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           result.user.displayName,
           authPlatform,
           undefined,
-          result.user.photoURL
+          result.user.photoURL,
+          undefined,
+          getAdditionalUserInfo(result)?.isNewUser === true
         ).then(appUser => {
           onSelectUser(appUser);
         }).catch(console.error);
@@ -412,7 +433,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           null,
           `Driver ${phoneNumber.slice(-4)}`,
           authPlatform,
-          phoneNumber
+          phoneNumber,
+          undefined,
+          undefined,
+          getAdditionalUserInfo(userCredential)?.isNewUser === true
         ).then(appUser => {
           onSelectUser(appUser);
         }).catch(console.error);

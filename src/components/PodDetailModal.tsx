@@ -430,7 +430,8 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
   const handleLockPod = (forceEarly = false) => {
     // If the user is the creator and the partner campaign agreement hasn't been submitted/decided yet,
     // open the Partner Campaign Agreement modal first for First & Last Name signature and Opt-in / Opt-out!
-    if (isCreator && (!pod.campaignAgreement || pod.campaignAgreement.status === 'PENDING_SIGNATURE')) {
+    // Creators with no fleet ("Other") aren't offered brand campaigns, so they skip it.
+    if (isCreator && hasFleet(currentUser.platform) && (!pod.campaignAgreement || pod.campaignAgreement.status === 'PENDING_SIGNATURE')) {
       setShowCampaignAgreementModal(true);
       return;
     }
@@ -1305,8 +1306,8 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
             </div>
           )}
 
-          {/* Partner Ad Campaign Status Banner */}
-          {pod.campaignAgreement && (
+          {/* Partner Ad Campaign Status Banner (hidden for members with no fleet) */}
+          {pod.campaignAgreement && hasFleet(currentUser.platform) && (
             <div className={`p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs ${
               pod.campaignAgreement.optedIn
                 ? 'bg-gradient-to-r from-blue-50 via-indigo-50 to-blue-50 border-blue-200 text-blue-950'

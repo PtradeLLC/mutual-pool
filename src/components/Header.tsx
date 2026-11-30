@@ -105,6 +105,8 @@ export const Header: React.FC<HeaderProps> = ({
   const isAdmin = isAdminUser(currentUser);
   const isAdvertiser = isAdvertiserUser(currentUser);
   const isCourier = isCourierUser(currentUser);
+  // Brand Campaigns are for fleet couriers; members with no fleet ("Other") don't see them.
+  const showCampaigns = isAdvertiser || isAdmin || hasFleet(currentUser?.platform);
 
   // Horizontal sub-nav tabs scrolling state and ref
   const tabsContainerRef = useRef<HTMLDivElement>(null);
@@ -205,7 +207,7 @@ export const Header: React.FC<HeaderProps> = ({
         { id: 'my-pods', label: t('dash.myPods'), icon: Layers, description: 'Your savings circles & scheduled payouts', badge: myPods.length > 0 ? myPods.length : undefined },
         { id: 'explore-pods', label: t('dash.explorePods'), icon: Users, description: 'Find & join community savings pods' },
         { id: 'perks', label: t('dash.perks'), icon: Gift, description: 'Discounts, fuel, maintenance & health perks' },
-        { id: 'campaigns', label: t('dash.campaigns'), icon: Shirt, description: 'Courier apparel campaigns & brand payouts' },
+        ...(showCampaigns ? [{ id: 'campaigns' as const, label: t('dash.campaigns'), icon: Shirt, description: 'Courier apparel campaigns & brand payouts' }] : []),
         { id: 'audit-log', label: t('dash.auditLog'), icon: Activity, description: 'Immutable transparent audit ledger' },
         ...(isAdmin ? [{ id: 'admin-ops' as const, label: t('dash.adminOps'), icon: Lock, description: 'Platform administration & emergency operations' }] : []),
       ];
@@ -356,7 +358,7 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               onClick={openChat}
               className="relative p-2 rounded-lg bg-white hover:bg-gray-50 border border-[#DDE1E6] text-gray-700 hover:text-blue-600 transition-colors shadow-xs"
-              title="Fleet & Pod In-App Chat"
+              title={hasFleet(currentUser?.platform) ? 'Fleet & Pod In-App Chat' : 'Pod In-App Chat'}
               aria-label="Open In-App Chat"
             >
               <MessageSquare className="w-4 h-4" />
@@ -488,7 +490,7 @@ export const Header: React.FC<HeaderProps> = ({
                             alt={currentUser.displayName}
                             className="w-5 h-5 rounded-full object-cover"
                           />
-                          <span>{t('header.editProfile')}</span>
+                          <span>{t(hasFleet(currentUser.platform) ? 'header.editProfile' : 'header.editProfileNoFleet')}</span>
                         </div>
                         <Sparkles className="w-3.5 h-3.5" />
                       </button>
