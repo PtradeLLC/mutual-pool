@@ -9,7 +9,8 @@
 //
 // How a provider actually does this (straight to the recipient, or through an
 // FBO account and a payout after the debits clear) lives in its RailProvider.
-// No provider is registered yet: Astra is pending their written confirmation.
+// The provider is Astra (src/server/astraRail.ts), sandbox stage, pending
+// Astra's written confirmation of the member-to-member flow.
 //
 // Off unless a provider is registered and configured; in production it also
 // needs BANK_RAIL_ENABLED=true, so adding keys alone never switches the live app.

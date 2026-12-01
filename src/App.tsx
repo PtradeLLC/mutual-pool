@@ -88,6 +88,11 @@ interface BankPaymentsStatus {
   enabled: boolean;
   provider: string | null;
   ready: boolean;
+  connected?: boolean;
+  astraStatus?: string | null;
+  bankName?: string | null;
+  bankMask?: string | null;
+  needsReconnect?: boolean;
 }
 import { useTranslation } from './i18n';
 import { fetchWithExponentialBackoff } from './utils/apiRetry';
@@ -472,11 +477,32 @@ export default function App() {
       setBankPayments(null);
     }
   };
-  // The provider's setup flow (identity, bank link, debit authorization) is
-  // added with the provider; until then there is nothing to open.
-  const openPaymentSetup = () => {
-    toast.info('Bank payment setup is not available yet.', { title: 'Coming soon' });
+  // Setup happens on Astra's own pages (phone code, identity check, bank
+  // connection); Astra sends the member back to /?payments=<outcome>.
+  const openPaymentSetup = async () => {
+    try {
+      const res = await fetch('/api/payments/astra/connect', { method: 'POST', headers: { Accept: 'application/json' } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.url) throw new Error(data.message || 'Bank payment setup is not available right now.');
+      window.location.href = data.url;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Bank payment setup is not available right now.', { title: 'Bank payments' });
+    }
   };
+  // Back from Astra.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const outcome = params.get('payments');
+    if (!outcome) return;
+    params.delete('payments');
+    const rest = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
+    if (outcome === 'connected') toast.success('Your bank is connected for weekly contributions.', { title: 'Bank payments' });
+    else if (outcome === 'no_bank') toast.warning('You are verified, but no bank account was linked. Please connect your bank to take part in pods.', { title: 'Bank payments' });
+    else if (outcome === 'cancelled') toast.info('Bank setup was cancelled. You can finish it any time.', { title: 'Bank payments' });
+    else toast.error('We could not finish connecting your bank. Please try again.', { title: 'Bank payments' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     if (!currentUser || currentUser.id === 'usr_guest') { setBankPayments(null); return; }
     void refreshBankPayments();
@@ -1950,7 +1976,7 @@ export default function App() {
                       className="px-3.5 py-2 rounded-lg bg-white hover:bg-gray-50 text-[#111827] border border-[#DDE1E6] font-semibold text-xs transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
                     >
                       <Landmark className="w-4 h-4 text-[#005FB8]" />
-                      <span>Bank linked</span>
+                      <span>{bankPayments?.bankName ? `${bankPayments.bankName}${bankPayments.bankMask ? ` ••${bankPayments.bankMask}` : ''}` : 'Bank linked'}</span>
                     </button>
                   ) : (
                     <button
@@ -2078,7 +2104,7 @@ export default function App() {
                     onClick={openPaymentSetup}
                     className={`font-mono text-xs hover:underline inline-flex items-center gap-1 max-w-full ${bankPaymentsReady ? 'text-[#111827]' : 'text-amber-700 font-bold'}`}
                   >
-                    <span className="truncate">{bankPaymentsReady ? 'Bank linked' : 'Set up'}</span>
+                    <span className="truncate">{bankPaymentsReady ? (bankPayments?.bankName || 'Bank linked') : bankPayments?.needsReconnect ? 'Reconnect' : 'Set up'}</span>
                   </button>
                 ) : (
                 <button

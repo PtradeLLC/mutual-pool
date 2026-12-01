@@ -40,6 +40,9 @@ const serverEnv: NodeJS.ProcessEnv = {
   // Hero campaigns use fixed offline AI output in tests (src/server/heroAi.ts).
   HERO_AI_PROVIDER: 'stub',
   RESEND_API_KEY: '',
+  // Server tests run on the ledger: never call Astra (tests/astra.test.ts uses a fake).
+  ASTRA_API_KEY: '',
+  ASTRA_API_SECRET: '',
 };
 
 async function waitForHealth(timeoutMs = 90_000): Promise<void> {

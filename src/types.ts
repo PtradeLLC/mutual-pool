@@ -130,6 +130,8 @@ export interface User {
   accountRestriction?: AccountRestriction;
   // Bank account in the member's name at Column (see src/server/custody.ts).
   custody?: MemberCustody;
+  // Astra connection for bank payments (src/server/astraRail.ts). Tokens are encrypted.
+  astra?: AstraMemberState;
   // Earnings routed into the MutualPool account from outside (employer or gig platform direct
   // deposit). Keeps premium perks unlocked while deposits keep arriving.
   earningsDeposit?: EarningsDepositRecord;
@@ -575,6 +577,24 @@ export interface PremiumStatus {
 }
 
 // --- Bank payments (provider-neutral rail, src/server/bankRail.ts) ------------
+/** A member's Astra connection. Tokens are AES-GCM encrypted (never sent to the client). */
+export interface AstraMemberState {
+  astraUserId: string;
+  /** Astra user status: only 'approved' users can move money. */
+  status: 'approved' | 'pending' | 'retry' | 'document' | 'suspended' | 'rejected' | 'closed';
+  accessTokenEnc: string;
+  accessTokenExpiresAt: string;
+  refreshTokenEnc: string;
+  /** Refresh tokens last 10 days; renewed weekly and on every use. */
+  refreshTokenExpiresAt: string;
+  /** The member's linked bank account (Astra account id) used for debits and payouts. */
+  accountId?: string;
+  bankName?: string;
+  bankMask?: string;
+  connectedAt: string;
+  updatedAt: string;
+}
+
 export type RailTransferKind = 'CONTRIBUTION' | 'RESERVE_COVER';
 export type RailTransferStatus = 'pending' | 'processed' | 'failed' | 'cancelled';
 

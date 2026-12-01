@@ -125,6 +125,9 @@ import { SourceMapConsumer } from 'source-map-js';
 import { platformConfigured, signState, verifyState, authorizeUrl, exchangeAndReadProfile } from './src/server/creatorSocial';
 import { initRail, railCollections, railEnabled, railStatus, railReport, canContribute, canReceive, paymentsReady, reconcilePendingTransfers } from './src/server/bankRail';
 import { initBankPods, isBankPod, membersNotReady, startWeekContributions, finishWeek, handleFailedContribution } from './src/server/bankPods';
+import { setRailProvider, RailError } from './src/server/bankRail';
+import { astraProvider, initAstra, connectUrl as astraConnectUrl, completeConnect as completeAstraConnect, refreshMember as refreshAstraMember, refreshAllTokens as refreshAstraTokens, handleWebhook as handleAstraWebhook, memberView as astraMemberView, asRailError as astraRailError } from './src/server/astraRail';
+import { verifyWebhookSignature as verifyAstraSignature } from './src/services/astra';
 
 let geminiClient: GoogleGenAI | null = null;
 function getGeminiClient(): GoogleGenAI | null {
@@ -2376,6 +2379,10 @@ function checkIsAdmin(req: Request): boolean {
 
 export const app = express();
 app.set('trust proxy', 1);
+// Payment-provider tokens (encrypted at rest) never leave the server, whichever
+// route returns a user record.
+const SERVER_ONLY_FIELDS = new Set(['accessTokenEnc', 'refreshTokenEnc']);
+app.set('json replacer', (key: string, value: unknown) => (SERVER_ONLY_FIELDS.has(key) ? undefined : value));
 
 
 // Serverless & Standard Express socket / connection stabilizer
@@ -8626,20 +8633,91 @@ MutualPool`,
     }
   });
 
-  // --- Bank payments (src/server/bankRail.ts) ---------------------------------------
-  // Off until a provider is registered (and BANK_RAIL_ENABLED=true in production).
-  // Provider-specific setup and webhook routes are added with the provider.
+  // --- Bank payments (src/server/bankRail.ts; provider: src/server/astraRail.ts) ----
+  // Off until the provider is configured (and BANK_RAIL_ENABLED=true in production).
+  const paymentsOff = (res: Response) => res.status(404).json({ error: 'BANK_PAYMENTS_OFF', message: 'Bank payments are not available yet.' });
+  const paymentsFail = (res: Response, err: unknown) => {
+    const e = astraRailError(err);
+    if (e instanceof RailError) return res.status(e.status).json({ error: e.code, message: e.message });
+    console.error('[payments]', err);
+    return res.status(502).json({ error: 'PAYMENTS_UNAVAILABLE', message: 'Our payments partner is unavailable. Please try again shortly.' });
+  };
+
   app.get('/api/payments/status', (req: Request, res: Response) => {
     const user = getCurrentUser(req);
     if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
     if (!railEnabled()) return res.json({ ...railStatus(), ready: false });
     res.json({
       ...railStatus(),
+      ...astraMemberView(user),
       canContribute: canContribute(user),
       canReceive: canReceive(user),
       // Ready to create/join pods on bank payments.
       ready: paymentsReady(user),
     });
+  });
+
+  // Start (or redo) the member's Astra connection: returns Astra's sign-in URL.
+  app.post('/api/payments/astra/connect', (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    if (!railEnabled()) return paymentsOff(res);
+    if (restrictionFor(user)) return accountRestrictedResponse(res, user);
+    res.json({ url: astraConnectUrl(user, appUrl(), typeof req.body?.phone === 'string' ? req.body.phone : undefined) });
+  });
+
+  // Astra redirects the member's browser here. The signed state identifies them.
+  app.get('/api/payments/astra/callback', async (req: Request, res: Response) => {
+    const back = (outcome: string) => res.redirect(`${appUrl()}/?payments=${outcome}`);
+    if (!railEnabled()) return back('unavailable');
+    const code = getQueryValue(req, 'code');
+    const state = getQueryValue(req, 'state');
+    if (!code || !state) return back(getQueryValue(req, 'error') ? 'cancelled' : 'failed');
+    try {
+      const connectedUser = await completeAstraConnect(code, state, appUrl());
+      back(connectedUser.astra?.accountId ? 'connected' : 'no_bank');
+    } catch (err) {
+      console.error('[astra callback]', err instanceof Error ? err.message : err);
+      back('failed');
+    }
+  });
+
+  app.post('/api/payments/astra/refresh', async (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    if (!railEnabled()) return paymentsOff(res);
+    try {
+      await refreshAstraMember(user);
+      res.json({ ...railStatus(), ...astraMemberView(user), ready: paymentsReady(user) });
+    } catch (err) {
+      paymentsFail(res, err);
+    }
+  });
+
+  // Astra webhooks: transfer_created / transfer_updated (thin payload; we fetch the transfer).
+  app.post('/api/webhooks/astra', async (req: Request, res: Response) => {
+    if (!railEnabled()) return paymentsOff(res);
+    const rawBody: Buffer | undefined = (req as any).rawBody;
+    if (!rawBody || !verifyAstraSignature(rawBody, getHeaderValue(req, 'astra-verification'), process.env.ASTRA_API_SECRET)) {
+      return res.status(401).json({ error: 'BAD_SIGNATURE' });
+    }
+    let event: any;
+    try { event = JSON.parse(rawBody.toString('utf8')); } catch { return res.status(400).json({ error: 'BAD_JSON' }); }
+    try {
+      res.json({ received: true, note: await handleAstraWebhook(event) });
+    } catch (err) {
+      console.error('[astra webhook]', err instanceof Error ? err.message : err);
+      res.status(500).json({ error: 'WEBHOOK_FAILED' });
+    }
+  });
+
+  // Weekly: keep members' Astra refresh tokens (10-day life) alive.
+  app.post('/api/platform/schedule/astra-refresh-tokens', async (req: Request, res: Response) => {
+    const provided = getHeaderValue(req, 'x-cron-secret');
+    const cronOk = Boolean(process.env.CRON_SECRET) && provided === process.env.CRON_SECRET;
+    if (!cronOk && !checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN' });
+    if (!railEnabled()) return paymentsOff(res);
+    res.json({ success: true, ...(await refreshAstraTokens()) });
   });
 
   app.get('/api/admin/payments', (req: Request, res: Response) => {
@@ -8653,7 +8731,7 @@ MutualPool`,
     const provided = getHeaderValue(req, 'x-cron-secret');
     const cronOk = Boolean(process.env.CRON_SECRET) && provided === process.env.CRON_SECRET;
     if (!cronOk && !checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN' });
-    if (!railEnabled()) return res.status(404).json({ error: 'BANK_PAYMENTS_OFF', message: 'Bank payments are not available yet.' });
+    if (!railEnabled()) return paymentsOff(res);
     res.json({ success: true, ...(await reconcilePendingTransfers()) });
   });
 
@@ -13477,6 +13555,14 @@ function registerPersistentState(): void {
       try { addAuditLog(undefined, userId, userName, action as any, message, meta || {}); } catch (err) { console.warn('[bank rail audit]', err); }
     },
     onContributionFailed: record => handleFailedContribution(record, pods),
+  });
+  setRailProvider(astraProvider);
+  initAstra({
+    users: () => users,
+    persist: () => { saveUsersToDisk(); requestFlush(); },
+    audit: (userId, userName, action, message, meta) => {
+      try { addAuditLog(undefined, userId, userName, action as any, message, meta || {}); } catch (err) { console.warn('[astra audit]', err); }
+    },
   });
   initBankPods({
     users: () => users,
