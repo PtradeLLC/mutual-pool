@@ -37,7 +37,7 @@ interface CreatePodModalProps {
   // Opens the Add Funds modal (pre-filled with the shortfall) when the member's
   // balance cannot cover the first deposit. The form is saved as a draft first.
   onOpenAddFunds?: (amountUsd: number) => void;
-  // Bank payments (Dwolla): pods are free to create; weekly debits start when full.
+  // Bank payments: pods are free to create; weekly debits start when full.
   bankPayments?: { enabled: boolean; ready: boolean };
   onOpenPaymentSetup?: () => void;
   // "Start a new round" of a completed pod: fields are prefilled and the server

@@ -1,10 +1,10 @@
-// Weekly cycle for pods on the Dwolla rail (pod.paymentRail === 'DWOLLA').
+// Weekly cycle for pods on bank payments (pod.paymentRail === 'BANK').
 //
 // - Creating and joining is free. Once the pod is full and locked, the
 //   rotation decides who receives each week.
 // - Thursday: every member except that week's recipient is debited from their
-//   bank straight into the recipient's Dwolla Balance (deposit + 5% reserve
-//   fee; MutualPool keeps the reserve fee and the 10% platform fee). The
+//   bank for the recipient (deposit + 5% reserve fee; MutualPool keeps the
+//   reserve fee and the 10% platform fee) through src/server/bankRail.ts. The
 //   recipient's own share is not moved: each member skips paying once, in the
 //   week they receive, so it evens out across the pod.
 // - A contribution that fails (or can't be started) is covered by MutualPool's
@@ -14,16 +14,11 @@
 //   after the last week it is completed.
 // The Hardship Fund and the welcome match are paused for these pods.
 
-import type { Pod, PodMembership, User, DwollaTransferRecord } from '../types';
-import { canContribute, canReceive, createContribution, coverWithReserve, podTransfers } from './dwollaRail';
+import type { Pod, PodMembership, User, RailTransfer } from '../types';
+import { canReceive, createContribution, coverWithReserve, podTransfers, paymentsReady } from './bankRail';
 import { contributionAmounts } from '../lib/contributionFees';
 
-export const isDwollaPod = (pod?: Pod | null): boolean => Boolean(pod && pod.paymentRail === 'DWOLLA');
-
-/** Verified with Dwolla, bank linked and authorized, able to receive. */
-export function paymentsReady(user?: User | null): boolean {
-  return Boolean(user && canContribute(user) && canReceive(user));
-}
+export const isBankPod = (pod?: Pod | null): boolean => Boolean(pod && pod.paymentRail === 'BANK');
 
 export interface PodEngineDeps {
   users: () => User[];
@@ -34,9 +29,9 @@ export interface PodEngineDeps {
 }
 
 let deps: PodEngineDeps | null = null;
-export function initDwollaPods(d: PodEngineDeps): void { deps = d; }
+export function initBankPods(d: PodEngineDeps): void { deps = d; }
 function need(): PodEngineDeps {
-  if (!deps) throw new Error('dwollaPods not initialised');
+  if (!deps) throw new Error('bankPods not initialised');
   return deps;
 }
 
@@ -69,7 +64,7 @@ function markMissed(pod: Pod, member: PodMembership, week: number, reason: strin
   d.notify(member.userId, pod, `Week ${week} contribution missed`, `We couldn't collect your $${Number(pod.depositTier).toFixed(2)} contribution for "${pod.name}" (${reason}). MutualPool covered it so the pod keeps going. Please check your linked bank account.`);
 }
 
-async function coverMiss(pod: Pod, payerId: string, recipient: User, week: number, failed?: DwollaTransferRecord): Promise<boolean> {
+async function coverMiss(pod: Pod, payerId: string, recipient: User, week: number, failed?: RailTransfer): Promise<boolean> {
   try {
     await coverWithReserve({ recipient, payerUserId: payerId, podId: pod.id, cycleWeek: week, depositUsd: Number(pod.depositTier), failed });
     return true;
@@ -79,11 +74,11 @@ async function coverMiss(pod: Pod, payerId: string, recipient: User, week: numbe
   }
 }
 
-/** Thursday: start this week's contributions for every active Dwolla pod. */
+/** Thursday: start this week's contributions for every active bank-payments pod. */
 export async function startWeekContributions(pods: Pod[]): Promise<EngineResult> {
   const d = need();
   const out = empty();
-  for (const pod of pods.filter(p => p && p.status === 'ACTIVE' && isDwollaPod(p))) {
+  for (const pod of pods.filter(p => p && p.status === 'ACTIVE' && isBankPod(p))) {
     out.podsEvaluated += 1;
     const week = pod.currentCycleWeek || 1;
     const rec = weekRecipient(pod, week);
@@ -122,7 +117,7 @@ export async function startWeekContributions(pods: Pod[]): Promise<EngineResult>
 }
 
 /** A contribution failed after it started (ACH return): cover it and mark the member. */
-export async function handleFailedContribution(record: DwollaTransferRecord, pods: Pod[]): Promise<void> {
+export async function handleFailedContribution(record: RailTransfer, pods: Pod[]): Promise<void> {
   const pod = pods.find(p => p && p.id === record.podId);
   if (!pod || !record.payerUserId || !record.recipientUserId || !record.cycleWeek) return;
   const member = pod.members.find(m => m.userId === record.payerUserId);
@@ -132,11 +127,11 @@ export async function handleFailedContribution(record: DwollaTransferRecord, pod
   need().persist();
 }
 
-/** Friday: close the week for every active Dwolla pod and move on (or complete). */
+/** Friday: close the week for every active bank-payments pod and move on (or complete). */
 export async function finishWeek(pods: Pod[]): Promise<EngineResult> {
   const d = need();
   const out = empty();
-  for (const pod of pods.filter(p => p && p.status === 'ACTIVE' && isDwollaPod(p))) {
+  for (const pod of pods.filter(p => p && p.status === 'ACTIVE' && isBankPod(p))) {
     out.podsEvaluated += 1;
     const week = pod.currentCycleWeek || 1;
     const rec = weekRecipient(pod, week);
@@ -152,8 +147,8 @@ export async function finishWeek(pods: Pod[]): Promise<EngineResult> {
     rec.hasReceivedPayout = true;
     rec.payoutCycleWeek = week;
     out.transfers += weekTransfers.length;
-    d.audit(pod.id, rec.userId, rec.displayName, 'PAYOUT_COMPLETED', `Week ${week} payout to ${rec.displayName}: ${weekTransfers.length} of ${contributors} contributions sent to their Dwolla balance (about $${expectedNet.toFixed(2)} after fees, as transfers clear).`, { cycleWeek: week });
-    d.notify(rec.userId, pod, 'Your payout is on the way', `Your week ${week} payout from "${pod.name}" (about $${expectedNet.toFixed(2)}) is arriving in your MutualPool balance as the bank transfers clear, usually within a few business days.`);
+    d.audit(pod.id, rec.userId, rec.displayName, 'PAYOUT_COMPLETED', `Week ${week} payout to ${rec.displayName}: ${weekTransfers.length} of ${contributors} contributions sent (about $${expectedNet.toFixed(2)} after fees, as transfers clear).`, { cycleWeek: week });
+    d.notify(rec.userId, pod, 'Your payout is on the way', `Your week ${week} payout from "${pod.name}" (about $${expectedNet.toFixed(2)}) is on its way as the bank transfers clear, usually within a few business days.`);
     const total = pod.totalCycles || pod.members.length;
     if (week >= total) {
       pod.status = 'COMPLETED';

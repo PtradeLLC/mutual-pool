@@ -123,9 +123,8 @@ import {
 import type { AppErrorGroup, UserJourney, TelemetryDay } from './src/server/telemetry';
 import { SourceMapConsumer } from 'source-map-js';
 import { platformConfigured, signState, verifyState, authorizeUrl, exchangeAndReadProfile } from './src/server/creatorSocial';
-import { initRail, railCollections, railEnabled, railStatus, railReport, validateEnrollInput, enrollMember, refreshMember, startDebitAuthorization, linkBank, createWithdrawal, canContribute, canReceive, reconcilePendingTransfers, handleWebhookEvent as handleDwollaEvent, RailError } from './src/server/dwollaRail';
-import { verifyWebhookSignature as verifyDwollaSignature, getBalance as getDwollaBalance } from './src/services/dwolla';
-import { initDwollaPods, isDwollaPod, paymentsReady, membersNotReady, startWeekContributions, finishWeek, handleFailedContribution } from './src/server/dwollaPods';
+import { initRail, railCollections, railEnabled, railStatus, railReport, canContribute, canReceive, paymentsReady, reconcilePendingTransfers } from './src/server/bankRail';
+import { initBankPods, isBankPod, membersNotReady, startWeekContributions, finishWeek, handleFailedContribution } from './src/server/bankPods';
 
 let geminiClient: GoogleGenAI | null = null;
 function getGeminiClient(): GoogleGenAI | null {
@@ -3576,14 +3575,14 @@ app.get(['/api/health', '/health'], (req, res) => {
         message: 'You must complete Stripe Identity KYC verification before creating a mutual savings pod.'
       });
     }
-    // Dwolla rail: creating is free; weekly debits start once the pod is full.
-    // The member needs a verified Dwolla account and an authorized bank instead
-    // of a Stripe debit mandate and a balance.
-    const onDwolla = railEnabled();
-    if (onDwolla && !paymentsReady(users.find(u => u.id === user.id) || user)) {
+    // Bank payments: creating is free; weekly debits start once the pod is full.
+    // The member needs verified bank payments instead of a Stripe debit mandate
+    // and a balance.
+    const onBankRail = railEnabled();
+    if (onBankRail && !paymentsReady(users.find(u => u.id === user.id) || user)) {
       return res.status(400).json({ error: 'PAYMENTS_SETUP_REQUIRED', message: 'Set up bank payments (verify your details and link your bank) before creating a pod.' });
     }
-    if (!onDwolla && DEBIT_MANDATE_REQUIRED && !hasActiveDebitMandate(user)) {
+    if (!onBankRail && DEBIT_MANDATE_REQUIRED && !hasActiveDebitMandate(user)) {
       return debitMandateRequiredResponse(res);
     }
     if (user.riskHold) return riskHoldResponse(res, user);
@@ -3635,14 +3634,14 @@ app.get(['/api/health', '/health'], (req, res) => {
     const creatorIdentityKeys = getIdentityKeys(creatorUser || user);
     const identityAlreadyMatched = creatorIdentityKeys.some(key => welcomeMatchGrants.some(g => g.identityKey === key));
     const isEligibleForWelcomeMatch = isKycVerified && !creatorUser?.welcomeMatchReceived && creatorIdentityKeys.length > 0 && !identityAlreadyMatched;
-    // The welcome match is paused on the Dwolla rail.
-    const welcomeMatchAmount = !onDwolla && isEligibleForWelcomeMatch ? baseDepositAmount : 0;
+    // The welcome match is paused on bank payments.
+    const welcomeMatchAmount = !onBankRail && isEligibleForWelcomeMatch ? baseDepositAmount : 0;
 
     // Ledger rail: charge the creator's first deposit from their Treasury
     // balance (the welcome match goes only to the pod's contingency buffer).
-    // Dwolla rail: nothing is charged until the pod is full and running.
+    // Bank payments: nothing is charged until the pod is full and running.
     if (!creatorUser) return res.status(404).json({ error: 'USER_NOT_FOUND', message: 'Your account could not be found. Please sign in again.' });
-    if (!onDwolla && !debitLedger(creatorUser, totalChargedAmount)) {
+    if (!onBankRail && !debitLedger(creatorUser, totalChargedAmount)) {
       return insufficientFunds(res, totalChargedAmount, creatorUser);
     }
     if (welcomeMatchAmount > 0) {
@@ -3665,7 +3664,7 @@ app.get(['/api/health', '/health'], (req, res) => {
     }
 
     const creatorMemberId = `pm_${Date.now()}_1`;
-    if (!onDwolla) {
+    if (!onBankRail) {
       mv(MEMBER(creatorUser.id), POD(podId), baseDepositAmount, 'DEPOSIT', 'Week 1 deposit (pod created)', { podId, userId: creatorUser.id, cycleWeek: 1 });
       mv(MEMBER(creatorUser.id), POD(podId), platformFee, 'BUFFER_CONTRIBUTION', 'Week 1 contingency buffer contribution (5% of deposit)', { podId, userId: creatorUser.id, cycleWeek: 1 });
       if (welcomeMatchAmount > 0) mv(PLATFORM('operating'), POD(podId), welcomeMatchAmount, 'WELCOME_MATCH', 'Welcome match into the pod buffer', { podId, userId: creatorUser.id });
@@ -3708,13 +3707,13 @@ app.get(['/api/health', '/health'], (req, res) => {
       creatorName: user.displayName,
       createdAt: new Date().toISOString(),
       weeklyPoolTarget: Number(sizeTier) * Number(depositTier),
-      currentWeeklyCollected: onDwolla ? 0 : baseDepositAmount,
-      ...(onDwolla ? { paymentRail: 'DWOLLA' as const } : {}),
+      currentWeeklyCollected: onBankRail ? 0 : baseDepositAmount,
+      ...(onBankRail ? { paymentRail: 'BANK' as const } : {}),
       welcomeMatchGranted: welcomeMatchAmount > 0,
       welcomeMatchAmountUsd: welcomeMatchAmount,
-      contingencyBufferUsd: onDwolla ? 0 : roundCents(welcomeMatchAmount + platformFee),
+      contingencyBufferUsd: onBankRail ? 0 : roundCents(welcomeMatchAmount + platformFee),
       contingencyBufferInitialUsd: welcomeMatchAmount,
-      feeBufferContributedUsd: onDwolla ? 0 : platformFee,
+      feeBufferContributedUsd: onBankRail ? 0 : platformFee,
       feeBufferRefundedUsd: 0,
       stewardshipMode: 'CREATOR_MANAGED',
       managedBy: 'CREATOR',
@@ -3753,10 +3752,10 @@ app.get(['/api/health', '/health'], (req, res) => {
       user.id,
       user.displayName,
       'POD_CREATED',
-      onDwolla
+      onBankRail
         ? `Created new ${newPod.podType === 'TRUSTED_CIRCLE' ? '🔒 Trusted Circle' : '🌐 Open'} pod "${newPod.name}" (${newPod.sizeTier} members @ $${newPod.depositTier}/wk) on bank payments. Nothing charged now: weekly contributions ($${baseDepositAmount.toFixed(2)} + $${platformFee.toFixed(2)} reserve fee) start once the pod is full. Activation Policy: ${policyLabel}. Invite Code: ${newPod.inviteCode}.`
         : `Created new ${newPod.podType === 'TRUSTED_CIRCLE' ? '🔒 Trusted Circle' : '🌐 Open'} pod "${newPod.name}" (${newPod.sizeTier} members @ $${newPod.depositTier}/wk). Initial pool deposit charged: $${baseDepositAmount.toFixed(2)} deposit + $${platformFee.toFixed(2)} (5% platform fee) = $${totalChargedAmount.toFixed(2)} total. Activation Policy: ${policyLabel}. Invite Code: ${newPod.inviteCode}. Holding Account ${newPod.holdingFinAccountId} initialized.`,
-      { baseDepositAmount, platformFee, totalChargedAmount: onDwolla ? 0 : totalChargedAmount, sizeTier, depositTier, paymentRail: onDwolla ? 'DWOLLA' : 'LEDGER' }
+      { baseDepositAmount, platformFee, totalChargedAmount: onBankRail ? 0 : totalChargedAmount, sizeTier, depositTier, paymentRail: onBankRail ? 'BANK' : 'LEDGER' }
     );
 
     if (welcomeMatchAmount > 0) {
@@ -3931,16 +3930,16 @@ app.get(['/api/health', '/health'], (req, res) => {
           message: `Your account is currently on hold due to a Financial Hardship Fund disbursed on your behalf ($${user.hardshipOwedUsd?.toFixed(2) || '0.00'} owed). Please pay off your hardship balance (deposit + 7% service fee) to reactivate your account and participate in pools.`
         });
       }
-      // Dwolla-rail pods are free to join; the member needs bank payments set up
-      // (verified Dwolla account + authorized bank) instead of a Stripe mandate.
-      const joinOnDwolla = isDwollaPod(pod);
-      if (joinOnDwolla && !railEnabled()) {
-        return res.status(503).json({ error: 'DWOLLA_DISABLED', message: 'Bank payments are temporarily unavailable. Please try again later.' });
+      // Bank-payments pods are free to join; the member needs bank payments set
+      // up (verified, bank linked and debits authorized) instead of a Stripe mandate.
+      const joinOnBankRail = isBankPod(pod);
+      if (joinOnBankRail && !railEnabled()) {
+        return res.status(503).json({ error: 'BANK_PAYMENTS_OFF', message: 'Bank payments are temporarily unavailable. Please try again later.' });
       }
-      if (joinOnDwolla && !paymentsReady(users.find(u => u.id === user.id) || user)) {
+      if (joinOnBankRail && !paymentsReady(users.find(u => u.id === user.id) || user)) {
         return res.status(400).json({ error: 'PAYMENTS_SETUP_REQUIRED', message: 'Set up bank payments (verify your details and link your bank) before joining this pod.' });
       }
-      if (!joinOnDwolla && DEBIT_MANDATE_REQUIRED && !hasActiveDebitMandate(user)) {
+      if (!joinOnBankRail && DEBIT_MANDATE_REQUIRED && !hasActiveDebitMandate(user)) {
         return debitMandateRequiredResponse(res);
       }
       if (user.riskHold) return riskHoldResponse(res, user);
@@ -4020,12 +4019,12 @@ app.get(['/api/health', '/health'], (req, res) => {
       }
 
       // Ledger rail: charge the first deposit + 5% platform fee before adding the
-      // member. Dwolla rail: joining is free; weekly debits start when it's full.
+      // member. Bank payments: joining is free; weekly debits start when it's full.
       const baseDepositAmount = pod.depositTier || 20;
       const platformFee = Math.round(baseDepositAmount * FEES.depositFeeRate * 100) / 100;
       const totalChargedAmount = baseDepositAmount + platformFee;
       const targetUser = users.find(u => u && u.id === user.id) || user;
-      if (!joinOnDwolla) {
+      if (!joinOnBankRail) {
         if (!debitLedger(targetUser, totalChargedAmount)) {
           return insufficientFunds(res, totalChargedAmount, targetUser);
         }
@@ -4055,7 +4054,7 @@ app.get(['/api/health', '/health'], (req, res) => {
       pod.memberCount = pod.members.length;
 
       // Record completed deposit for joining member (ledger rail only)
-      if (!joinOnDwolla) {
+      if (!joinOnBankRail) {
       const joinDeposit: Deposit = {
         id: newLedgerId('dep_join'),
         membershipId: newMember.id,
@@ -4090,8 +4089,8 @@ app.get(['/api/health', '/health'], (req, res) => {
           pod.id,
           user.id,
           user.displayName || 'Verified Member',
-          joinOnDwolla ? 'MEMBER_JOINED' as any : 'DEPOSIT_COMPLETED',
-          joinOnDwolla
+          joinOnBankRail ? 'MEMBER_JOINED' as any : 'DEPOSIT_COMPLETED',
+          joinOnBankRail
             ? `Joined pod "${pod.name}"${inviterDisplayName ? ` (Invited by ${inviterDisplayName})` : ''} on bank payments. Nothing charged now: weekly contributions start once the pod is full.`
             : `Joined pod "${pod.name}"${inviterDisplayName ? ` (Invited by ${inviterDisplayName})` : ''} and deposited $${baseDepositAmount.toFixed(2)} into Treasury holding account ${pod.holdingFinAccountId} for Week ${pod.currentCycleWeek || 1} cycle ($${platformFee.toFixed(2)} 5% platform fee, $${totalChargedAmount.toFixed(2)} total charged).`,
           { baseDepositAmount, platformFee, totalChargedAmount, cycleWeek: pod.currentCycleWeek || 1 }
@@ -4104,7 +4103,7 @@ app.get(['/api/health', '/health'], (req, res) => {
         ...pod,
         pod,
         user: targetUser,
-        charged: joinOnDwolla
+        charged: joinOnBankRail
           ? { baseDepositAmount: 0, platformFee: 0, totalChargedAmount: 0 }
           : { baseDepositAmount, platformFee, totalChargedAmount },
       });
@@ -4210,8 +4209,8 @@ app.get(['/api/health', '/health'], (req, res) => {
       });
     }
 
-    // Dwolla rail: every member must be able to pay and receive before week 1.
-    if (isDwollaPod(pod)) {
+    // Bank payments: every member must be able to pay and receive before week 1.
+    if (isBankPod(pod)) {
       const notReady = membersNotReady(pod);
       if (notReady.length > 0) {
         return res.status(400).json({
@@ -4824,13 +4823,13 @@ app.get(['/api/health', '/health'], (req, res) => {
     let totalVolumeUsd = 0;
     let failedCount = 0;
 
-    // Dwolla-rail pods run through src/server/dwollaPods.ts instead.
-    let activePods = pods.filter(p => p && p.status === 'ACTIVE' && !isDwollaPod(p));
+    // Bank-payments pods run through src/server/bankPods.ts instead.
+    let activePods = pods.filter(p => p && p.status === 'ACTIVE' && !isBankPod(p));
 
     // DEMO_MODE only: auto-activate a pod so the sweep can be exercised locally.
     if (DEMO_MODE && activePods.length === 0) {
-      const candidatePod = pods.find(p => p && !isDwollaPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 2) ||
-                           pods.find(p => p && !isDwollaPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 1);
+      const candidatePod = pods.find(p => p && !isBankPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 2) ||
+                           pods.find(p => p && !isBankPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 1);
       if (candidatePod) {
         candidatePod.status = 'ACTIVE';
         candidatePod.currentCycleWeek = 1;
@@ -5064,13 +5063,13 @@ app.get(['/api/health', '/health'], (req, res) => {
     let totalVolumeUsd = 0;
     let failedCount = 0;
 
-    // Dwolla-rail pods run through src/server/dwollaPods.ts instead.
-    let activePods = pods.filter(p => p && p.status === 'ACTIVE' && !isDwollaPod(p));
+    // Bank-payments pods run through src/server/bankPods.ts instead.
+    let activePods = pods.filter(p => p && p.status === 'ACTIVE' && !isBankPod(p));
 
     // DEMO_MODE only: auto-activate a funded pod so the sweep can be exercised locally.
     if (DEMO_MODE && activePods.length === 0) {
-      const candidatePod = pods.find(p => p && !isDwollaPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 2) ||
-                           pods.find(p => p && !isDwollaPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 1);
+      const candidatePod = pods.find(p => p && !isBankPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 2) ||
+                           pods.find(p => p && !isBankPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 1);
       if (candidatePod) {
         candidatePod.status = 'ACTIVE';
         candidatePod.currentCycleWeek = 1;
@@ -5329,8 +5328,8 @@ app.get(['/api/health', '/health'], (req, res) => {
     }
     try {
       const result = type === 'THURSDAY_DEPOSITS' ? await executeThursdayDepositSweep() : await executeFridayPayoutSweep();
-      // Dwolla-rail pods: Thursday starts the bank debits, Friday closes the week.
-      if (railEnabled() && pods.some(p => p && p.status === 'ACTIVE' && isDwollaPod(p))) {
+      // Bank-payments pods: Thursday starts the bank debits, Friday closes the week.
+      if (railEnabled() && pods.some(p => p && p.status === 'ACTIVE' && isBankPod(p))) {
         const dw = type === 'THURSDAY_DEPOSITS' ? await startWeekContributions(pods) : await finishWeek(pods);
         result.activePodsEvaluated += dw.podsEvaluated;
         result.totalTransactionsCount += dw.transfers;
@@ -6332,9 +6331,9 @@ Return ONLY a valid JSON object in this exact schema:
     if (!pod) {
       return res.status(404).json({ error: 'Pod not found' });
     }
-    // Paused for pods on bank payments (Dwolla): a missed week is covered by
+    // Paused for pods on bank payments: a missed week is covered by
     // MutualPool's reserve instead.
-    if (isDwollaPod(pod)) {
+    if (isBankPod(pod)) {
       return res.status(409).json({ error: 'HARDSHIP_PAUSED', message: 'The Hardship Fund is paused for pods on bank payments. If you miss a week, MutualPool’s reserve covers your pod and you can catch up later.' });
     }
 
@@ -8627,152 +8626,34 @@ MutualPool`,
     }
   });
 
-  // --- Dwolla payment rail (src/server/dwollaRail.ts) -----------------------------
-  // Off unless Dwolla keys are set (and DWOLLA_ENABLED=true in production).
-  const dwollaOff = (res: Response) => res.status(404).json({ error: 'DWOLLA_DISABLED', message: 'Bank payments are not available yet.' });
-  const railFail = (res: Response, err: unknown) => {
-    if (err instanceof RailError) return res.status(err.status).json({ error: err.code, message: err.message });
-    console.error('[dwolla]', err);
-    return res.status(502).json({ error: 'DWOLLA_UNAVAILABLE', message: 'Our payments partner is unavailable. Please try again shortly.' });
-  };
-  const dwollaView = (user: User) => ({
-    ...railStatus(),
-    customerStatus: user.dwolla?.customerStatus || null,
-    bankStatus: user.dwolla?.bankStatus || null,
-    bankName: user.dwolla?.bankName || null,
-    canContribute: canContribute(user),
-    canReceive: canReceive(user),
-    // Ready to create/join pods on bank payments.
-    ready: paymentsReady(user),
-  });
-
-  app.get('/api/dwolla/status', (req: Request, res: Response) => {
+  // --- Bank payments (src/server/bankRail.ts) ---------------------------------------
+  // Off until a provider is registered (and BANK_RAIL_ENABLED=true in production).
+  // Provider-specific setup and webhook routes are added with the provider.
+  app.get('/api/payments/status', (req: Request, res: Response) => {
     const user = getCurrentUser(req);
     if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
-    if (!railEnabled()) return res.json({ ...railStatus(), customerStatus: null });
-    res.json(dwollaView(user));
+    if (!railEnabled()) return res.json({ ...railStatus(), ready: false });
+    res.json({
+      ...railStatus(),
+      canContribute: canContribute(user),
+      canReceive: canReceive(user),
+      // Ready to create/join pods on bank payments.
+      ready: paymentsReady(user),
+    });
   });
 
-  // Create the member's Dwolla customer. The SSN last four go to Dwolla only.
-  app.post('/api/dwolla/customer', async (req: Request, res: Response) => {
-    const user = getCurrentUser(req);
-    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
-    if (!railEnabled()) return dwollaOff(res);
-    if (restrictionFor(user)) return accountRestrictedResponse(res, user);
-    const parsed = validateEnrollInput(req.body);
-    if (parsed.ok === false) return res.status(400).json({ error: 'INVALID_INPUT', message: parsed.message });
-    try {
-      await enrollMember(user, parsed.value);
-      res.json(dwollaView(user));
-    } catch (err) {
-      railFail(res, err);
-    }
-  });
-
-  app.post('/api/dwolla/refresh', async (req: Request, res: Response) => {
-    const user = getCurrentUser(req);
-    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
-    if (!railEnabled()) return dwollaOff(res);
-    try {
-      await refreshMember(user);
-      res.json(dwollaView(user));
-    } catch (err) {
-      railFail(res, err);
-    }
-  });
-
-  // Step 1 of linking a bank: get the debit authorization text to show.
-  app.post('/api/dwolla/authorization', async (req: Request, res: Response) => {
-    const user = getCurrentUser(req);
-    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
-    if (!railEnabled()) return dwollaOff(res);
-    try {
-      const auth = await startDebitAuthorization(user);
-      res.json({ authorizationId: auth.id, bodyText: auth.bodyText, buttonText: auth.buttonText });
-    } catch (err) {
-      railFail(res, err);
-    }
-  });
-
-  // Step 2: link the bank; this is the member accepting the authorization.
-  app.post('/api/dwolla/bank', async (req: Request, res: Response) => {
-    const user = getCurrentUser(req);
-    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
-    if (!railEnabled()) return dwollaOff(res);
-    if (restrictionFor(user)) return accountRestrictedResponse(res, user);
-    const b = req.body || {};
-    try {
-      await linkBank(user, {
-        authorizationId: String(b.authorizationId || ''),
-        plaidToken: typeof b.plaidToken === 'string' ? b.plaidToken : undefined,
-        routingNumber: typeof b.routingNumber === 'string' ? b.routingNumber.replace(/\D/g, '') : undefined,
-        accountNumber: typeof b.accountNumber === 'string' ? b.accountNumber.replace(/\D/g, '') : undefined,
-        bankAccountType: b.bankAccountType === 'savings' ? 'savings' : 'checking',
-        name: typeof b.name === 'string' ? b.name : undefined,
-      }, { ip: req.ip, userAgent: String(req.headers['user-agent'] || '') });
-      res.json(dwollaView(user));
-    } catch (err) {
-      railFail(res, err);
-    }
-  });
-
-  app.get('/api/dwolla/balance', async (req: Request, res: Response) => {
-    const user = getCurrentUser(req);
-    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
-    if (!railEnabled()) return dwollaOff(res);
-    if (!user.dwolla?.balanceFundingSourceUrl) return res.json({ availableUsd: 0, totalUsd: 0 });
-    try {
-      res.json(await getDwollaBalance(user.dwolla.balanceFundingSourceUrl));
-    } catch (err) {
-      railFail(res, err);
-    }
-  });
-
-  app.post('/api/dwolla/withdraw', async (req: Request, res: Response) => {
-    const user = getCurrentUser(req);
-    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
-    if (!railEnabled()) return dwollaOff(res);
-    if (restrictionFor(user)) return accountRestrictedResponse(res, user);
-    try {
-      const record = await createWithdrawal(user, Number(req.body?.amountUsd), req.body?.sameDay === true);
-      res.json({ transfer: { id: record.id, status: record.status, amountUsd: record.amountUsd } });
-    } catch (err) {
-      railFail(res, err);
-    }
-  });
-
-  // Dwolla webhooks: customer verification, bank status, transfer results.
-  app.post('/api/webhooks/dwolla', async (req: Request, res: Response) => {
-    if (!railEnabled()) return dwollaOff(res);
-    const rawBody: Buffer | undefined = (req as any).rawBody;
-    const signature = getHeaderValue(req, 'x-request-signature-sha-256');
-    if (!rawBody || !verifyDwollaSignature(rawBody, signature, process.env.DWOLLA_WEBHOOK_SECRET)) {
-      return res.status(401).json({ error: 'BAD_SIGNATURE' });
-    }
-    let event: any;
-    try { event = JSON.parse(rawBody.toString('utf8')); } catch { return res.status(400).json({ error: 'BAD_JSON' }); }
-    try {
-      const result = await handleDwollaEvent(event);
-      res.json({ received: true, ...result });
-    } catch (err) {
-      console.error('[dwolla webhook]', err);
-      // A 5xx makes Dwolla retry the delivery later.
-      res.status(500).json({ error: 'WEBHOOK_FAILED' });
-    }
-  });
-
-  app.get('/api/admin/dwolla', (req: Request, res: Response) => {
+  app.get('/api/admin/payments', (req: Request, res: Response) => {
     const admin = getCurrentUser(req);
     if (!admin || !checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
     res.json(railReport());
   });
 
-  // Re-check pending transfers with Dwolla (fallback if a webhook was missed).
-  app.post('/api/platform/schedule/dwolla-reconcile', async (req: Request, res: Response) => {
+  // Re-check pending transfers with the provider (fallback if a webhook was missed).
+  app.post('/api/platform/schedule/payments-reconcile', async (req: Request, res: Response) => {
     const provided = getHeaderValue(req, 'x-cron-secret');
     const cronOk = Boolean(process.env.CRON_SECRET) && provided === process.env.CRON_SECRET;
     if (!cronOk && !checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN' });
-    if (!railEnabled()) return dwollaOff(res);
+    if (!railEnabled()) return res.status(404).json({ error: 'BANK_PAYMENTS_OFF', message: 'Bank payments are not available yet.' });
     res.json({ success: true, ...(await reconcilePendingTransfers()) });
   });
 
@@ -10497,7 +10378,7 @@ function startHostedPodIfReady(pod: Pod): boolean {
   if (!isHostedPod(pod) || pod.status !== 'FORMING') return false;
   if (pod.members.length < 2 || pod.members.length < pod.sizeTier) return false;
   if (pod.members.some(m => !m.agreementSignedAt)) return false;
-  if (isDwollaPod(pod) && membersNotReady(pod).length > 0) return false;
+  if (isBankPod(pod) && membersNotReady(pod).length > 0) return false;
   const locked = lockPodRotation(pod);
   if (locked.ok === false) {
     if (!hostedStartAlerted.has(pod.id)) {
@@ -13578,10 +13459,8 @@ function registerPersistentState(): void {
     deposits = docs.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
   } });
   registerCollection({ collection: 'redemptions', get: () => redemptions, set: docs => { redemptions = docs; } });
-  // Dwolla payment rail: debit authorizations are kept 2+ years (never pruned).
-  registerCollection({ collection: 'debitAuthorizations', get: railCollections.authorizations.get, set: railCollections.authorizations.set });
-  registerCollection({ collection: 'dwollaTransfers', get: railCollections.transfers.get, set: railCollections.transfers.set });
-  registerCollection({ collection: 'dwollaWebhookEvents', get: railCollections.events.get, set: railCollections.events.set });
+  // Bank payments: weekly contribution and reserve-cover transfers.
+  registerCollection({ collection: 'railTransfers', get: railCollections.transfers.get, set: railCollections.transfers.set });
   registerCollection({ collection: 'processedPayments', get: () => processedPayments, set: docs => { processedPayments = docs; } });
   registerCollection({ collection: 'withdrawals', get: () => withdrawals, set: docs => { withdrawals = docs; } });
   registerCollection({ collection: 'welcomeMatchGrants', get: () => welcomeMatchGrants, set: docs => { welcomeMatchGrants = docs; } });
@@ -13595,17 +13474,17 @@ function registerPersistentState(): void {
     users: () => users,
     persist: () => { saveUsersToDisk(); requestFlush(); },
     audit: (userId, userName, action, message, meta) => {
-      try { addAuditLog(undefined, userId, userName, action as any, message, meta || {}); } catch (err) { console.warn('[dwolla audit]', err); }
+      try { addAuditLog(undefined, userId, userName, action as any, message, meta || {}); } catch (err) { console.warn('[bank rail audit]', err); }
     },
     onContributionFailed: record => handleFailedContribution(record, pods),
   });
-  initDwollaPods({
+  initBankPods({
     users: () => users,
     audit: (podId, userId, userName, action, message, meta) => {
-      try { addAuditLog(podId, userId, userName, action as any, message, meta || {}); } catch (err) { console.warn('[dwolla pods audit]', err); }
+      try { addAuditLog(podId, userId, userName, action as any, message, meta || {}); } catch (err) { console.warn('[bank pods audit]', err); }
     },
     notify: (userId, pod, title, message) => {
-      try { createNotification({ userId, type: 'STATUS_CHANGE', title, message, podId: pod.id, podName: pod.name }); } catch (err) { console.warn('[dwolla pods notify]', err); }
+      try { createNotification({ userId, type: 'STATUS_CHANGE', title, message, podId: pod.id, podName: pod.name }); } catch (err) { console.warn('[bank pods notify]', err); }
     },
     onCompleted: pod => onPodCompleted(pod),
     persist: () => { savePodsToDisk(); saveUsersToDisk(); requestFlush(); },

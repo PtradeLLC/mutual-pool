@@ -77,13 +77,18 @@ import {
   PlusCircle, ShieldCheck, Building2, Wallet, ArrowRight, 
   Layers, Users, CheckCircle2, AlertCircle, Clock, Sparkles, Lock, Pencil,
   HeartHandshake, DollarSign, AlertTriangle, ExternalLink, HelpCircle,
-  Megaphone, BarChart3, Shirt, Shield, QrCode, Scan, X, Landmark, ArrowDownToLine
+  Megaphone, BarChart3, Shirt, Shield, QrCode, Scan, X, Landmark
 } from 'lucide-react';
 import type { CreatePodPrefill } from './components/CreatePodModal';
 import { readPendingPodDraft, clearPendingPodDraft } from './lib/pendingPodDraft';
 import { hasFleet } from './lib/gigPlatform';
-import { PaymentSetupModal, type BankPaymentsStatus } from './components/PaymentSetupModal';
-import { WithdrawModal } from './components/WithdrawModal';
+
+// GET /api/payments/status (src/server/bankRail.ts).
+interface BankPaymentsStatus {
+  enabled: boolean;
+  provider: string | null;
+  ready: boolean;
+}
 import { useTranslation } from './i18n';
 import { fetchWithExponentialBackoff } from './utils/apiRetry';
 import { scrollToTabSection } from './utils/navigation';
@@ -241,12 +246,10 @@ export default function App() {
   const [showAddFundsModal, setShowAddFundsModal] = useState(false);
   // Set when Create Pod opens Add Funds: the exact top-up needed for the pod.
   const [addFundsForPod, setAddFundsForPod] = useState<number | null>(null);
-  // Bank payments (Dwolla). When enabled on the server, pods are free to
-  // create/join and money moves bank -> recipient; Add Funds/Treasury hide.
+  // Bank payments. When enabled on the server, pods are free to create/join and
+  // money moves bank -> recipient; Add Funds/Treasury hide. Off until a
+  // provider is connected (src/server/bankRail.ts).
   const [bankPayments, setBankPayments] = useState<BankPaymentsStatus | null>(null);
-  const [bankBalanceUsd, setBankBalanceUsd] = useState(0);
-  const [showPaymentSetup, setShowPaymentSetup] = useState(false);
-  const [showWithdraw, setShowWithdraw] = useState(false);
   const [showDirectDepositModal, setShowDirectDepositModal] = useState(false);
   const [showHardshipModal, setShowHardshipModal] = useState(false);
   const [hardshipModalTab, setHardshipModalTab] = useState<'hardship' | 'trade'>('hardship');
@@ -460,21 +463,19 @@ export default function App() {
     setShowCreatePodModal(true);
   };
 
-  // Bank payments (Dwolla): load the member's status and balance.
+  // Bank payments: load the member's status.
   const refreshBankPayments = async () => {
     try {
-      const res = await fetch('/api/dwolla/status', { headers: { Accept: 'application/json' } });
-      if (!res.ok) { setBankPayments(null); return; }
-      const status = (await res.json()) as BankPaymentsStatus;
-      setBankPayments(status);
-      if (status.enabled && status.ready) {
-        const b = await fetch('/api/dwolla/balance', { headers: { Accept: 'application/json' } }).catch(() => null);
-        const data = b && b.ok ? await b.json().catch(() => null) : null;
-        if (data) setBankBalanceUsd(Number(data.availableUsd) || 0);
-      }
+      const res = await fetch('/api/payments/status', { headers: { Accept: 'application/json' } });
+      setBankPayments(res.ok ? ((await res.json()) as BankPaymentsStatus) : null);
     } catch {
       setBankPayments(null);
     }
+  };
+  // The provider's setup flow (identity, bank link, debit authorization) is
+  // added with the provider; until then there is nothing to open.
+  const openPaymentSetup = () => {
+    toast.info('Bank payment setup is not available yet.', { title: 'Coming soon' });
   };
   useEffect(() => {
     if (!currentUser || currentUser.id === 'usr_guest') { setBankPayments(null); return; }
@@ -1130,10 +1131,10 @@ export default function App() {
     }
 
     // Pods on bank payments need the member's payments set up first.
-    if (pod.paymentRail === 'DWOLLA' && !bankPaymentsReady) {
+    if (pod.paymentRail === 'BANK' && !bankPaymentsReady) {
       setInviteCodeTargetPod(null);
       toast.info('Set up bank payments to join this pod. Joining is free; weekly debits start once it is full.', { title: 'Bank payments needed' });
-      setShowPaymentSetup(true);
+      void openPaymentSetup();
       return;
     }
 
@@ -1166,7 +1167,7 @@ export default function App() {
         if (data.error === 'PAYMENTS_SETUP_REQUIRED') {
           setInviteCodeTargetPod(null);
           toast.info(data.message || 'Set up bank payments before joining this pod.', { title: 'Bank payments needed' });
-          setShowPaymentSetup(true);
+          void openPaymentSetup();
           return;
         }
         if (data.error === 'DEBIT_MANDATE_REQUIRED') {
@@ -1618,7 +1619,6 @@ export default function App() {
         onSwitchRole={CLIENT_DEMO_MODE ? handleSwitchRole : undefined}
         onOpenBankModal={() => setShowBankModal(true)}
         onOpenAddFundsModal={() => setShowAddFundsModal(true)}
-        bankBalance={bankPaymentsOn ? { amountUsd: bankBalanceUsd, label: bankPaymentsReady ? 'Withdraw' : 'Set up', onClick: () => (bankPaymentsReady ? setShowWithdraw(true) : setShowPaymentSetup(true)) } : undefined}
         onOpenEditProfile={() => setShowEditProfileModal(true)}
         onOpenSubmitPerk={() => {
           if (!currentUser || currentUser.id === 'usr_guest') {
@@ -1927,7 +1927,7 @@ export default function App() {
                 <div className="flex flex-wrap items-center gap-2 mt-1">
                   <p className="text-xs text-[#6B7280]">
                     {bankPaymentsOn
-                      ? <>Balance: <strong className="text-emerald-700 font-mono">${bankBalanceUsd.toLocaleString('en-US', { minimumFractionDigits: 2 })}</strong></>
+                      ? <>Weekly contributions are paid from your linked bank.</>
                       : <>{t('dash.fdicBalance')} <strong className="text-emerald-700 font-mono">${activeUser.treasury.balanceUsd.toLocaleString('en-US', { minimumFractionDigits: 2 })}</strong></>}
                   </p>
                   {hasWelcomeMatch && !bankPaymentsOn && (
@@ -1942,31 +1942,20 @@ export default function App() {
               {/* Quick Action Controls */}
               <div className="flex flex-wrap items-center gap-2.5">
                 {bankPaymentsOn ? (
-                  // Bank payments (Dwolla): no top-ups or Treasury; the Hardship Fund is paused.
+                  // Bank payments: no top-ups or Treasury; the Hardship Fund is paused.
                   bankPaymentsReady ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setShowWithdraw(true)}
-                        className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
-                        title="Withdraw from your MutualPool balance to your bank"
-                      >
-                        <ArrowDownToLine className="w-4 h-4 text-white" />
-                        <span>Withdraw</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowPaymentSetup(true)}
-                        className="px-3.5 py-2 rounded-lg bg-white hover:bg-gray-50 text-[#111827] border border-[#DDE1E6] font-semibold text-xs transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-                      >
-                        <Landmark className="w-4 h-4 text-[#005FB8]" />
-                        <span>{bankPayments?.bankName ? `${bankPayments.bankName} linked` : 'Bank linked'}</span>
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={openPaymentSetup}
+                      className="px-3.5 py-2 rounded-lg bg-white hover:bg-gray-50 text-[#111827] border border-[#DDE1E6] font-semibold text-xs transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <Landmark className="w-4 h-4 text-[#005FB8]" />
+                      <span>Bank linked</span>
+                    </button>
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setShowPaymentSetup(true)}
+                      onClick={openPaymentSetup}
                       className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
                       title="Verify your details and link your bank to create or join pods"
                     >
@@ -2086,10 +2075,10 @@ export default function App() {
                 {bankPaymentsOn ? (
                   <button
                     type="button"
-                    onClick={() => setShowPaymentSetup(true)}
+                    onClick={openPaymentSetup}
                     className={`font-mono text-xs hover:underline inline-flex items-center gap-1 max-w-full ${bankPaymentsReady ? 'text-[#111827]' : 'text-amber-700 font-bold'}`}
                   >
-                    <span className="truncate">{bankPaymentsReady ? (bankPayments?.bankName || 'Bank linked') : 'Set up'}</span>
+                    <span className="truncate">{bankPaymentsReady ? 'Bank linked' : 'Set up'}</span>
                   </button>
                 ) : (
                 <button
@@ -2393,23 +2382,6 @@ export default function App() {
         </Suspense>
       )}
 
-      {showPaymentSetup && currentUser && bankPayments && (
-        <PaymentSetupModal
-          status={bankPayments}
-          onClose={() => { setShowPaymentSetup(false); void refreshBankPayments(); }}
-          onUpdated={(s) => setBankPayments(prev => ({ ...(prev || s), ...s }))}
-        />
-      )}
-
-      {showWithdraw && currentUser && (
-        <WithdrawModal
-          availableUsd={bankBalanceUsd}
-          bankName={bankPayments?.bankName}
-          onClose={() => setShowWithdraw(false)}
-          onDone={() => { void refreshBankPayments(); }}
-        />
-      )}
-
       {showAddFundsModal && currentUser && (
         <Suspense fallback={null}>
           <AddFundsModal
@@ -2471,7 +2443,7 @@ export default function App() {
             onUserUpdated={handleUserUpdated}
             onOpenAddFunds={(amountUsd) => { setAddFundsForPod(amountUsd); setShowAddFundsModal(true); }}
             bankPayments={bankPaymentsOn ? { enabled: true, ready: bankPaymentsReady } : undefined}
-            onOpenPaymentSetup={() => setShowPaymentSetup(true)}
+            onOpenPaymentSetup={openPaymentSetup}
             onDebitMandateRequired={(message) => {
               setShowCreatePodModal(false);
               toast.warning(message, { title: 'Bank authorization needed' });

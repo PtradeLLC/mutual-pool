@@ -1,5 +1,5 @@
-// Amounts for one weekly contribution moved over Dwolla (member's bank -> that
-// week's recipient's Dwolla Balance).
+// Amounts for one weekly contribution on bank payments (member's bank -> that
+// week's recipient; see src/server/bankRail.ts).
 //
 //   payer is debited    deposit + reserve fee      e.g. $20 + $1.00 = $21.00
 //   recipient receives  deposit - platform fee     e.g. $20 - $2.00 = $18.00
@@ -8,9 +8,8 @@
 // The reserve fee (5% of the deposit) is non-refundable and funds a
 // MutualPool-owned reserve that covers missed or reversed contributions. The
 // platform fee is the 10% payout fee, taken from each contribution as it lands.
-// Dwolla requires every fee on a transfer to be charged to the same party, so
-// both fee lines are charged to the recipient's side of the transfer; the payer
-// still pays the reserve fee because it is added to the debit.
+// The reserve fee is added to the debit (the payer pays it); the platform fee
+// is taken off what the recipient receives.
 
 import { FEES } from './legal';
 
@@ -20,9 +19,9 @@ export interface ContributionAmounts {
   platformFeeUsd: number;
   /** Debited from the payer's bank. */
   debitUsd: number;
-  /** Credited to the recipient's Dwolla Balance. */
+  /** What the recipient receives. */
   recipientNetUsd: number;
-  /** Credited to MutualPool's Dwolla account. */
+  /** What MutualPool keeps (reserve fee + platform fee). */
   mutualPoolUsd: number;
 }
 

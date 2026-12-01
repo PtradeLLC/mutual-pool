@@ -130,8 +130,6 @@ export interface User {
   accountRestriction?: AccountRestriction;
   // Bank account in the member's name at Column (see src/server/custody.ts).
   custody?: MemberCustody;
-  // Dwolla customer, linked bank and Dwolla Balance (see src/server/dwollaRail.ts).
-  dwolla?: DwollaMemberState;
   // Earnings routed into the MutualPool account from outside (employer or gig platform direct
   // deposit). Keeps premium perks unlocked while deposits keep arriving.
   earningsDeposit?: EarningsDepositRecord;
@@ -330,11 +328,11 @@ export interface Pod {
   replacementVacanciesCount?: number;
   campaignAgreement?: PodCampaignAgreement;
   /**
-   * How money moves. 'DWOLLA': free to create/join; once active, each week every
-   * member's bank is debited straight into that week's recipient's Dwolla
-   * Balance (src/server/dwollaPods.ts). Unset = the MutualPool ledger.
+   * How money moves. 'BANK': free to create/join; once active, each week every
+   * member's bank is debited for that week's recipient through the bank-payments
+   * provider (src/server/bankPods.ts). Unset = the MutualPool ledger.
    */
-  paymentRail?: 'LEDGER' | 'DWOLLA';
+  paymentRail?: 'LEDGER' | 'BANK';
   stewardshipMode?: 'CREATOR_MANAGED' | 'AUTONOMOUS_AI';
   managedBy?: 'CREATOR' | 'SYSTEM_AI';
   stewardName?: string;
@@ -576,54 +574,18 @@ export interface PremiumStatus {
   windowDays: number;
 }
 
-// --- Dwolla (payment rail) ---------------------------------------------------
-// Dwolla customer status: https://developers.dwolla.com/docs/customer-types
-export type DwollaCustomerStatus = 'unverified' | 'verified' | 'retry' | 'document' | 'suspended' | 'deactivated';
-export type DwollaBankStatus = 'unverified' | 'verified' | 'removed';
+// --- Bank payments (provider-neutral rail, src/server/bankRail.ts) ------------
+export type RailTransferKind = 'CONTRIBUTION' | 'RESERVE_COVER';
+export type RailTransferStatus = 'pending' | 'processed' | 'failed' | 'cancelled';
 
-export interface DwollaMemberState {
-  customerUrl: string;
-  customerStatus: DwollaCustomerStatus;
-  /** Verified personal bank account weekly contributions are debited from. */
-  bankFundingSourceUrl?: string;
-  bankStatus?: DwollaBankStatus;
-  bankName?: string;
-  /** The member's Dwolla Balance (where payouts land). */
-  balanceFundingSourceUrl?: string;
-  /** DebitAuthorization.id the member accepted when linking the bank. */
-  authorizationId?: string;
-  updatedAt: string;
-}
-
-/**
- * Proof that a member authorized future ACH debits (Dwolla on-demand
- * authorization). Kept for at least two years after the last debit: needed to
- * contest "unauthorized" returns. Never deleted.
- */
-export interface DebitAuthorization {
+export interface RailTransfer {
   id: string;
-  userId: string;
-  provider: 'dwolla';
-  authorizationUrl: string;
-  /** Exact text and button label shown to the member. */
-  bodyText: string;
-  buttonText: string;
-  createdAt: string;
-  acceptedAt?: string;
-  acceptedIp?: string;
-  acceptedUserAgent?: string;
-  fundingSourceUrl?: string;
-  revokedAt?: string;
-}
-
-export type DwollaTransferKind = 'CONTRIBUTION' | 'WITHDRAWAL' | 'RESERVE_COVER';
-export type DwollaTransferStatus = 'pending' | 'processed' | 'failed' | 'cancelled';
-
-export interface DwollaTransferRecord {
-  id: string;
-  kind: DwollaTransferKind;
-  transferUrl: string;
-  status: DwollaTransferStatus;
+  /** Provider that moved the money (e.g. 'astra'). */
+  provider: string;
+  /** The provider's id for the transfer. */
+  providerRef: string;
+  kind: RailTransferKind;
+  status: RailTransferStatus;
   /** Amount moved from the source (a contribution includes the reserve fee). */
   amountUsd: number;
   /** Non-refundable 5% fee that funds MutualPool's reserve. */
@@ -631,9 +593,9 @@ export interface DwollaTransferRecord {
   /** MutualPool's fee on the payout (10% of the contribution). */
   platformFeeUsd: number;
   payerUserId?: string;
-  recipientUserId?: string;
-  podId?: string;
-  cycleWeek?: number;
+  recipientUserId: string;
+  podId: string;
+  cycleWeek: number;
   failureCode?: string;
   failureReason?: string;
   /** CONTRIBUTION that failed: the RESERVE_COVER transfer that paid the recipient instead. */
