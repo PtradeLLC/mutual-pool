@@ -11,7 +11,6 @@ import {
 } from '../types';
 import { useTranslation } from '../i18n';
 import { CLIENT_DEMO_MODE } from '../lib/demoMode';
-import { TREASURY_PROGRAM_ENABLED } from '../lib/treasuryClaims';
 
 interface ActiveShiftModalProps {
   isOpen: boolean;
@@ -1074,7 +1073,7 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
                   </span>
                   <span className={`text-[11px] ${visionResult?.matched ? 'text-emerald-800' : 'text-slate-500'}`}>
                     {visionResult?.matched 
-                      ? (TREASURY_PROGRAM_ENABLED ? 'Authorized: Funds will be immediately credited to your FDIC-insured account.' : 'Authorized: Funds will be credited to your Treasury balance.') 
+                      ? 'Authorized: the day\'s pay will be sent to your bank account through Stripe.' 
                       : 'Payout pending successful LLM Vision gear verification.'}
                   </span>
                 </div>
@@ -1115,7 +1114,7 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
                 {isCompleting ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Crediting ${campaign.dailyPayout}.00 to your MutualPool account...</span>
+                    <span>Sending ${campaign.dailyPayout}.00 to your bank account...</span>
                   </>
                 ) : isAnalyzingVision ? (
                   <>

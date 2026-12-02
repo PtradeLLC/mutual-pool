@@ -5,7 +5,7 @@ import { useToast } from '../context/ToastContext';
 import { savePerkToFirestore, deletePerkFromFirestore, subscribeToPerks } from '../lib/firestoreService';
 import { INITIAL_PERKS } from '../data/initialData';
 import { PerkImageUploadControl } from './PerkImageUploadControl';
-import { Gift, Search, Filter, ExternalLink, Copy, Check, PlusCircle, ShieldCheck, HeartPulse, ShieldAlert, Car, Calculator, Smile, Zap, Sparkles, X, Pencil, Trash2, CheckCircle2, XCircle, Building2, UserCheck, AlertCircle, FileText, PauseCircle, PlayCircle, EyeOff, Image as ImageIcon, Lock, Landmark } from 'lucide-react';
+import { Gift, Search, Filter, ExternalLink, Copy, Check, PlusCircle, ShieldCheck, HeartPulse, ShieldAlert, Car, Calculator, Smile, Zap, Sparkles, X, Pencil, Trash2, CheckCircle2, XCircle, Building2, UserCheck, AlertCircle, FileText, PauseCircle, PlayCircle, EyeOff, Image as ImageIcon, Lock } from 'lucide-react';
 
 interface PerksMarketplaceProps {
   currentUser: User;
@@ -14,7 +14,6 @@ interface PerksMarketplaceProps {
   onSelectUser?: (user: User) => void;
   onOpenAuth?: (mode?: 'LOGIN' | 'REGISTER' | 'PHONE' | 'GOOGLE') => void;
   /** Opens the direct deposit setup, where the member gets the numbers for an earnings deposit. */
-  onOpenDirectDeposit?: () => void;
 }
 
 const CATEGORIES: (PerkCategory | 'All')[] = [
@@ -35,7 +34,7 @@ const CATEGORIES: (PerkCategory | 'All')[] = [
   'Childcare & Pet Care',
 ];
 
-export const PerksMarketplace: React.FC<PerksMarketplaceProps> = ({ currentUser, initialOpenSubmitModal, onClearInitialSubmitModal, onSelectUser, onOpenAuth, onOpenDirectDeposit }) => {
+export const PerksMarketplace: React.FC<PerksMarketplaceProps> = ({ currentUser, initialOpenSubmitModal, onClearInitialSubmitModal, onSelectUser, onOpenAuth }) => {
   const { t } = useTranslation();
   const [perks, setPerks] = useState<Perk[]>([]);
   const [allAdminPerks, setAllAdminPerks] = useState<Perk[]>([]);
@@ -99,8 +98,11 @@ export const PerksMarketplace: React.FC<PerksMarketplaceProps> = ({ currentUser,
 
   const isSignedIn = Boolean(currentUser && currentUser.id !== 'usr_guest');
   const premiumActive = Boolean(currentUser?.premium?.active);
-  const premiumWindowDays = currentUser?.premium?.windowDays || 35;
-  const premiumUntilLabel = currentUser?.premium?.until ? new Date(currentUser.premium.until).toLocaleDateString() : '';
+  // Premium perks unlock with on-time weekly deposits in a pod (src/server/premium.ts).
+  const premiumRequired = currentUser?.premium?.required || 4;
+  const premiumProgress = Math.min(currentUser?.premium?.onTimeDeposits || 0, premiumRequired);
+  const premiumPodName = currentUser?.premium?.podName || '';
+  const premiumReason = currentUser?.premium?.reason || 'NO_ACTIVE_POD';
   const isAdmin = currentUser.role === 'Admin' ||
     currentUser.role === 'SUPER_ADMIN' ||
     currentUser.role === 'POD_ADMIN' ||
@@ -1076,26 +1078,27 @@ export const PerksMarketplace: React.FC<PerksMarketplaceProps> = ({ currentUser,
         </div>
       </div>
 
-      {/* Premium status: earnings deposits unlock the premium tier */}
+      {/* Premium status: on-time deposits in a pod unlock the premium tier */}
       {isSignedIn && (
         premiumActive ? (
           <div className="mb-5 flex items-start gap-3 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950">
             <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-            <span>{t('perks.premium.activeBanner', { until: premiumUntilLabel })}</span>
+            <span>{t('perks.premium.activeBanner', { pod: premiumPodName })}</span>
           </div>
         ) : (
           <div className="mb-5 flex flex-col sm:flex-row sm:items-center gap-3 p-3.5 rounded-xl bg-slate-50 border border-[#DDE1E6] text-xs text-slate-700">
             <Lock className="w-4 h-4 text-slate-500 shrink-0" />
-            <span className="flex-1">{t('perks.premium.inactiveBanner', { days: premiumWindowDays })}</span>
-            {onOpenDirectDeposit && (
-              <button
-                type="button"
-                onClick={onOpenDirectDeposit}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-300 hover:bg-slate-200 text-slate-900 font-bold text-[11px] transition-colors shrink-0"
-              >
-                <Landmark className="w-3.5 h-3.5" />
-                {t('perks.premium.cta')}
-              </button>
+            <span className="flex-1">
+              {premiumReason === 'BEHIND'
+                ? t('perks.premium.inactiveBehind', { pod: premiumPodName })
+                : premiumReason === 'BUILDING'
+                ? t('perks.premium.inactiveBuilding', { count: premiumProgress, required: premiumRequired, pod: premiumPodName })
+                : t('perks.premium.inactiveNoPod', { required: premiumRequired })}
+            </span>
+            {premiumReason === 'BUILDING' && (
+              <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-900 font-bold text-[11px] shrink-0">
+                {t('perks.premium.progress', { count: premiumProgress, required: premiumRequired })}
+              </span>
             )}
           </div>
         )
@@ -1148,7 +1151,7 @@ export const PerksMarketplace: React.FC<PerksMarketplaceProps> = ({ currentUser,
                 <div className="absolute inset-0 z-10 bg-slate-900/55 backdrop-blur-[1px] flex flex-col items-center justify-center text-center text-white px-4">
                   <Lock className="w-6 h-6 mb-1.5" />
                   <span className="text-xs font-bold">{t('perks.premium.lockedTitle')}</span>
-                  <span className="text-[10px] text-slate-200 leading-snug mt-0.5">{t('perks.premium.lockedBody', { days: premiumWindowDays })}</span>
+                  <span className="text-[10px] text-slate-200 leading-snug mt-0.5">{t('perks.premium.lockedBody', { required: premiumRequired })}</span>
                 </div>
               )}
             </div>
@@ -1190,17 +1193,21 @@ export const PerksMarketplace: React.FC<PerksMarketplaceProps> = ({ currentUser,
                 </span>
 
                 {perk.locked ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!isSignedIn) { onOpenAuth?.('LOGIN'); return; }
-                      onOpenDirectDeposit?.();
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-amber-950 font-bold text-xs transition-colors shadow-xs cursor-pointer"
-                  >
-                    <Lock className="w-3.5 h-3.5" />
-                    {t('perks.premium.cta')}
-                  </button>
+                  isSignedIn ? (
+                    <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 font-bold text-xs">
+                      <Lock className="w-3.5 h-3.5" />
+                      {t('perks.premium.progress', { count: premiumProgress, required: premiumRequired })}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAuth?.('LOGIN')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-amber-950 font-bold text-xs transition-colors shadow-xs cursor-pointer"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      {t('perks.premium.signInCta')}
+                    </button>
+                  )
                 ) : (
                   <button
                     onClick={() => handleRedeem(perk)}

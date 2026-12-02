@@ -384,7 +384,7 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
             <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-700 pl-1">
               <li><strong>Recarga con tarjeta a través de Stripe:</strong> sin tarifa de MutualPool por recargas.</li>
               <li><strong>Transferencia bancaria desde tu cuenta vinculada:</strong> por ACH, normalmente en 1 a 2 días hábiles.</li>
-              <li><strong>Cobros y ganancias de campañas de marca:</strong> se acreditan en el mismo saldo, por lo que pueden cubrir depósitos futuros.</li>
+              <li><strong>Cobros de los grupos:</strong> se acreditan en el mismo saldo, por lo que pueden cubrir depósitos futuros. El pago por turnos de campañas de marca es distinto: va directo a tu cuenta bancaria a través de Stripe.</li>
             </ol>
             <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950 font-medium">
               ⚠️ Si tu saldo no puede cubrir un depósito, se registra como depósito fallido. Tienes hasta el cobro del viernes para recargar, y MutualPool puede debitar tu cuenta bancaria vinculada conforme a tu autorización de débito bancario.
@@ -628,16 +628,16 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
         id: 'faq_premium_perks',
         category: 'AD_CAMPAIGNS',
         question: '¿Qué beneficios son premium y cómo los desbloqueo?',
-        tags: ['premium', 'beneficios', 'deposito directo', 'ganancias', 'nomina', 'desbloquear'],
+        tags: ['premium', 'beneficios', 'a tiempo', 'depositos', 'al dia', 'desbloquear'],
         answer: (
           <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
             <p>
-              La mayoría de los beneficios de socios están abiertos a todos los miembros verificados. Algunas de las mejores ofertas están marcadas como <strong>Premium</strong>. Se desbloquean cuando tus ganancias llegan a tu cuenta de MutualPool: pide a tu empleador o plataforma que envíe tu pago al número de cuenta y de ruta que aparecen en <strong>Agregar Fondos</strong>.
+              La mayoría de los beneficios de socios están abiertos a todos los miembros verificados. Algunas de las mejores ofertas están marcadas como <strong>Premium</strong>. Se desbloquean cuando estás al día en un grupo de ahorro: haz <strong>4 depósitos semanales a tiempo seguidos</strong> en un grupo activo.
             </p>
             <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
-              <li>Un depósito de ganancias en los últimos 35 días mantiene los beneficios premium activos. Cualquier monto cuenta.</li>
-              <li>El depósito de ganancias es opcional. Los beneficios estándar y los grupos funcionan igual sin él.</li>
-              <li>El dinero depositado así es tuyo: está en tu propia cuenta de MutualPool y puedes retirarlo a tu banco cuando quieras.</li>
+              <li>Un depósito cuenta como a tiempo cuando se cobra el día programado o lo pagas tú. Una semana cubierta por otros (el bono de bienvenida, un adelanto por dificultades o el colchón del grupo) reinicia la cuenta.</li>
+              <li>Los beneficios premium siguen desbloqueados mientras tus depósitos estén al día. Atrasarte, o una pausa por dificultades, los bloquea hasta que te pongas al día.</li>
+              <li>La página de Beneficios muestra tu progreso, por ejemplo "3/4 a tiempo". Los beneficios estándar están abiertos a todos.</li>
             </ul>
           </div>
         )
@@ -655,7 +655,7 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
             <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
               <li><strong>Ropa y Equipamiento Gratuito:</strong> Los repartidores aprobados reciben sudaderas impermeables premium, bolsas térmicas aisladas y camisetas oficiales.</li>
               <li><strong>Pagos Diarios por Campaña:</strong> Los embajadores reciben pagos garantizados de forma diaria (de <strong>$55.00 a $75.00/día</strong>) por cada turno completado y verificado en las campañas seleccionadas en las que participan.</li>
-              <li><strong>Abono en tu saldo de MutualPool:</strong> Los ingresos diarios se acreditan en tu saldo una vez que cada turno es verificado por IA Vision, listos para retirar o para cubrir tus depósitos semanales del grupo.</li>
+              <li><strong>Pago en tu cuenta bancaria:</strong> Cuando un turno se verifica, su pago se envía a la cuenta bancaria que configuraste con Stripe y suele llegar en 2 días hábiles. Un turno pagado por campaña al día.</li>
             </ul>
           </div>
         )
@@ -671,7 +671,7 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
               Los repartidores simplemente se toman una selfie vistiendo su indumentaria de patrocinador al inicio de su ruta de entrega.
             </p>
             <p>
-              Nuestro motor de <strong>IA Visual multimodal</strong> verifica que el equipamiento se use correctamente, mientras el GPS registra el kilometraje de la ruta activa durante las horas de la campaña. Una vez verificado, los ingresos diarios se acreditan en tu saldo de MutualPool.
+              Nuestro motor de <strong>IA Visual multimodal</strong> verifica que el equipamiento se use correctamente en tu selfie inicial, en verificaciones aleatorias durante el turno y en una foto final. No rastreamos tu ubicación. Una vez verificado, el pago del día se envía a tu cuenta bancaria a través de Stripe.
             </p>
           </div>
         )
@@ -930,7 +930,7 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
             <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-700 pl-1">
               <li><strong>Recharge par carte via Stripe :</strong> aucun frais MutualPool sur les recharges.</li>
               <li><strong>Virement bancaire depuis votre compte lié :</strong> par ACH, généralement sous 1 à 2 jours ouvrés.</li>
-              <li><strong>Versements et gains de campagnes de marque :</strong> crédités sur le même solde, ils peuvent donc couvrir vos futures cotisations.</li>
+              <li><strong>Versements des groupes :</strong> crédités sur le même solde, ils peuvent donc couvrir vos futures cotisations. La rémunération des tournées de campagnes de marque est différente : elle est versée directement sur votre compte bancaire via Stripe.</li>
             </ol>
             <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950 font-medium">
               ⚠️ Si votre solde ne peut pas couvrir une cotisation, elle est enregistrée comme cotisation manquée. Vous avez jusqu'au versement du vendredi pour recharger, et MutualPool peut prélever votre compte bancaire lié dans le cadre de votre autorisation de prélèvement bancaire.
@@ -1174,16 +1174,16 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
         id: 'faq_premium_perks',
         category: 'AD_CAMPAIGNS',
         question: 'Quels avantages sont premium et comment les débloquer ?',
-        tags: ['premium', 'avantages', 'virement direct', 'gains', 'salaire', 'debloquer'],
+        tags: ['premium', 'avantages', 'a temps', 'versements', 'a jour', 'debloquer'],
         answer: (
           <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
             <p>
-              La plupart des avantages partenaires sont ouverts à tous les membres vérifiés. Quelques-unes des meilleures offres sont marquées <strong>Premium</strong>. Elles se débloquent lorsque vos gains arrivent sur votre compte MutualPool : demandez à votre employeur ou à votre plateforme d'envoyer votre paie aux numéros de compte et d'acheminement affichés sous <strong>Ajouter des Fonds</strong>.
+              La plupart des avantages partenaires sont ouverts à tous les membres vérifiés. Quelques-unes des meilleures offres sont marquées <strong>Premium</strong>. Elles se débloquent lorsque vous êtes à jour dans un groupe d'épargne : faites <strong>4 versements hebdomadaires à temps d'affilée</strong> dans un groupe actif.
             </p>
             <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
-              <li>Un versement de gains au cours des 35 derniers jours garde les avantages premium actifs. Tout montant compte.</li>
-              <li>Le versement des gains est facultatif. Les avantages standard et les groupes fonctionnent exactement pareil sans lui.</li>
-              <li>L'argent versé ainsi vous appartient : il reste sur votre propre compte MutualPool et vous pouvez le retirer vers votre banque à tout moment.</li>
+              <li>Un versement compte comme à temps lorsqu'il est prélevé le jour prévu ou que vous le payez vous-même. Une semaine couverte pour vous (par le bonus de bienvenue, une avance pour difficultés ou la réserve du groupe) remet le compteur à zéro.</li>
+              <li>Les avantages premium restent débloqués tant que vos versements sont à jour. Un retard, ou une pause pour difficultés, les bloque jusqu'à ce que vous soyez de nouveau à jour.</li>
+              <li>La page Avantages affiche votre progression, par exemple « 3/4 à temps ». Les avantages standard sont ouverts à tous.</li>
             </ul>
           </div>
         )
@@ -1201,7 +1201,7 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
             <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
               <li><strong>Équipement Sponsor Gratuit :</strong> Les coursiers sélectionnés reçoivent des sweats imperméables haut de gamme, des sacs de livraison isothermes et des t-shirts officiels.</li>
               <li><strong>Rémunération Quotidienne par Campagne :</strong> Les ambassadeurs sont rémunérés sur une base quotidienne (de <strong>55,00 $ à 75,00 $/jour</strong>) pour chaque tournée validée dans les campagnes sélectionnées auxquelles ils participent.</li>
-              <li><strong>Crédité sur votre solde MutualPool :</strong> Vos gains quotidiens sont crédités sur votre solde dès la validation de chaque tournée par IA Vision, prêts à être retirés ou à couvrir vos cotisations hebdomadaires de groupe.</li>
+              <li><strong>Versé sur votre compte bancaire :</strong> Une fois la tournée validée, sa rémunération est envoyée sur le compte bancaire configuré avec Stripe, généralement sous 2 jours ouvrés. Une tournée payée par campagne et par jour.</li>
             </ul>
           </div>
         )
@@ -1217,7 +1217,7 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
               Les coursiers prennent simplement un selfie avec leur équipement de sponsor au début de leur tournée de livraison.
             </p>
             <p>
-              Notre moteur de <strong>Vision IA multimodal</strong> vérifie le port de l'équipement, tandis que le GPS enregistre le kilométrage actif pendant les heures de campagne. Une fois validé, votre rémunération quotidienne est créditée sur votre solde MutualPool.
+              Notre moteur de <strong>Vision IA multimodal</strong> vérifie le port de l'équipement sur votre selfie de départ, lors de contrôles aléatoires pendant la tournée et sur une photo finale. Nous ne suivons pas votre position. Une fois validée, la rémunération du jour est envoyée sur votre compte bancaire via Stripe.
             </p>
           </div>
         )
@@ -1476,7 +1476,7 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
           <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-700 pl-1">
             <li><strong>Card top-up through Stripe:</strong> no MutualPool fee on top-ups.</li>
             <li><strong>Bank transfer from your linked bank account:</strong> by ACH, usually 1 to 2 business days.</li>
-            <li><strong>Payouts and brand campaign earnings:</strong> credited to the same balance, so they can cover future deposits.</li>
+            <li><strong>Pod payouts:</strong> credited to the same balance, so they can cover future deposits. Brand-campaign shift pay is different: it goes straight to your bank account through Stripe.</li>
           </ol>
           <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950 font-medium">
             ⚠️ If your balance cannot cover a deposit, it is recorded as a missed deposit. You have until the Friday payout to top up, and MutualPool may debit your linked bank account under your bank debit authorization.
@@ -1720,16 +1720,16 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
       id: 'faq_premium_perks',
       category: 'AD_CAMPAIGNS',
       question: 'Which perks are premium, and how do I unlock them?',
-      tags: ['premium', 'perks', 'direct deposit', 'earnings', 'payroll', 'unlock', 'benefits'],
+      tags: ['premium', 'perks', 'on time', 'deposits', 'good standing', 'unlock', 'benefits'],
       answer: (
         <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
           <p>
-            Most partner perks are open to every verified member. A few of the best offers are marked <strong>Premium</strong>. They unlock when your earnings land in your MutualPool account: have your employer or gig platform send your pay to the account and routing numbers shown under <strong>Add Funds</strong>.
+            Most partner perks are open to every verified member. A few of the best offers are marked <strong>Premium</strong>. They unlock when you're in good standing in a savings pod: make <strong>4 weekly deposits on time in a row</strong> in an active pod.
           </p>
           <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
-            <li>One earnings deposit in the last 35 days keeps premium perks unlocked. Any amount counts.</li>
-            <li>Earnings deposit is optional. Standard perks and pods work exactly the same without it.</li>
-            <li>Money deposited this way is yours: it sits in your own MutualPool account and you can withdraw it to your bank any time.</li>
+            <li>A deposit counts as on time when it's taken on the scheduled day or you pay it yourself. A week covered for you (by the welcome match, a hardship advance or the pod's buffer) starts the count again.</li>
+            <li>Premium perks stay unlocked while your deposits stay on time. Falling behind, or a hardship hold, locks them until you're back on track.</li>
+            <li>The Perks page shows your progress, for example "3/4 on time". Standard perks are open to everyone.</li>
           </ul>
         </div>
       )
@@ -1747,7 +1747,7 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
           <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
             <li><strong>Free Sponsor Apparel:</strong> Approved couriers receive premium weatherproof hoodies, insulated delivery bags, and t-shirts.</li>
             <li><strong>Daily Payouts per Selected Campaign:</strong> Ambassadors are paid on a daily basis (typically <strong>$55.00 to $75.00/day</strong>) based on the specific campaigns they participate in and complete qualifying delivery shifts for.</li>
-            <li><strong>Credited to your MutualPool balance:</strong> Daily earnings are credited to your balance once each shift is verified with AI Vision, ready to withdraw or to cover your weekly pod deposits.</li>
+            <li><strong>Paid to your bank account:</strong> Once a shift is verified, its pay is sent to the bank account you set up with Stripe, usually arriving within 2 business days. One paid shift per campaign per day.</li>
           </ul>
         </div>
       )
@@ -1763,7 +1763,7 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
             Couriers simply snap a selfie wearing their sponsor gear at the start of their delivery route.
           </p>
           <p>
-            Our multi-modal <strong>AI Vision engine</strong> verifies that the partner gear is properly worn, while GPS tracks active route mileage during campaign hours. Once verified, daily wages are credited to your MutualPool balance.
+            Our multi-modal <strong>AI Vision engine</strong> checks that the partner gear is properly worn in your start selfie, in random selfie checks during the shift, and in a final photo. We don't track your location. Once verified, the day's pay is sent to your bank account through Stripe.
           </p>
         </div>
       )

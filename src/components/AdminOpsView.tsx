@@ -18,6 +18,9 @@ import { HeroCampaignAdminPanel } from './HeroCampaignAdminPanel';
 import { AppHealthPanel } from './AppHealthPanel';
 import { ReviewQueuePanel } from './ReviewQueuePanel';
 import { CampaignReviewPanel } from './CampaignReviewPanel';
+import { ShiftPayoutsPanel } from './ShiftPayoutsPanel';
+import { FourthwallSetupPanel } from './FourthwallSetupPanel';
+import { FourthwallOrderModal } from './FourthwallOrderModal';
 import { 
   Sparkles, Send, ShieldCheck, AlertTriangle, Activity, RefreshCw, 
   CheckCircle2, DollarSign, Users, Bot, Layers, ArrowUpRight, Globe, 
@@ -57,6 +60,8 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
   const [loadingDesigns, setLoadingDesigns] = useState(false);
   const [approvingDesignId, setApprovingDesignId] = useState<string | null>(null);
   const [showGearStudio, setShowGearStudio] = useState(false);
+  const [orderingDesign, setOrderingDesign] = useState<GearDesignOrder | null>(null);
+  const [refreshingDesignId, setRefreshingDesignId] = useState<string | null>(null);
   const [showSiteUrlModal, setShowSiteUrlModal] = useState(false);
 
   const fetchGearDesigns = async () => {
@@ -86,19 +91,29 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) {    
-        toast.success(
-          `Design approved and dispatched to Fourthwall! Order #${data.fourthwall?.fourthwallOrderNumber || data.design?.fourthwallOrderNumber} is queued for printing.`,
-          { title: 'Fourthwall Order Confirmed' }
-        );
+      if (res.ok && data.success) {
+        toast.success(data.message || 'Design approved.', { title: 'Fourthwall product ready' });
         fetchGearDesigns();
       } else {
-        toast.error(data.message || 'Approval failed', { title: 'Dispatch Error' });
+        toast.error(data.message || data.error || 'Approval failed', { title: 'Not approved' });
+        fetchGearDesigns();
       }
     } catch (err: any) {
-      toast.error(err?.message || 'Failed to dispatch to Fourthwall', { title: 'Dispatch Failed' });
+      toast.error(err?.message || 'Could not reach the server', { title: 'Not approved' });
     } finally {
       setApprovingDesignId(null);
+    }
+  };
+
+  const handleRefreshOrder = async (designId: string) => {
+    setRefreshingDesignId(designId);
+    try {
+      const res = await fetch(`/api/fourthwall/designs/${designId}/refresh-status`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) toast.error(data.message || 'Could not reach Fourthwall', { title: 'Status not updated' });
+      fetchGearDesigns();
+    } finally {
+      setRefreshingDesignId(null);
     }
   };
 
@@ -647,6 +662,9 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
       {/* Brand campaign catalog approvals */}
       <CampaignReviewPanel currentUser={currentUser} />
 
+      {/* Brand campaign shift pay: funding and Stripe payouts */}
+      <ShiftPayoutsPanel />
+
       {/* Grid Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         
@@ -790,7 +808,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
               Fourthwall Sponsored Gear Approvals & Manufacturing Dispatch
             </h3>
             <p className="text-xs text-gray-600">
-              Review custom courier clothing designs created by sponsors. Upon admin approval, orders are transmitted directly via the Fourthwall Ordering API to trigger printing.
+              Review courier gear designs from sponsors. Approving puts the artwork on a hidden Fourthwall product; then place the order (Fourthwall charges your shop) and follow it here.
             </p>
           </div>
 
@@ -830,6 +848,8 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
           </div>
         )}
 
+        <FourthwallSetupPanel />
+
         {/* Gear Designs List Table */}
         <div className="overflow-x-auto rounded-lg border border-gray-200">
           <table className="w-full text-xs text-left">
@@ -853,12 +873,14 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
               ) : (
                 gearDesigns.map((d) => {
                   const isPending = d.status === 'PENDING_APPROVAL';
-                  const isDispatched = d.status === 'DISPATCHED_TO_FOURTHWALL';
+                  const isDispatched = Boolean(d.fourthwallOrderId);
                   const isApproving = approvingDesignId === d.id;
+                  const canOrder = d.status === 'APPROVED' && Boolean(d.fourthwallProductId) && !d.fourthwallOrderId;
 
                   return (
                     <tr key={d.id} className="hover:bg-gray-50/80 transition-colors">
                       <td className="px-3.5 py-3">
+                        {d.fourthwallMockups?.[0] && <img src={d.fourthwallMockups[0]} alt="" className="w-12 h-12 object-cover rounded mb-1" />}
                         <div className="font-bold text-gray-900">{d.gearName}</div>
                         <div className="text-[10px] text-gray-500 font-mono">
                           Color: <strong className="text-gray-700">{d.baseColor}</strong>
@@ -908,20 +930,20 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
 
                         {d.fourthwallOrderNumber && (
                           <div className="mt-1 font-mono text-[10px] text-gray-700">
-                            Order: <strong className="text-gray-900">{d.fourthwallOrderNumber}</strong>
+                            Order <strong className="text-gray-900">{d.fourthwallOrderNumber}</strong>
+                            {d.fourthwallOrderStatus && <> · {d.fourthwallOrderStatus.replace(/_/g, ' ').toLowerCase()}</>}
                           </div>
                         )}
-
-                        {d.fourthwallTrackingUrl && (
-                          <a
-                            href={d.fourthwallTrackingUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[10px] text-blue-600 hover:underline font-mono mt-0.5"
-                          >
-                            <span>Track on Fourthwall</span>
-                            <ExternalLink className="w-2.5 h-2.5" />
-                          </a>
+                        {d.fourthwallOrderNumber && (d.fourthwallOrderUnits || d.fourthwallOrderCostUsd) ? (
+                          <div className="text-[10px] text-gray-500">
+                            {d.fourthwallOrderUnits ? `${d.fourthwallOrderUnits} units` : ''}{d.fourthwallOrderCostUsd ? ` · $${d.fourthwallOrderCostUsd.toFixed(2)}` : ''}{d.fourthwallShipToSummary ? ` · to ${d.fourthwallShipToSummary}` : ''}
+                          </div>
+                        ) : null}
+                        {d.fourthwallOrderPlacing && !d.fourthwallOrderId && (
+                          <div className="mt-1 text-[10px] text-amber-700 font-semibold">Order sent, not confirmed: use Check order</div>
+                        )}
+                        {d.fourthwallError && !d.fourthwallOrderId && (
+                          <div className="mt-1 text-[10px] text-red-700 max-w-[220px]">{d.fourthwallError}</div>
                         )}
                       </td>
 
@@ -947,21 +969,47 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                               {isApproving ? (
                                 <>
                                   <RefreshCw className="w-3 h-3 animate-spin" />
-                                  <span>Sending...</span>
+                                  <span>Creating product…</span>
                                 </>
                               ) : (
                                 <>
                                   <Printer className="w-3 h-3" />
-                                  <span>Approve & Print</span>
+                                  <span>Approve</span>
                                 </>
                               )}
                             </button>
                           </div>
+                        ) : canOrder || (d.fourthwallOrderPlacing && !d.fourthwallOrderId) ? (
+                          d.fourthwallOrderPlacing ? (
+                            <button
+                              type="button"
+                              onClick={() => handleRefreshOrder(d.id)}
+                              disabled={refreshingDesignId === d.id}
+                              className="px-3 py-1.5 rounded-lg border border-amber-300 hover:bg-amber-50 text-amber-800 font-bold text-xs inline-flex items-center gap-1.5"
+                            >
+                              <RefreshCw className={`w-3 h-3 ${refreshingDesignId === d.id ? 'animate-spin' : ''}`} />
+                              <span>Check order</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setOrderingDesign(d)}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1.5"
+                            >
+                              <Printer className="w-3 h-3" />
+                              <span>Place order</span>
+                            </button>
+                          )
                         ) : isDispatched ? (
-                          <span className="text-emerald-700 font-bold text-xs inline-flex items-center gap-1">
-                            <Check className="w-3.5 h-3.5" />
-                            <span>In Production</span>
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRefreshOrder(d.id)}
+                            disabled={refreshingDesignId === d.id}
+                            className="text-emerald-700 hover:underline font-bold text-xs inline-flex items-center gap-1"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${refreshingDesignId === d.id ? 'animate-spin' : ''}`} />
+                            <span>Refresh status</span>
+                          </button>
                         ) : d.status === 'REJECTED' ? (
                           <span className="text-rose-600 font-bold text-xs inline-flex items-center gap-1">
                             <X className="w-3.5 h-3.5" />
@@ -979,6 +1027,18 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
           </table>
         </div>
       </div>
+
+      {orderingDesign && (
+        <FourthwallOrderModal
+          design={orderingDesign}
+          onClose={() => setOrderingDesign(null)}
+          onOrdered={d => {
+            setOrderingDesign(null);
+            toast.success(`Fourthwall order ${d.fourthwallOrderNumber} placed.`, { title: 'Gear ordered' });
+            fetchGearDesigns();
+          }}
+        />
+      )}
 
       {/* Dynamic Environment & Site URL Switcher Modal (developer tooling, demo builds only) */}
       {CLIENT_DEMO_MODE && (

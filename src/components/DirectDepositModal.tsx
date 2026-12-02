@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Landmark, Copy, Check, Eye, RefreshCw, CheckCircle2, Clock, Briefcase, AlertCircle, Sparkles } from 'lucide-react';
+import { X, Landmark, Copy, Check, Eye, RefreshCw, CheckCircle2, Clock, Briefcase, AlertCircle } from 'lucide-react';
 import type { User } from '../types';
 import { useTranslation } from '../i18n';
 
@@ -7,7 +7,7 @@ import { useTranslation } from '../i18n';
 // their MutualPool account: show the account and routing numbers, explain where
 // to enter them in each app, then confirm once the first deposit arrives. The
 // server recognises earnings deposits from the bank's webhook (see
-// src/server/earnings.ts); premium perks unlock on the first one.
+// src/server/earnings.ts). Column-only: not opened while custody is off.
 
 interface CustodySummary {
   mode: 'ledger' | 'column';
@@ -61,7 +61,6 @@ export const DirectDepositModal: React.FC<Props> = ({ isOpen, onClose, user, onO
 
   const acct = status?.account;
   const earnings = user.earningsDeposit;
-  const premium = user.premium;
   const numbers = status?.directDeposit;
 
   const row = (labelText: string, value: string, key?: string) => (
@@ -172,9 +171,6 @@ export const DirectDepositModal: React.FC<Props> = ({ isOpen, onClose, user, onO
                 {earnings.platforms?.length ? t('directDeposit.receivedFrom', { platforms: earnings.platforms.join(', ') }) : t('directDeposit.receivedPaycheck')}
               </div>
               <div>{t('directDeposit.lastDeposit', { amount: `$${earnings.lastAmountUsd.toFixed(2)}`, date: new Date(earnings.lastAt).toLocaleDateString() })}</div>
-              {premium?.active && premium.until && (
-                <div className="flex items-center gap-1.5"><Sparkles className="w-3.5 h-3.5" /> {t('directDeposit.premiumActive', { until: new Date(premium.until).toLocaleDateString() })}</div>
-              )}
             </div>
           ) : (
             <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-start gap-2 text-xs text-slate-700">

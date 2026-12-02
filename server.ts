@@ -85,8 +85,10 @@ import {
   pushToUser,
   postPodMessage,
 } from './src/server/chatManager';
-import { FOURTHWALL_GEAR_CATALOG, INITIAL_GEAR_DESIGNS, dispatchOrderToFourthwall } from './src/services/fourthwall';
-import { GearDesignOrder, PhotoSpotCheck, CampaignShiftLog, MIN_POD_SIZE, MAX_POD_SIZE, isValidPodSize, capFormingPodSize } from './src/types';
+import { FOURTHWALL_GEAR_CATALOG, INITIAL_GEAR_DESIGNS } from './src/services/fourthwall';
+import { createDemoFourthwall, createFourthwallClient, fourthwallConfigFromEnv, FourthwallApiError, FOURTHWALL_EXTERNAL_SOURCE, moneyValue, type FourthwallApi } from './src/server/fourthwallClient';
+import { suggestSetup, applySetupOverrides, productProblem, createProductForDesign, sizesForColor, orderItems, parseShipTo, externalOrderRequest, placeOrderOnce, recordOrder, applyOrderStatus, orderFromWebhook, findDesignForOrder } from './src/server/gearFulfillment';
+import { GearDesignOrder, FourthwallGearSetup, PhotoSpotCheck, CampaignShiftLog, MIN_POD_SIZE, MAX_POD_SIZE, isValidPodSize, capFormingPodSize } from './src/types';
 import type { CreatorProfile, CreatorPool, CreatorWaitlistEntry, CreatorTaxForm, CreatorPoolCloseReason, SocialPlatform, TaxClassification, DebitAuthorizationEvidence } from './src/types';
 import { SOCIAL_PLATFORMS } from './src/types';
 import {
@@ -123,7 +125,9 @@ import {
 import type { AppErrorGroup, UserJourney, TelemetryDay } from './src/server/telemetry';
 import { SourceMapConsumer } from 'source-map-js';
 import { platformConfigured, signState, verifyState, authorizeUrl, exchangeAndReadProfile } from './src/server/creatorSocial';
-import { initRail, railCollections, railEnabled, railStatus, railReport, canContribute, canReceive, paymentsReady, reconcilePendingTransfers } from './src/server/bankRail';
+import { initRail, railCollections, railEnabled, railStatus, railReport, canContribute, canReceive, paymentsReady, reconcilePendingTransfers, podTransfers } from './src/server/bankRail';
+import { premiumStanding, PREMIUM_ON_TIME_REQUIRED } from './src/server/premium';
+import { payShift, payDueShifts, resolveShiftPayout, payoutAccountReady, campaignBudgetLeftUsd, campaignPayoutsUsedUsd, campaignPayoutsOwedUsd, type PayableShift, type ShiftPayoutDeps, type AdminResolution } from './src/server/shiftPayouts';
 import { initBankPods, isBankPod, membersNotReady, startWeekContributions, finishWeek, handleFailedContribution } from './src/server/bankPods';
 import { setRailProvider, RailError } from './src/server/bankRail';
 import { astraProvider, initAstra, connectUrl as astraConnectUrl, completeConnect as completeAstraConnect, refreshMember as refreshAstraMember, refreshAllTokens as refreshAstraTokens, handleWebhook as handleAstraWebhook, memberView as astraMemberView, asRailError as astraRailError } from './src/server/astraRail';
@@ -2144,10 +2148,9 @@ interface ShiftCheck {
   secondsToRespond?: number;
   visionResult?: any;
 }
-interface ShiftRecord {
-  id: string;
-  courierId: string;
-  courierName: string;
+// Payout fields (amount, status, Stripe transfer, retries) come from PayableShift
+// (src/server/shiftPayouts.ts).
+interface ShiftRecord extends PayableShift {
   campaign: { id: string; title: string; brandName: string; brandColor?: string; gearRequired: string[]; dailyPayout: number; targetMetro: string };
   platform: string;
   neighborhood: string;
@@ -2155,14 +2158,58 @@ interface ShiftRecord {
   status: 'ACTIVE' | 'COMPLETED';
   checks: ShiftCheck[];
   startVision?: any;
-  completedAt?: number;
   finalVision?: any;
   complianceScore?: number;
-  payoutEligible?: boolean;
-  payoutStatus?: CampaignShiftLog['payoutStatus'];
-  payoutTransferId?: string;
 }
 let shifts: ShiftRecord[] = [];
+
+// Uploaded profile photos, resized on the server and served from /api/avatars/:id.
+// A new upload gets a new id, so the URL can be cached forever.
+interface AvatarAsset {
+  id: string;
+  userId: string;
+  mimeType: string;
+  bytes: number;
+  dataBase64: string;
+  createdAt: string;
+}
+let avatars: AvatarAsset[] = [];
+const AVATAR_PATH = /^\/api\/avatars\/(av_[a-z0-9_]+)$/;
+
+// Brand-campaign shift pay: Stripe transfers to the courier's connected account,
+// limited to each campaign's funded budget (src/server/shiftPayouts.ts).
+function shiftPayoutDeps(): ShiftPayoutDeps {
+  return {
+    transfer: req => (DEMO_MODE ? Promise.resolve({ id: `tr_demo_${req.idempotencyKey}` }) : transferToConnectedAccount(req)),
+    persistNow: () => persistNow(),
+    findCourier: id => users.find(u => u && u.id === id),
+    findCampaign: id => campaigns.find(c => c && c.id === id),
+    allShifts: () => shifts,
+    skipAccountCheck: DEMO_MODE,
+    unlimitedWithoutBudget: DEMO_MODE,
+    onPaid: shift => {
+      const amount = `$${(shift.payoutAmountUsd || 0).toFixed(2)}`;
+      createNotification({
+        userId: shift.courierId,
+        type: 'PAYOUT_RECEIVED',
+        title: 'Shift pay sent',
+        message: `${amount} for your ${shift.campaign.brandName} shift is on its way to your bank account. Stripe usually posts it within 2 business days.`,
+        metadata: { shiftId: shift.id, campaignId: shift.campaign.id, transferId: shift.payoutTransferId },
+      });
+      addAuditLog('CAMPAIGN_EARNINGS', shift.courierId, shift.courierName, 'PAYOUT_EXECUTED',
+        `Paid ${amount} shift pay for "${shift.campaign.title}" by Stripe transfer ${shift.payoutTransferId}.`,
+        { shiftId: shift.id, campaignId: shift.campaign.id, transferId: shift.payoutTransferId, amountUsd: shift.payoutAmountUsd });
+    },
+    onProblem: (level, kind, message, shift) => {
+      reportIncident(level, kind, message, { shiftId: shift.id, campaignId: shift.campaign.id, courierId: shift.courierId });
+    },
+  };
+}
+
+// Calendar day in New York, for "one paid shift per campaign per day".
+function newYorkDay(ms: number): string {
+  return new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+}
 
 // Helper: Add immutable Audit Log entry
 function addAuditLog(
@@ -2807,7 +2854,10 @@ app.get(['/api/health', '/health'], (req, res) => {
     const city = text(body.city, 120);
     if (city !== undefined) user.city = city;
     const avatarUrl = text(body.avatarUrl, 2048);
-    if (avatarUrl && /^https:\/\//i.test(avatarUrl)) user.avatarUrl = avatarUrl;
+    const ownUpload = avatarUrl?.match(AVATAR_PATH);
+    if (avatarUrl && (/^https:\/\//i.test(avatarUrl) || (ownUpload && avatars.some(a => a.id === ownUpload[1] && a.userId === user.id)))) {
+      user.avatarUrl = avatarUrl;
+    }
     const platform = text(body.platform, 40);
     if (platform) user.platform = platform as User['platform'];
     if (Array.isArray(body.deliveryPlatforms)) {
@@ -2820,6 +2870,59 @@ app.get(['/api/health', '/health'], (req, res) => {
     }
     saveUsersToDisk();
     res.json({ success: true, user });
+  });
+
+  // Profile photo upload: a data URL from the browser, stored as a 256px WebP.
+  const avatarUploads = new Map<string, number[]>();
+  app.post('/api/users/avatar', async (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const photo = req.body?.photo;
+    const match = typeof photo === 'string' ? photo.match(/^data:image\/(png|jpe?g|webp|gif|heic|heif);base64,([A-Za-z0-9+/=]+)$/i) : null;
+    if (!match) return res.status(400).json({ error: 'INVALID_PHOTO', message: 'Choose a PNG, JPEG, WebP or GIF image.' });
+    const input = Buffer.from(match[2], 'base64');
+    if (input.length > 5 * 1024 * 1024) return res.status(413).json({ error: 'PHOTO_TOO_LARGE', message: 'Image file must be smaller than 5MB.' });
+    const now = Date.now();
+    const recent = (avatarUploads.get(user.id) || []).filter(t => now - t < 60 * 60 * 1000);
+    if (recent.length >= 20) return res.status(429).json({ error: 'TOO_MANY_UPLOADS', message: 'Too many photo uploads. Try again in an hour.' });
+    avatarUploads.set(user.id, [...recent, now]);
+
+    let output: Buffer;
+    try {
+      const sharp = (await import('sharp')).default;
+      output = await sharp(input, { limitInputPixels: 50_000_000 })
+        .rotate() // respect the phone's orientation flag
+        .resize({ width: 256, height: 256, fit: 'cover', position: 'attention' })
+        .webp({ quality: 80 })
+        .toBuffer();
+    } catch (err) {
+      console.warn('[avatar] could not process upload:', String((err as any)?.message || err));
+      return res.status(400).json({ error: 'INVALID_PHOTO', message: 'That image could not be read. Try a different photo.' });
+    }
+    const asset: AvatarAsset = {
+      id: `av_${now.toString(36)}_${crypto.randomBytes(5).toString('hex')}`,
+      userId: user.id,
+      mimeType: 'image/webp',
+      bytes: output.length,
+      dataBase64: output.toString('base64'),
+      createdAt: new Date(now).toISOString(),
+    };
+    // One photo per member: the previous upload is replaced.
+    avatars = avatars.filter(a => a.userId !== user.id);
+    avatars.push(asset);
+    user.avatarUrl = `/api/avatars/${asset.id}`;
+    saveUsersToDisk();
+    requestFlush();
+    res.status(201).json({ success: true, avatarUrl: user.avatarUrl, user });
+  });
+
+  app.get('/api/avatars/:id', (req: Request, res: Response) => {
+    const asset = avatars.find(a => a.id === req.params.id);
+    if (!asset) return res.status(404).json({ error: 'NOT_FOUND' });
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Content-Type', asset.mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.end(Buffer.from(asset.dataBase64, 'base64'));
   });
 
   // Record acceptance of the current Terms of Service (version + time, server clock).
@@ -5387,6 +5490,7 @@ app.get(['/api/health', '/health'], (req, res) => {
       runDueSweeps()
         .then(() => runDelinquencyTick())
         .then(() => settlePendingMovements())
+        .then(() => payDueShifts(shiftPayoutDeps()))
         .catch(err => console.error('[Scheduled Sweeps] tick error:', err));
     }, 60_000);
     if (typeof sweepInterval.unref === 'function') sweepInterval.unref();
@@ -5933,6 +6037,10 @@ Return ONLY a valid JSON object in this exact schema:
       approvedAt: existing?.approvedAt,
       approvedByUserId: existing?.approvedByUserId,
       rejectionReason: existing?.rejectionReason,
+      // Only an admin records funding (POST /api/admin/campaigns/:id/payout-budget).
+      payoutBudgetUsd: existing?.payoutBudgetUsd,
+      payoutBudgetUpdatedAt: existing?.payoutBudgetUpdatedAt,
+      payoutBudgetUpdatedBy: existing?.payoutBudgetUpdatedBy,
     };
   }
 
@@ -6009,6 +6117,111 @@ Return ONLY a valid JSON object in this exact schema:
       createNotification({ userId: campaign.createdByUserId, type: 'STATUS_CHANGE', title: `Campaign ${status === 'rejected' ? 'not approved' : 'approved'}`, message: status === 'rejected' ? `"${campaign.title}" was not approved: ${campaign.rejectionReason}` : `"${campaign.title}" is now ${status} and visible to couriers.`, metadata: { campaignId: campaign.id } });
     }
     res.json({ campaign });
+  });
+
+  // --- Shift pay (src/server/shiftPayouts.ts) ---------------------------------------
+  function campaignPayoutSummary(c: AdCampaign) {
+    return {
+      id: c.id,
+      title: c.title,
+      brandName: c.brandName,
+      status: c.status,
+      dailyPayout: c.dailyPayout,
+      payoutBudgetUsd: c.payoutBudgetUsd ?? null,
+      payoutBudgetUpdatedAt: c.payoutBudgetUpdatedAt,
+      payoutsUsedUsd: campaignPayoutsUsedUsd(c.id, shifts),
+      payoutsOwedUsd: campaignPayoutsOwedUsd(c.id, shifts),
+      payoutBudgetLeftUsd: campaignBudgetLeftUsd(c, shifts),
+    };
+  }
+
+  function shiftPayoutRow(sh: ShiftRecord) {
+    return {
+      shiftId: sh.id,
+      campaignId: sh.campaign.id,
+      campaignTitle: sh.campaign.title,
+      brandName: sh.campaign.brandName,
+      courierId: sh.courierId,
+      courierName: sh.courierName,
+      completedAt: sh.completedAt ? new Date(sh.completedAt).toISOString() : null,
+      amountUsd: sh.payoutAmountUsd ?? (sh.payoutEligible ? sh.campaign.dailyPayout : 0),
+      status: sh.payoutStatus,
+      inFlight: Boolean(sh.payoutInFlight),
+      transferId: sh.payoutTransferId,
+      paidAt: sh.payoutPaidAt ? new Date(sh.payoutPaidAt).toISOString() : null,
+      attempts: sh.payoutAttempts || 0,
+      nextAttemptAt: sh.payoutNextAttemptAt ? new Date(sh.payoutNextAttemptAt).toISOString() : null,
+      error: sh.payoutError,
+      errorCode: sh.payoutErrorCode,
+      idempotencyKey: sh.payoutKeyVersion ? `shiftpay_${sh.id}_${sh.payoutKeyVersion}` : null,
+      resolvedBy: sh.payoutResolvedBy,
+      resolutionNote: sh.payoutResolutionNote,
+    };
+  }
+
+  app.get('/api/admin/shift-payouts', (req: Request, res: Response) => {
+    if (!getCurrentUser(req) || !checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+    const open = shifts.filter(sh => sh.payoutStatus === 'PROCESSING' || sh.payoutStatus === 'NEEDS_REVIEW');
+    const recent = shifts.filter(sh => sh.payoutStatus === 'PAID' || (sh.payoutStatus === 'WITHHELD' && sh.payoutResolvedBy)).slice(0, 100);
+    const key = String(process.env.STRIPE_SECRET_KEY || '');
+    res.json({
+      stripeMode: DEMO_MODE ? 'demo' : key.startsWith('sk_live_') || key.startsWith('rk_live_') ? 'live' : 'test',
+      campaigns: campaigns.filter(c => c.status !== 'rejected').map(campaignPayoutSummary),
+      open: open.map(shiftPayoutRow),
+      recent: recent.map(shiftPayoutRow),
+    });
+  });
+
+  // An admin records how much shift pay the advertiser has funded.
+  app.post('/api/admin/campaigns/:id/payout-budget', (req: Request, res: Response) => {
+    const admin = getCurrentUser(req);
+    if (!admin || !checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+    const campaign = campaigns.find(c => c.id === req.params.id);
+    if (!campaign) return res.status(404).json({ error: 'CAMPAIGN_NOT_FOUND' });
+    const raw = req.body?.payoutBudgetUsd;
+    const budget = raw === 0 || raw === '0' ? 0 : parseMoneyAmount(raw, { max: 1_000_000 });
+    if (budget === null || budget < 0) return res.status(400).json({ error: 'INVALID_AMOUNT', message: 'Enter the funded amount in dollars.' });
+    const used = campaignPayoutsUsedUsd(campaign.id, shifts);
+    if (budget + 0.001 < used) return res.status(409).json({ error: 'BELOW_PAID', message: `$${used.toFixed(2)} has already been paid (or may have been) for this campaign. The budget can't be lower.` });
+    const before = campaign.payoutBudgetUsd;
+    campaign.payoutBudgetUsd = budget;
+    campaign.payoutBudgetUpdatedAt = new Date().toISOString();
+    campaign.payoutBudgetUpdatedBy = admin.id;
+    requestFlush();
+    addAuditLog(undefined, admin.id, admin.displayName, 'CAMPAIGN_STATUS_CHANGED' as any,
+      `Recorded shift-pay funding for "${campaign.title}": $${budget.toFixed(2)} (was ${typeof before === 'number' ? `$${before.toFixed(2)}` : 'not set'}).`,
+      { campaignId: campaign.id, payoutBudgetUsd: budget, previous: before ?? null });
+    // Payouts that were waiting for funding go out now.
+    for (const sh of shifts) {
+      if (sh.campaign.id === campaign.id && sh.payoutStatus === 'PROCESSING' && sh.payoutErrorCode === 'AWAITING_CAMPAIGN_FUNDING') sh.payoutNextAttemptAt = Date.now();
+    }
+    payDueShifts(shiftPayoutDeps()).catch(err => console.error('[shift pay]', err));
+    res.json({ campaign: campaignPayoutSummary(campaign) });
+  });
+
+  // After checking Stripe: it was paid (record the transfer), it wasn't (send
+  // again), or it shouldn't be paid (cancel).
+  app.post('/api/admin/shift-payouts/:id/resolve', async (req: Request, res: Response) => {
+    const admin = getCurrentUser(req);
+    if (!admin || !checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+    const shift = shifts.find(sh => sh.id === req.params.id);
+    if (!shift) return res.status(404).json({ error: 'SHIFT_NOT_FOUND' });
+    const resolution = req.body?.resolution as AdminResolution;
+    if (!['PAID_IN_STRIPE', 'NOT_PAID_RETRY', 'CANCEL'].includes(resolution)) return res.status(400).json({ error: 'INVALID_RESOLUTION' });
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+    if (resolution === 'CANCEL' && !note) return res.status(400).json({ error: 'NOTE_REQUIRED', message: 'Say why this payout is cancelled.' });
+    const problem = resolveShiftPayout(shift, resolution, { adminId: admin.id, transferId: typeof req.body?.transferId === 'string' ? req.body.transferId.trim() : undefined, note });
+    if (problem) return res.status(409).json({ error: 'CANNOT_RESOLVE', message: problem });
+    if (!(await persistNow())) return res.status(503).json({ error: 'SAVE_FAILED', message: 'Could not save. Try again.' });
+    addAuditLog('CAMPAIGN_EARNINGS', admin.id, admin.displayName, 'PAYOUT_EXECUTED',
+      `Admin resolved shift ${shift.id} payout for ${shift.courierName} as ${resolution}${shift.payoutTransferId ? ` (transfer ${shift.payoutTransferId})` : ''}${note ? `: ${note}` : ''}.`,
+      { shiftId: shift.id, resolution, transferId: shift.payoutTransferId });
+    if (resolution === 'CANCEL') {
+      createNotification({ userId: shift.courierId, type: 'STATUS_CHANGE', title: 'Shift pay cancelled', message: `Pay for your ${shift.campaign.brandName} shift was cancelled: ${note}. Contact support if you think this is a mistake.`, metadata: { shiftId: shift.id } });
+    } else if (resolution === 'NOT_PAID_RETRY') {
+      try { await payShift(shift, shiftPayoutDeps()); } catch (err) { console.error('[shift pay]', err); }
+    }
+    res.json({ payout: shiftPayoutRow(shift) });
   });
 
   // Surface due checks, expire unanswered ones and keep scheduling new ones
@@ -6108,6 +6321,22 @@ Return ONLY a valid JSON object in this exact schema:
       return res.status(400).json({ error: 'INVALID_CAMPAIGN', message: 'Choose an active campaign to start a shift.' });
     }
     const campaign = toShiftCampaign(catalogCampaign);
+    // Shift pay goes straight to the courier's bank through Stripe, so they need
+    // a payout account before they start.
+    if (!DEMO_MODE && !payoutAccountReady(users.find(u => u.id === user.id) || user)) {
+      return res.status(403).json({ error: 'PAYOUT_ACCOUNT_REQUIRED', message: 'Finish identity and bank setup with Stripe so you can be paid for shifts.' });
+    }
+    const today = newYorkDay(Date.now());
+    if (shifts.some(sh => sh.courierId === user.id && sh.campaign.id === campaign.id && sh.status === 'COMPLETED' && sh.payoutEligible && sh.completedAt && newYorkDay(sh.completedAt) === today)) {
+      return res.status(409).json({ error: 'SHIFT_ALREADY_PAID_TODAY', message: "You've already completed a paid shift for this campaign today. Come back tomorrow." });
+    }
+    // Only start a shift the campaign's funded budget can pay for, counting
+    // shifts already under way.
+    const budgetLeft = campaignBudgetLeftUsd(catalogCampaign, shifts);
+    const othersActive = shifts.filter(sh => sh.status === 'ACTIVE' && sh.campaign.id === campaign.id && sh.courierId !== user.id).length;
+    if (budgetLeft === null ? !DEMO_MODE : budgetLeft + 0.001 < campaign.dailyPayout * (othersActive + 1)) {
+      return res.status(409).json({ error: 'CAMPAIGN_FULLY_BOOKED', message: 'This campaign has no paid shifts available right now. Check back later.' });
+    }
     if (startPhoto !== undefined && !isInlinePhoto(startPhoto)) {
       return res.status(400).json({ error: 'INVALID_PHOTO', message: 'Upload the photo as an image (max ~6MB).' });
     }
@@ -6272,17 +6501,15 @@ Return ONLY a valid JSON object in this exact schema:
     shift.complianceScore = compliance.score;
     shift.payoutEligible = eligible;
     const payoutEarned = eligible ? shift.campaign.dailyPayout : 0;
-    if (eligible && DEMO_MODE && payoutEarned > 0) {
-      // Demo only: production needs an advertiser-funded payout source.
-      creditLedger(user, payoutEarned);
-      user.treasury.totalPayoutsReceivedUsd = roundCents((user.treasury.totalPayoutsReceivedUsd || 0) + payoutEarned);
-      shift.payoutStatus = 'PAID';
-      shift.payoutTransferId = newLedgerId('ledger_shift_payout');
-      saveUsersToDisk();
-    } else {
-      shift.payoutStatus = eligible ? 'PROCESSING' : 'WITHHELD';
-    }
+    shift.payoutAmountUsd = payoutEarned;
+    shift.payoutStatus = eligible && payoutEarned > 0 ? 'PROCESSING' : 'WITHHELD';
     requestFlush();
+    // Pay now; anything that can't be paid yet is retried by the scheduler.
+    if (shift.payoutStatus === 'PROCESSING') {
+      try { await payShift(shift, shiftPayoutDeps()); } catch (err) { console.error('[shift pay]', err); }
+    }
+    // payShift updates the record; read the outcome back.
+    const payoutNow = (shift as PayableShift).payoutStatus;
 
     const durationHours = Math.max(0.1, Math.round(((now - shift.startedAt) / 3_600_000) * 100) / 100);
     const view = toShiftView(shift);
@@ -6307,14 +6534,15 @@ Return ONLY a valid JSON object in this exact schema:
       verifiedGps: true,
       verifiedPhoto: Boolean(finalVision?.matched),
       gearVerificationStatus: finalVision?.matched ? 'VERIFIED' : 'REJECTED',
-      payoutStatus: shift.payoutStatus,
+      // Couriers see "processing" while an admin checks an unconfirmed payout.
+      payoutStatus: payoutNow === 'NEEDS_REVIEW' ? 'PROCESSING' : payoutNow,
       payoutTransferId: shift.payoutTransferId,
       spotChecks: view.spotChecks,
       spotChecksCount: compliance.due,
       spotChecksVerified: compliance.verified,
       complianceScore: compliance.score,
       notes: eligible
-        ? `Gear verified at start, ${compliance.verified}/${compliance.due} random spot checks and the final check. $${payoutEarned.toFixed(2)} daily rate ${shift.payoutStatus === 'PAID' ? 'credited' : 'pending advertiser payout'}.`
+        ? `Gear verified at start, ${compliance.verified}/${compliance.due} random spot checks and the final check. $${payoutEarned.toFixed(2)} daily rate ${payoutNow === 'PAID' ? 'sent to your bank account through Stripe' : 'being sent to your bank account through Stripe'}.`
         : `Payout withheld: ${forfeit ? 'shift ended without final gear check' : `${compliance.rejected} rejected / ${compliance.missed} missed of ${compliance.due} random spot checks`}.`,
     };
     addAuditLog('CAMPAIGN_EARNINGS', user.id, user.displayName, 'COURIER_GEAR_VERIFIED_PAYOUT',
@@ -7308,16 +7536,9 @@ Return ONLY a valid JSON object in this exact schema:
   });
 
   // 13. Perks Marketplace
-  // ---------- Premium perks: unlocked by routing earnings into the MutualPool account ----------
-  // A member whose employer or gig platform has deposited earnings into their MutualPool
-  // account within the window keeps premium perks unlocked. Any single deposit counts.
-  const PREMIUM_WINDOW_DAYS = Math.max(1, Number(process.env.PREMIUM_EARNINGS_WINDOW_DAYS) || 35);
-  const premiumStatus = (user: User | null | undefined): PremiumStatus => {
-    const lastAt = user?.earningsDeposit?.lastAt;
-    if (!lastAt) return { active: false, windowDays: PREMIUM_WINDOW_DAYS };
-    const until = new Date(new Date(lastAt).getTime() + PREMIUM_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-    return { active: until.getTime() > Date.now(), until: until.toISOString(), lastEarningsDepositAt: lastAt, windowDays: PREMIUM_WINDOW_DAYS };
-  };
+  // ---------- Premium perks: unlocked by good standing in a pod (src/server/premium.ts) ----------
+  const premiumStatus = (user: User | null | undefined): PremiumStatus =>
+    premiumStanding(user?.id, { pods, deposits, railTransfersForPod: podTransfers });
   const withPremium = (user: User) => ({ ...user, premium: premiumStatus(user) });
   const perkTier = (perk: Perk): PerkTier => perk.tier || 'STANDARD';
 
@@ -7361,7 +7582,7 @@ Return ONLY a valid JSON object in this exact schema:
     if (perkTier(perk) === 'PREMIUM' && !premiumStatus(users.find(u => u && u.id === user.id) || user).active) {
       return res.status(403).json({
         error: 'PREMIUM_REQUIRED',
-        message: `This is a premium perk. It unlocks when earnings are deposited into your MutualPool account (one deposit every ${PREMIUM_WINDOW_DAYS} days keeps it active).`,
+        message: `This is a premium perk. It unlocks once you've made ${PREMIUM_ON_TIME_REQUIRED} weekly deposits on time in an active pod.`,
         premium: premiumStatus(user),
       });
     }
@@ -12181,6 +12402,20 @@ function loadGearDesigns(): GearDesignOrder[] {
 }
 
 let gearDesigns: GearDesignOrder[] = loadGearDesigns();
+// Gear type -> Fourthwall product template (Admin > Fourthwall setup).
+let fourthwallSetups: FourthwallGearSetup[] = [];
+
+// The real Fourthwall API when FOURTHWALL_API_USERNAME/PASSWORD are set. In
+// DEMO_MODE without them, an offline stand-in (nothing is ordered or charged).
+let demoFourthwall: FourthwallApi | null = null;
+function fourthwallApi(): FourthwallApi | null {
+  const config = fourthwallConfigFromEnv();
+  if (config) return createFourthwallClient(config);
+  if (DEMO_MODE) return (demoFourthwall ||= createDemoFourthwall());
+  return null;
+}
+const FOURTHWALL_NOT_SET_UP = 'Fourthwall is not connected. Set FOURTHWALL_API_USERNAME and FOURTHWALL_API_PASSWORD (Fourthwall > Settings > For developers > Open API).';
+const fourthwallMessage = (err: unknown) => (err instanceof FourthwallApiError ? err.message : 'Fourthwall request failed.');
 
 function saveGearDesigns(): void {
   if (isPersistenceEnabled()) {
@@ -12206,7 +12441,7 @@ app.get(['/api/fourthwall/catalog', '/fourthwall/catalog'], (req: Request, res: 
 
 // Sponsors see their own designs; admins see all. Raw Fourthwall API responses stay server-side.
 function toDesignView(design: GearDesignOrder): GearDesignOrder {
-  const { fourthwallRawResponse: _raw, ...rest } = design;
+  const { fourthwallRawResponse: _raw, fourthwallOrderedBy: _by, ...rest } = design;
   return rest as GearDesignOrder;
 }
 
@@ -12339,14 +12574,16 @@ app.post(['/api/fourthwall/designs/:id/submit', '/fourthwall/designs/:id/submit'
   res.json({
     success: true,
     design: toDesignView(design),
-    message: 'Gear design submitted for stewardship approval. Upon approval it will be dispatched to Fourthwall.',
+    message: 'Gear design submitted for review. Once approved, MutualPool orders it from Fourthwall.',
   });
 });
 
-// 5. Admin Approves Gear Design & Dispatches a (paid) Order to the Fourthwall API
+// 5. Admin approves a design: its artwork is rendered and a hidden Fourthwall
+// product is created (free). The paid order is a separate step (5c).
 const designsBeingDispatched = new Set<string>();
 app.post(['/api/fourthwall/designs/:id/approve', '/fourthwall/designs/:id/approve'], async (req: Request, res: Response) => {
-  if (!checkIsAdmin(req)) {
+  const admin = getCurrentUser(req);
+  if (!admin || !checkIsAdmin(req)) {
     return res.status(403).json({ error: 'Access denied. Administrator role required.' });
   }
   const design = gearDesigns.find(d => d.id === req.params.id);
@@ -12354,39 +12591,274 @@ app.post(['/api/fourthwall/designs/:id/approve', '/fourthwall/designs/:id/approv
     return res.status(404).json({ error: 'Gear design not found' });
   }
   if (design.status !== 'PENDING_APPROVAL' && design.status !== 'DRAFT') {
-    return res.status(400).json({ error: `Design is ${String(design.status).toLowerCase()} and cannot be dispatched again.` });
+    return res.status(400).json({ error: `Design is ${String(design.status).toLowerCase()} and can't be approved again.` });
   }
+  const api = fourthwallApi();
+  if (!api) return res.status(503).json({ error: 'FOURTHWALL_NOT_CONFIGURED', message: FOURTHWALL_NOT_SET_UP });
+  const item = FOURTHWALL_GEAR_CATALOG.find(c => c.type === design.gearType);
+  const setup = fourthwallSetups.find(x => x.id === design.gearType);
+  const problem = productProblem(design, item, setup);
+  if (problem) return res.status(409).json({ error: 'NOT_READY', message: problem });
   if (designsBeingDispatched.has(design.id)) {
-    return res.status(409).json({ error: 'This design is already being dispatched.' });
+    return res.status(409).json({ error: 'BUSY', message: 'This design is already being sent to Fourthwall.' });
   }
 
   designsBeingDispatched.add(design.id);
   try {
-    const { shippingRecipient, adminNotes } = req.body || {};
-    const fwResult = await dispatchOrderToFourthwall(design, shippingRecipient);
-
-    design.status = 'DISPATCHED_TO_FOURTHWALL';
+    const product = await createProductForDesign(api, design, item!, setup!);
+    const { adminNotes } = req.body || {};
+    design.status = 'APPROVED';
     design.approvedAt = new Date().toISOString();
-    design.adminNotes = (typeof adminNotes === 'string' ? adminNotes.slice(0, 2000) : '') || 'Design approved for high-visibility courier fleet print run.';
-    design.fourthwallOrderId = fwResult.fourthwallOrderId;
-    design.fourthwallOrderNumber = fwResult.fourthwallOrderNumber;
-    design.fourthwallTrackingUrl = fwResult.fourthwallTrackingUrl;
-    design.fourthwallProductionStage = fwResult.productionStage;
-    design.fourthwallRawResponse = fwResult.rawResponse;
+    design.adminNotes = (typeof adminNotes === 'string' ? adminNotes.slice(0, 2000) : '') || 'Approved.';
+    design.fourthwallProductId = product.productId;
+    design.fourthwallColorName = product.colorName;
+    design.fourthwallMockups = product.mockups;
+    design.fourthwallError = undefined;
     design.updatedAt = new Date().toISOString();
-
     saveGearDesigns();
-
+    addAuditLog(undefined, admin.id, admin.displayName, 'CAMPAIGN_STATUS_CHANGED' as any,
+      `Approved gear design ${design.id} (${design.sponsorBrand} ${design.gearName}); Fourthwall product ${product.productId} created.`,
+      { designId: design.id, fourthwallProductId: product.productId });
     res.json({
       success: true,
       design: toDesignView(design),
-      message: `Design approved and manufacturing order ${fwResult.fourthwallOrderNumber} dispatched to Fourthwall print pipeline.`,
+      message: 'Design approved. The Fourthwall product is ready (hidden from your shop). Place the order from Admin > Gear approvals.',
     });
   } catch (err: any) {
-    console.error('[Fourthwall] Approval and dispatch error:', err);
-    res.status(500).json({ error: 'Fourthwall dispatch failed' });
+    console.error('[Fourthwall] Approval error:', err);
+    design.fourthwallError = fourthwallMessage(err);
+    design.updatedAt = new Date().toISOString();
+    saveGearDesigns();
+    res.status(502).json({ error: 'FOURTHWALL_ERROR', message: `Couldn't create the Fourthwall product: ${fourthwallMessage(err)}` });
   } finally {
     designsBeingDispatched.delete(design.id);
+  }
+});
+
+// 5b. Sizes the approved product comes in (for the order form).
+app.get(['/api/fourthwall/designs/:id/order-options', '/fourthwall/designs/:id/order-options'], async (req: Request, res: Response) => {
+  if (!checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  const design = gearDesigns.find(d => d.id === req.params.id);
+  if (!design) return res.status(404).json({ error: 'Gear design not found' });
+  if (!design.fourthwallProductId || !design.fourthwallColorName) return res.status(409).json({ error: 'NOT_APPROVED', message: 'Approve the design first.' });
+  const api = fourthwallApi();
+  if (!api) return res.status(503).json({ error: 'FOURTHWALL_NOT_CONFIGURED', message: FOURTHWALL_NOT_SET_UP });
+  try {
+    const product = await api.getProduct(design.fourthwallProductId);
+    const setup = fourthwallSetups.find(x => x.id === design.gearType);
+    res.json({
+      sizes: sizesForColor(product, design.fourthwallColorName).map(v => v.size),
+      colorName: design.fourthwallColorName,
+      plannedUnits: design.quantity,
+      minimumOrder: setup?.minimumOrder ?? null,
+      live: api.live,
+    });
+  } catch (err) {
+    res.status(502).json({ error: 'FOURTHWALL_ERROR', message: fourthwallMessage(err) });
+  }
+});
+
+function gearOrderRequest(design: GearDesignOrder, body: any, product: Awaited<ReturnType<FourthwallApi['getProduct']>>) {
+  const shipTo = parseShipTo(body?.shipTo);
+  if ('error' in shipTo) return { error: shipTo.error };
+  const sized = orderItems(product, design.fourthwallColorName!, body?.sizes && typeof body.sizes === 'object' ? body.sizes : {});
+  if ('error' in sized) return { error: sized.error };
+  return { request: externalOrderRequest(design, sized.items, shipTo), units: sized.units, shipTo };
+}
+
+// 5c. Price check: Fourthwall's cost for these sizes shipped to this address.
+app.post(['/api/fourthwall/designs/:id/order-quote', '/fourthwall/designs/:id/order-quote'], async (req: Request, res: Response) => {
+  if (!checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  const design = gearDesigns.find(d => d.id === req.params.id);
+  if (!design) return res.status(404).json({ error: 'Gear design not found' });
+  if (!design.fourthwallProductId || !design.fourthwallColorName) return res.status(409).json({ error: 'NOT_APPROVED', message: 'Approve the design first.' });
+  const api = fourthwallApi();
+  if (!api) return res.status(503).json({ error: 'FOURTHWALL_NOT_CONFIGURED', message: FOURTHWALL_NOT_SET_UP });
+  try {
+    const product = await api.getProduct(design.fourthwallProductId);
+    const built = gearOrderRequest(design, req.body, product);
+    if ('error' in built) return res.status(400).json({ error: 'INVALID_ORDER', message: built.error });
+    const check = await api.validateExternalOrder(built.request!);
+    const c = check.estimatedCosts;
+    res.json({
+      valid: Boolean(check.valid),
+      problems: (check.errors || []).map(e => e.message),
+      units: built.units,
+      costs: c ? { manufacturingUsd: moneyValue(c.manufacturingCost), fulfillmentUsd: moneyValue(c.fulfillmentFee), shippingUsd: moneyValue(c.shippingCost), totalUsd: moneyValue(c.totalCreatorCost) } : null,
+      delivery: check.estimatedDelivery || null,
+      live: api.live,
+    });
+  } catch (err) {
+    res.status(502).json({ error: 'FOURTHWALL_ERROR', message: fourthwallMessage(err) });
+  }
+});
+
+// 5d. Place the order. Fourthwall charges the shop's payment method. The
+// client must send back the total it showed the admin (confirmTotalUsd); if
+// Fourthwall's price has changed since, nothing is ordered.
+app.post(['/api/fourthwall/designs/:id/order', '/fourthwall/designs/:id/order'], async (req: Request, res: Response) => {
+  const admin = getCurrentUser(req);
+  if (!admin || !checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  const design = gearDesigns.find(d => d.id === req.params.id);
+  if (!design) return res.status(404).json({ error: 'Gear design not found' });
+  if (design.fourthwallOrderId) return res.status(409).json({ error: 'ALREADY_ORDERED', message: `Already ordered (Fourthwall order ${design.fourthwallOrderNumber}).` });
+  if (design.status !== 'APPROVED' || !design.fourthwallProductId || !design.fourthwallColorName) return res.status(409).json({ error: 'NOT_APPROVED', message: 'Approve the design first.' });
+  const api = fourthwallApi();
+  if (!api) return res.status(503).json({ error: 'FOURTHWALL_NOT_CONFIGURED', message: FOURTHWALL_NOT_SET_UP });
+  if (designsBeingDispatched.has(design.id)) return res.status(409).json({ error: 'BUSY', message: 'This order is already being placed.' });
+  const confirmTotal = Number(req.body?.confirmTotalUsd);
+  if (!Number.isFinite(confirmTotal) || confirmTotal <= 0) return res.status(400).json({ error: 'CONFIRM_TOTAL_REQUIRED', message: 'Check the price first.' });
+
+  designsBeingDispatched.add(design.id);
+  try {
+    const product = await api.getProduct(design.fourthwallProductId);
+    const built = gearOrderRequest(design, req.body, product);
+    if ('error' in built) return res.status(400).json({ error: 'INVALID_ORDER', message: built.error });
+    // An earlier attempt whose answer was lost may have gone through.
+    if (design.fourthwallOrderPlacing) {
+      const earlier = await api.getExternalOrder(FOURTHWALL_EXTERNAL_SOURCE, design.id);
+      if (earlier) {
+        recordOrder(design, earlier);
+        saveGearDesigns();
+        return res.json({ success: true, design: toDesignView(design), message: `Fourthwall already has this order (${design.fourthwallOrderNumber}); nothing new was ordered.` });
+      }
+    }
+    const check = await api.validateExternalOrder(built.request!);
+    if (!check.valid) return res.status(400).json({ error: 'INVALID_ORDER', message: (check.errors || []).map(e => e.message).join(' ') || 'Fourthwall rejected the order.' });
+    const total = moneyValue(check.estimatedCosts?.totalCreatorCost);
+    if (Math.abs(total - confirmTotal) > 0.009) {
+      return res.status(409).json({ error: 'PRICE_CHANGED', message: `Fourthwall's price is now $${total.toFixed(2)} (you approved $${confirmTotal.toFixed(2)}). Check it and try again.`, totalUsd: total });
+    }
+    design.fourthwallOrderPlacing = true;
+    design.fourthwallOrderedBy = admin.id;
+    design.fourthwallOrderUnits = built.units;
+    design.fourthwallOrderSizes = Object.fromEntries(Object.entries(req.body?.sizes || {}).filter(([, q]) => Number(q) > 0).map(([k, q]) => [k, Number(q)]));
+    design.fourthwallShipToSummary = `${built.shipTo!.firstName} ${built.shipTo!.lastName}, ${built.shipTo!.city}${built.shipTo!.state ? `, ${built.shipTo!.state}` : ''} ${built.shipTo!.country}`;
+    design.fourthwallOrderCostUsd = confirmTotal;
+    design.updatedAt = new Date().toISOString();
+    if (!(await persistNow())) {
+      design.fourthwallOrderPlacing = false;
+      return res.status(503).json({ error: 'SAVE_FAILED', message: 'Could not save before ordering. Nothing was ordered; try again.' });
+    }
+    const result = await placeOrderOnce(api, design, built.request!);
+    if (result.ok === false) {
+      const failed = result as Extract<typeof result, { ok: false }>;
+      if (!failed.unclear) design.fourthwallOrderPlacing = false;
+      design.fourthwallError = failed.message;
+      design.updatedAt = new Date().toISOString();
+      saveGearDesigns();
+      if (failed.unclear) reportIncident('error', 'fourthwall_order_unconfirmed', `Fourthwall order for gear design ${design.id} was not confirmed: ${failed.message}`, { designId: design.id });
+      return res.status(failed.status).json({ error: failed.unclear ? 'ORDER_UNCONFIRMED' : 'ORDER_REFUSED', message: failed.message });
+    }
+    recordOrder(design, (result as Extract<typeof result, { ok: true }>).order);
+    saveGearDesigns();
+    addAuditLog(undefined, admin.id, admin.displayName, 'PAYOUT_EXECUTED' as any,
+      `Ordered ${built.units} x ${design.gearName} for ${design.sponsorBrand} from Fourthwall (order ${design.fourthwallOrderNumber}, $${(design.fourthwallOrderCostUsd || 0).toFixed(2)}).`,
+      { designId: design.id, fourthwallOrderId: design.fourthwallOrderId });
+    res.json({ success: true, design: toDesignView(design), message: `Fourthwall order ${design.fourthwallOrderNumber} placed.` });
+  } catch (err) {
+    console.error('[Fourthwall] Order error:', err);
+    res.status(502).json({ error: 'FOURTHWALL_ERROR', message: fourthwallMessage(err) });
+  } finally {
+    designsBeingDispatched.delete(design.id);
+  }
+});
+
+// 5e. Ask Fourthwall for the order's current status (if a webhook was missed).
+app.post(['/api/fourthwall/designs/:id/refresh-status', '/fourthwall/designs/:id/refresh-status'], async (req: Request, res: Response) => {
+  if (!checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  const design = gearDesigns.find(d => d.id === req.params.id);
+  if (!design) return res.status(404).json({ error: 'Gear design not found' });
+  const api = fourthwallApi();
+  if (!api) return res.status(503).json({ error: 'FOURTHWALL_NOT_CONFIGURED', message: FOURTHWALL_NOT_SET_UP });
+  try {
+    if (!design.fourthwallOrderId) {
+      // An order whose answer was lost: see whether Fourthwall has it.
+      if (!design.fourthwallOrderPlacing) return res.status(409).json({ error: 'NOT_ORDERED', message: 'No order has been placed for this design.' });
+      const found = await api.getExternalOrder(FOURTHWALL_EXTERNAL_SOURCE, design.id);
+      if (found) recordOrder(design, found);
+      else { design.fourthwallOrderPlacing = false; design.fourthwallError = 'Fourthwall has no order for this design. Nothing was charged; you can place it again.'; }
+    } else {
+      const order = await api.getOrder(design.fourthwallOrderId);
+      applyOrderStatus(design, order.status, order.updatedAt);
+    }
+    design.updatedAt = new Date().toISOString();
+    saveGearDesigns();
+    res.json({ design: toDesignView(design) });
+  } catch (err) {
+    res.status(502).json({ error: 'FOURTHWALL_ERROR', message: fourthwallMessage(err) });
+  }
+});
+
+// 5f. Fourthwall setup: which Fourthwall product each gear type is printed on.
+app.get('/api/admin/fourthwall/setup', (req: Request, res: Response) => {
+  if (!checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  const api = fourthwallApi();
+  res.json({
+    connected: Boolean(api),
+    live: Boolean(api?.live),
+    webhookSecretSet: Boolean(process.env.FOURTHWALL_WEBHOOK_SECRET),
+    gear: FOURTHWALL_GEAR_CATALOG.map(item => ({
+      type: item.type,
+      name: item.name,
+      zones: item.supportedZones.map(z => ({ zone: z.zone, label: z.label })),
+      colors: item.availableColors,
+      setup: fourthwallSetups.find(x => x.id === item.type) || null,
+    })),
+  });
+});
+
+app.get('/api/admin/fourthwall/templates', async (req: Request, res: Response) => {
+  if (!checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  const api = fourthwallApi();
+  if (!api) return res.status(503).json({ error: 'FOURTHWALL_NOT_CONFIGURED', message: FOURTHWALL_NOT_SET_UP });
+  const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 80) : '';
+  const page = Math.min(50, Math.max(1, Number(req.query.page) || 1));
+  try {
+    const found = await api.searchTemplates(q, page);
+    res.json({
+      total: found.total,
+      page,
+      results: found.results.filter(t => t.supportsBackendRendering !== false).map(t => ({
+        productId: t.productId, name: t.name, brand: t.brand, category: t.category, thumbnail: t.thumbnail,
+        basePriceUsd: t.basePrice ? moneyValue(t.basePrice) : null, productionMethod: t.productionMethod,
+      })),
+    });
+  } catch (err) {
+    res.status(502).json({ error: 'FOURTHWALL_ERROR', message: fourthwallMessage(err) });
+  }
+});
+
+app.post('/api/admin/fourthwall/setup/:gearType', async (req: Request, res: Response) => {
+  const admin = getCurrentUser(req);
+  if (!admin || !checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  const item = FOURTHWALL_GEAR_CATALOG.find(c => c.type === req.params.gearType);
+  if (!item) return res.status(404).json({ error: 'Unknown gear type' });
+  const api = fourthwallApi();
+  if (!api) return res.status(503).json({ error: 'FOURTHWALL_NOT_CONFIGURED', message: FOURTHWALL_NOT_SET_UP });
+  const existing = fourthwallSetups.find(x => x.id === item.type);
+  const templateId = typeof req.body?.templateId === 'string' ? req.body.templateId.trim().slice(0, 100) : existing?.templateId;
+  if (!templateId) return res.status(400).json({ error: 'TEMPLATE_REQUIRED', message: 'Choose a Fourthwall product.' });
+  try {
+    const template = await api.getTemplate(templateId);
+    if (template.supportsBackendRendering === false) return res.status(400).json({ error: 'NOT_SUPPORTED', message: `Fourthwall can't print designs on "${template.name}" through the API. Choose another product.` });
+    const setup = suggestSetup(item, template);
+    // Keep the admin's earlier choices when the template is unchanged.
+    if (existing && existing.templateId === template.productId) {
+      setup.zoneRegions = Object.fromEntries(Object.entries(existing.zoneRegions).filter(([, r]) => setup.regions.some(x => x.region === r)));
+      setup.colorMap = Object.fromEntries(Object.entries(existing.colorMap).filter(([, c]) => setup.templateColors.includes(c as string)));
+    }
+    const problem = applySetupOverrides(setup, { zoneRegions: req.body?.zoneRegions, colorMap: req.body?.colorMap }, item);
+    if (problem) return res.status(400).json({ error: 'INVALID_SETUP', message: problem });
+    const saved: FourthwallGearSetup = { ...setup, updatedAt: new Date().toISOString(), updatedBy: admin.id };
+    fourthwallSetups = [...fourthwallSetups.filter(x => x.id !== item.type), saved];
+    requestFlush();
+    addAuditLog(undefined, admin.id, admin.displayName, 'CAMPAIGN_STATUS_CHANGED' as any,
+      `Set the Fourthwall product for ${item.name}: ${template.name} (${template.productId}).`, { gearType: item.type, templateId: template.productId });
+    res.json({ setup: saved });
+  } catch (err) {
+    const status = err instanceof FourthwallApiError && err.status === 404 ? 404 : 502;
+    res.status(status).json({ error: 'FOURTHWALL_ERROR', message: status === 404 ? 'Fourthwall has no product template with that id.' : fourthwallMessage(err) });
   }
 });
 
@@ -12444,21 +12916,21 @@ app.post(['/api/fourthwall/webhook', '/fourthwall/webhook'], (req: Request, res:
     return res.status(401).json({ error: 'Invalid webhook signature' });
   }
   try {
-    const { event, order_id, order_number, status, tracking_url } = req.body || {};
-    console.log(`[Fourthwall Webhook] Received ${event} for order ${order_id || order_number}`);
-
-    const match = gearDesigns.find(d =>
-      (order_id && d.fourthwallOrderId && d.fourthwallOrderId === order_id) ||
-      (order_number && d.fourthwallOrderNumber && d.fourthwallOrderNumber === order_number)
-    );
-    if (match) {
-      if (status === 'IN_PRODUCTION') match.fourthwallProductionStage = 'IN_PRODUCTION';
-      if (status === 'SHIPPED') match.fourthwallProductionStage = 'FULFILLED';
-      if (typeof tracking_url === 'string' && /^https:\/\//i.test(tracking_url)) match.fourthwallTrackingUrl = tracking_url;
-      match.updatedAt = new Date().toISOString();
-      saveGearDesigns();
+    // Envelope: { id, type: 'ORDER_UPDATED', data: { order, update } } or
+    // { type: 'ORDER_PLACED', data: order }. Other event types are ignored.
+    const order = orderFromWebhook(req.body);
+    if (!order) return res.json({ received: true });
+    const design = findDesignForOrder(gearDesigns, order);
+    if (design) {
+      if (!design.fourthwallOrderId) {
+        design.fourthwallOrderId = order.id;
+        design.fourthwallOrderNumber = order.friendlyId || order.id;
+        design.fourthwallOrderPlacing = false;
+        design.fourthwallError = undefined;
+      }
+      if (applyOrderStatus(design, order.status, order.updatedAt)) saveGearDesigns();
+      console.log(`[Fourthwall Webhook] ${req.body?.type} ${order.friendlyId || order.id}: ${order.status}`);
     }
-
     res.json({ received: true });
   } catch (err: any) {
     console.error('[Fourthwall Webhook] Error processing event:', err);
@@ -12471,13 +12943,13 @@ app.get(['/api/fourthwall/health', '/fourthwall/health'], (req: Request, res: Re
   if (!checkIsAdmin(req)) {
     return res.json({ status: 'ok' });
   }
-  const isConfigured = Boolean(process.env.FOURTHWALL_API_KEY || process.env.FOURTHWALL_ACCESS_TOKEN);
+  const api = fourthwallApi();
   res.json({
     status: 'ok',
-    configured: isConfigured,
-    mode: isConfigured ? 'live' : 'sandbox',
-    apiUrl: process.env.FOURTHWALL_API_URL || 'https://platform.fourthwall.com/v1',
-    shopId: process.env.FOURTHWALL_SHOP_ID || 'mutualpool-creator-shop',
+    configured: Boolean(api?.live),
+    mode: api?.live ? 'live' : api ? 'demo' : 'not_configured',
+    webhookSecretSet: Boolean(process.env.FOURTHWALL_WEBHOOK_SECRET),
+    gearTypesSetUp: fourthwallSetups.length,
     catalogItemsAvailable: FOURTHWALL_GEAR_CATALOG.length,
     activeOrdersCount: gearDesigns.length,
   });
@@ -12993,8 +13465,8 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
       if (q.includes('campaign') || q.includes('advertiser') || q.includes('wrap') || q.includes('brand') || q.includes('shift') || q.includes('hoodie') || q.includes('publicidad') || q.includes('embajador') || q.includes('vehículo') || q.includes('campagne') || q.includes('publicité') || q.includes('ambassadeur')) {
         if (isEs) {
           return {
-            spokenText: "Con el programa de Embajadores de Marca, los conductores reciben pagos diarios garantizados de $55 a $75 por participar en campañas seleccionadas e indumentaria verificada con IA Vision.",
-            displayText: "🚗 Campañas de Publicidad y Embajadores de Marca\n\n• Pagos diarios garantizados de $55 a $75/día según las campañas seleccionadas en las que participes.\n• Recibe sudaderas y bolsas térmicas oficiales gratuitas de la marca asociada.\n• Abono diario directo a tu saldo de MutualPool tras verificar el turno.\n• Verificación de turnos por IA Vision (selfie) y seguimiento GPS.",
+            spokenText: "Con el programa de Embajadores de Marca, los repartidores cobran una tarifa diaria (normalmente de $55 a $75) por cada turno de campaña verificado con IA Vision, enviada directo a su cuenta bancaria a través de Stripe.",
+            displayText: "🚗 Campañas de Publicidad y Embajadores de Marca\n\n• Tarifa diaria (normalmente de $55 a $75) por cada turno verificado, según la campaña. Un turno pagado por campaña al día.\n• Recibe sudaderas y bolsas térmicas oficiales gratuitas de la marca asociada.\n• El pago va directo a tu cuenta bancaria a través de Stripe tras verificar el turno.\n• Verificación por IA Vision: selfie inicial, verificaciones aleatorias y foto final. No rastreamos tu ubicación.",
             suggestedActions: [
               { label: "Ver Campañas Activas", action: "NAVIGATE_TAB", tab: "campaigns" },
               { label: "Portal de Anunciantes", action: "OPEN_ADVERTISER" }
@@ -13004,8 +13476,8 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
         }
         if (isFr) {
           return {
-            spokenText: "Grâce au programme Ambassadeur de Marque, les coursiers reçoivent une rémunération quotidienne de 55$ à 75$/jour pour chaque campagne sélectionnée validée par IA Vision.",
-            displayText: "🚗 Campagnes Publicitaires Véhicule & Ambassadeurs\n\n• Rémunération quotidienne de 55$ à 75$/jour selon les campagnes sélectionnées auxquelles vous participez.\n• Équipements premium gratuits (sweats, sacs isothermes) offerts par les marques.\n• Versement quotidien direct sur votre solde MutualPool.\n• Validation instantanée par IA Vision (selfie) et GPS.",
+            spokenText: "Grâce au programme Ambassadeur de Marque, les coursiers reçoivent un tarif journalier (généralement de 55 $ à 75 $) pour chaque tournée de campagne validée par IA Vision, versé directement sur leur compte bancaire via Stripe.",
+            displayText: "🚗 Campagnes Publicitaires Véhicule & Ambassadeurs\n\n• Tarif journalier (généralement de 55 $ à 75 $) pour chaque tournée validée, selon la campagne. Une tournée payée par campagne et par jour.\n• Équipements premium gratuits (sweats, sacs isothermes) offerts par les marques.\n• Versement direct sur votre compte bancaire via Stripe après validation.\n• Validation par IA Vision : selfie de départ, contrôles aléatoires et photo finale. Nous ne suivons pas votre position.",
             suggestedActions: [
               { label: "Voir les Campagnes", action: "NAVIGATE_TAB", tab: "campaigns" },
               { label: "Portail Annonceurs", action: "OPEN_ADVERTISER" }
@@ -13014,8 +13486,8 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
           };
         }
         return {
-          spokenText: "Through our Brand Ambassador program, gig drivers earn guaranteed daily payouts of $55 to $75 based on selected campaigns they participate in, verified with AI Vision and GPS.",
-          displayText: "🚗 Brand Ambassador & Sponsor Campaigns\n\n• Earn $55-$75/day in guaranteed daily payouts based on your selected campaigns.\n• Receive free premium sponsor apparel (weatherproof hoodies, insulated delivery bags).\n• Daily payouts credited to your MutualPool balance.\n• Shift verification powered by multimodal AI Vision selfies and GPS tracking.",
+          spokenText: "Through our Brand Ambassador program, couriers earn a daily rate, typically $55 to $75, for each campaign shift verified with AI Vision, paid straight to their bank account through Stripe.",
+          displayText: "🚗 Brand Ambassador & Sponsor Campaigns\n\n• Earn the campaign's daily rate (typically $55-$75) for each verified shift. One paid shift per campaign per day.\n• Receive free premium sponsor apparel (weatherproof hoodies, insulated delivery bags).\n• Pay goes straight to your bank account through Stripe, usually within 2 business days.\n• Verified by AI Vision: a start selfie, random selfie checks and a final photo. We don't track your location.",
           suggestedActions: [
             { label: "View Active Campaigns", action: "NAVIGATE_TAB", tab: "campaigns" },
             { label: "Advertiser Portal", action: "OPEN_ADVERTISER" }
@@ -13204,7 +13676,7 @@ MUTUALPOOL OFFICIAL FAQ KNOWLEDGE BASE:
 - Financial Awareness & Savings Range: in "Financial Awareness" a member enters a savings goal, take-home pay and bills, sees an estimate of what is left (an estimate, not guaranteed spare money) and confirms a weekly savings commitment. That commitment places them in a Savings Range, and "Join a Pod" shows MutualPool-hosted pods for that range. The profile is private to the member, is never shown to other members, and nobody is enrolled without confirming.
   * 7% Hardship Repayment Fee: added to a hardship advance when it is repaid.
   * No withdrawal fee, no card top-up fee, no interest. Fee changes get 30 days' notice in the app and apply only to pods that start afterwards.
-- Premium Perks: some partner perks are PREMIUM. They unlock for members whose employer or gig platform deposits earnings directly into their MutualPool account; one such deposit every 35 days keeps them unlocked. Direct deposit is optional. Members set it up from Add Funds (their MutualPool account and routing numbers). Standard perks stay open to every verified member.
+- Premium Perks: some partner perks are PREMIUM. They unlock for members in good standing in a savings pod: 4 weekly deposits on time in a row in an active pod. A week covered for the member (welcome match, hardship advance, pod buffer) restarts the count; falling behind or a hardship hold locks them again. The Perks page shows progress (e.g. 3/4 on time). Standard perks stay open to every verified member.
 
 4. CATEGORY: MISSED DEPOSITS, AUTONOMOUS AI CUSTODIAN, ESCROW & HARDSHIP
 - Missed deposit sequence (DEFAULT CONTROLS): (1) The Thursday sweep finds the balance short and records a missed deposit. The member is told in-app and by email, AND SO IS EVERY OTHER MEMBER OF THE POD (full transparency: pods hold each other accountable). The member has 24 HOURS to pay; a late deposit repays what was bridged rather than inflating the pot. (2) Meanwhile the pod's contingency buffer may bridge the week (a first pod can carry a Welcome Match equal to one deposit, granted once per person, never paid as cash, returned if unused), or MutualPool's System Deposits Escrow may bridge it. Anything bridged is money the member OWES. (3) 24 hours after the notice, still unpaid: the member is REMOVED from the pod (the remaining members then vote on whether to list the pod publicly to fill the slot or keep it private; ties keep it private), their ACCOUNT IS RESTRICTED (cannot create or join pods, swap, vote, or request hardship help; they can still add funds and pay), and ACH COLLECTION STARTS AUTOMATICALLY under their bank debit authorization for everything owed. Recovered money repays escrow, restores the buffer, then bridges the pod's later weeks. (4) Paying everything owed in full RESTORES the account automatically; nothing else is needed. (5) If a SECOND member of the same pod is in unsettled default, that member gets a second-default warning and a POD PAUSE VOTE opens for the members not in default: PAUSE (no deposits or payouts until the defaults are settled and an admin resumes) or COVER (keep going; the remaining members split the missing deposits equally each Thursday from their balances). A majority decides at once; the vote closes after 48 hours; undecided or tied votes pause the pod. Admins can also grant a grace period, cover the gap, or remove a member by hand. A member removed AFTER receiving their payout still owes the remaining deposits.
@@ -13220,10 +13692,10 @@ ${TREASURY_PROGRAM_ENABLED ? '- FDIC Pass-Through Insurance: each member has an 
 - Peer Rotation Slot Swaps: (a) Spot swap: proposal to one other member, both must consent in the app, positions trade. (b) Reprioritization vote: if more than half of the pod votes yes, the requester moves into the next payout slot and the displaced member takes the requester's old slot. Members who already received their payout cannot swap. In the early half of the rotation no swap or vote may put a newer member ahead of a more established one, and in pots over $1,000 every early slot must stay with a completed-pod or 90+ day member. The 3% Host Reward always follows the final slot.
 
 6. CATEGORY: BRAND AMBASSADOR SPONSORSHIP CAMPAIGNS
-- Daily Campaign Earnings: Couriers earn guaranteed daily payouts of $55-$75/day based on active participation in their selected brand campaigns.
+- Daily Campaign Earnings: Couriers earn the campaign's daily rate (typically $55-$75) for each verified shift; one paid shift per campaign per day. Pay is not guaranteed: a shift that fails its gear checks isn't paid, and a campaign pays only while its advertiser-funded budget lasts.
 - Free Apparel & Gear: Approved drivers get premium weatherproof hoodies and insulated bags.
-- Credited to the MutualPool balance: daily payouts are credited to the courier's balance once a shift is verified, ready to withdraw or to cover weekly pod deposits.
-- AI Vision & GPS Verification: Shift check-in verified via multimodal camera selfie and GPS route logging.
+- Paid to the courier's bank: once a shift is verified, MutualPool sends the pay to the bank account the courier set up with Stripe (identity and bank setup is required before starting a shift). It usually arrives within 2 business days. It is NOT credited to the MutualPool balance.
+- AI Vision Verification: a start selfie, random selfie checks during the shift (5 minutes to answer each) and a final gear photo. MutualPool does not track the courier's location.
 
 7. CATEGORY: GIG PERKS MARKETPLACE
 - Everyday perks (not offered by the delivery platforms): discounted quick meals at food trucks, coffee refills with restroom access, flat-tire patches and mobile mechanics, car washes, fuel delivery and EV charging, phone data plans and screen repair, chair massages, gym day passes, laundry, downtown parking, e-bike tune-ups, rain gear, haircuts, drop-in childcare and dog walking.
@@ -13611,6 +14083,7 @@ function registerPersistentState(): void {
   registerCollection({ collection: 'heroTrends', get: () => heroTrends, set: docs => { heroTrends = docs; } });
   registerCollection({ collection: 'heroCampaigns', get: () => heroCampaigns, set: docs => { heroCampaigns = docs; } });
   registerCollection({ collection: 'heroAssets', get: () => heroAssets, set: docs => { heroAssets = docs; } });
+  registerCollection({ collection: 'avatars', get: () => avatars, set: docs => { avatars = docs; } });
   registerCollection({ collection: 'heroPerformance', get: () => heroPerformance, set: docs => { heroPerformance = docs; } });
   registerCollection({ collection: 'heroSettings', get: () => (heroSettingsDoc ? [heroSettingsDoc] : []), set: docs => { heroSettingsDoc = (docs && docs[0]) || null; } });
   registerCollection({ collection: 'heroRuns', get: () => heroRuns, set: docs => { heroRuns = docs; } });
@@ -13625,6 +14098,7 @@ function registerPersistentState(): void {
   registerCollection({ collection: 'telemetryDays', get: () => telemetryDays, set: docs => { telemetryDays = docs; } });
   registerCollection({ collection: 'userFeedback', get: () => userFeedback, set: docs => { userFeedback = docs; } });
   registerCollection({ collection: 'gearDesigns', get: () => gearDesigns, set: docs => { gearDesigns = docs; } });
+  registerCollection({ collection: 'fourthwallSetups', get: () => fourthwallSetups, set: docs => { fourthwallSetups = docs; } });
   registerCollection({ collection: 'chatThreads', get: getChatThreads, set: setChatThreads });
   registerCollection({ collection: 'chatMessages', get: getChatMessages, set: docs => {
     setChatMessages(docs.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()));

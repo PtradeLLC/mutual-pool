@@ -93,10 +93,18 @@ export const TrustedCircleInviter: React.FC<TrustedCircleInviterProps> = ({
   const inviteLink = podId && inviteCode ? getPodShareUrl(podId, inviteCode) : null;
   const phoneInviteCount = invitedContacts.filter(c => c && isPhoneContact(c.emailOrPhone || '')).length;
 
+  const inviteMessage = () => {
+    const circleWord = getTraditionName(currentUser) || 'Trusted Circle savings pod';
+    return `Hey! Join my private ${circleWord} "${podName}" on MutualPool. Use my invite code: ${inviteCode} or tap: ${inviteLink}`;
+  };
+
+  // MutualPool doesn't send texts: phone invites go out from the member's own
+  // messages app, so friends see a message from someone they know.
+  const smsHref = (phone: string) => `sms:${phone}?&body=${encodeURIComponent(inviteMessage())}`;
+
   const handleCopy = () => {
     if (!inviteLink) return;
-    const circleWord = getTraditionName(currentUser) || 'Trusted Circle savings pod';
-    const text = `Hey! Join my private ${circleWord} "${podName}" on MutualPool. Use my invite code: ${inviteCode} or tap: ${inviteLink}`;
+    const text = inviteMessage();
     navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
@@ -622,7 +630,7 @@ export const TrustedCircleInviter: React.FC<TrustedCircleInviterProps> = ({
         {phoneInviteCount > 0 && (
           <div className="mb-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-1.5">
             <Phone className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
-            <span>{t('circleInviter.phoneNotice', { count: phoneInviteCount })}</span>
+            <span>{t(inviteLink ? 'circleInviter.phoneNoticeReady' : 'circleInviter.phoneNotice', { count: phoneInviteCount })}</span>
           </div>
         )}
         <div className="flex items-center justify-between mb-2">
@@ -659,6 +667,8 @@ export const TrustedCircleInviter: React.FC<TrustedCircleInviterProps> = ({
                       <CheckCircle2 className="w-3.5 h-3.5" />
                     ) : contact.isExistingMember ? (
                       <UserCheck className="w-3.5 h-3.5" />
+                    ) : isPhoneContact(contact.emailOrPhone || '') ? (
+                      <Phone className="w-3.5 h-3.5" />
                     ) : (
                       <Mail className="w-3.5 h-3.5" />
                     )}
@@ -684,9 +694,17 @@ export const TrustedCircleInviter: React.FC<TrustedCircleInviterProps> = ({
                     <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-[#005FB8] border border-blue-200">
                       {t('circleInviter.statusAutoInvited')}
                     </span>
+                  ) : isPhoneContact(contact.emailOrPhone || '') && inviteLink ? (
+                    <a
+                      href={smsHref(contact.emailOrPhone)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold bg-[#005FB8] text-white hover:bg-[#004a8f] transition-colors"
+                    >
+                      <Smartphone className="w-3 h-3" />
+                      {t('circleInviter.textInvite')}
+                    </a>
                   ) : (
                     <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                      {t('circleInviter.statusSmsEmailSent')}
+                      {t(isPhoneContact(contact.emailOrPhone || '') ? 'circleInviter.statusTextAfterCreate' : 'circleInviter.statusSmsEmailSent')}
                     </span>
                   )}
                 </div>
