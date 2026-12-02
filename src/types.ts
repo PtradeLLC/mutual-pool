@@ -568,12 +568,16 @@ export interface EarningsDepositRecord {
   platforms?: string[];
 }
 
+/** Premium perks: unlocked by good standing in a pod (src/server/premium.ts). */
 export interface PremiumStatus {
   active: boolean;
-  /** Premium stays active until this time unless another earnings deposit arrives first. */
-  until?: string;
-  lastEarningsDepositAt?: string;
-  windowDays: number;
+  /** On-time weekly deposits in a row (capped at `required`), from the member's best pod. */
+  onTimeDeposits: number;
+  required: number;
+  podId?: string;
+  podName?: string;
+  /** Why it isn't active: no active pod, behind on a deposit, or still building the streak. */
+  reason?: 'NO_ACTIVE_POD' | 'BEHIND' | 'BUILDING';
 }
 
 // --- Bank payments (provider-neutral rail, src/server/bankRail.ts) ------------
@@ -1235,6 +1239,15 @@ export interface AdCampaign {
   approvedAt?: string;
   approvedByUserId?: string;
   rejectionReason?: string;
+  /** Shift pay the advertiser has funded, recorded by an admin. Couriers are paid
+   *  by Stripe transfer only up to this amount (src/server/shiftPayouts.ts). */
+  payoutBudgetUsd?: number;
+  payoutBudgetUpdatedAt?: string;
+  payoutBudgetUpdatedBy?: string;
+  /** Read-only, computed for admins and the campaign owner. */
+  payoutsUsedUsd?: number;
+  payoutsOwedUsd?: number;
+  payoutBudgetLeftUsd?: number | null;
 }
 
 export interface CourierCampaignParticipation {
@@ -1363,7 +1376,7 @@ export interface CampaignShiftLog {
   verifiedPhoto: boolean;
   gearVerificationStatus?: GearVerificationStatus;
   gearVerification?: CourierGearVerification;
-  payoutStatus?: 'PENDING_GEAR_VERIFICATION' | 'PROCESSING' | 'PAID' | 'WITHHELD';
+  payoutStatus?: 'PENDING_GEAR_VERIFICATION' | 'PROCESSING' | 'PAID' | 'WITHHELD' | 'NEEDS_REVIEW';
   payoutTransferId?: string;
   spotChecks?: PhotoSpotCheck[];
   spotChecksCount?: number;
@@ -1470,7 +1483,8 @@ export type GearDesignStatus =
   | 'DISPATCHED_TO_FOURTHWALL' 
   | 'PRINTING' 
   | 'COMPLETED' 
-  | 'REJECTED';
+  | 'REJECTED'
+  | 'CANCELLED';
 
 export interface GearDesignZoneConfig {
   zone: GearPrintZone;
@@ -1501,7 +1515,23 @@ export interface GearCatalogItem {
     dimensions: string;
   }[];
   materialSpec: string;
-  fourthwallProductTemplateId: string;
+}
+
+// Which Fourthwall product template a gear type is printed on (set by an admin
+// in Fourthwall setup; see src/server/gearFulfillment.ts). id = gear type.
+export interface FourthwallGearSetup {
+  id: GearProductType;
+  templateId: string;
+  templateName: string;
+  templateBrand?: string;
+  minimumOrder?: number;
+  regions: { region: string; name: string }[];
+  templateColors: string[];
+  zoneRegions: Partial<Record<GearPrintZone, string>>;
+  regionSizes: Record<string, { width: number; height: number }>;
+  colorMap: Partial<Record<GearColor, string>>;
+  updatedAt: string;
+  updatedBy: string;
 }
 
 export interface GearDesignOrder {
@@ -1524,11 +1554,26 @@ export interface GearDesignOrder {
   approvedAt?: string;
   rejectedAt?: string;
   adminNotes?: string;
-  // Fourthwall Platform API Response details
+  // Fourthwall: the hidden product made on approval, then the order for it.
+  fourthwallProductId?: string;
+  fourthwallColorName?: string;
+  fourthwallMockups?: string[];
   fourthwallOrderId?: string;
   fourthwallOrderNumber?: string;
+  // Fourthwall's own order status (CONFIRMED, IN_PRODUCTION, SHIPPED, ...).
+  fourthwallOrderStatus?: string;
+  fourthwallOrderUpdatedAt?: string;
+  fourthwallOrderCostUsd?: number;
+  fourthwallOrderUnits?: number;
+  fourthwallOrderSizes?: Record<string, number>;
+  fourthwallShipToSummary?: string;
+  // Saved before the order request is sent, cleared once Fourthwall answers.
+  fourthwallOrderPlacing?: boolean;
+  fourthwallOrderedBy?: string;
+  fourthwallError?: string;
+  /** @deprecated Fourthwall sends no tracking link; kept for old records. */
   fourthwallTrackingUrl?: string;
-  fourthwallProductionStage?: 'SUBMITTED' | 'ARTWORK_VALIDATED' | 'PRINT_QUEUE' | 'IN_PRODUCTION' | 'FULFILLED';
+  fourthwallProductionStage?: 'SUBMITTED' | 'ARTWORK_VALIDATED' | 'PRINT_QUEUE' | 'IN_PRODUCTION' | 'FULFILLED' | 'CANCELLED';
   fourthwallRawResponse?: any;
   createdAt: string;
   updatedAt: string;

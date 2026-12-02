@@ -24,7 +24,6 @@ const JoinPodModal = lazyWithReload(() => import('./components/JoinPodModal').th
 const CreatePodModal = lazyWithReload(() => import('./components/CreatePodModal').then((module) => ({ default: module.CreatePodModal })));
 const StripeBankModal = lazyWithReload(() => import('./components/StripeBankModal').then((module) => ({ default: module.StripeBankModal })));
 const AddFundsModal = lazyWithReload(() => import('./components/AddFundsModal').then((module) => ({ default: module.AddFundsModal })));
-const DirectDepositModal = lazyWithReload(() => import('./components/DirectDepositModal').then((module) => ({ default: module.DirectDepositModal })));
 const KycVerificationModal = lazyWithReload(() => import('./components/KycVerificationModal').then((module) => ({ default: module.KycVerificationModal })));
 const PodAgreementModal = lazyWithReload(() => import('./components/PodAgreementModal').then((module) => ({ default: module.PodAgreementModal })));
 const CreatorPoolAgreementModal = lazyWithReload(() => import('./components/CreatorPoolAgreementModal').then((module) => ({ default: module.CreatorPoolAgreementModal })));
@@ -255,7 +254,6 @@ export default function App() {
   // money moves bank -> recipient; Add Funds/Treasury hide. Off until a
   // provider is connected (src/server/bankRail.ts).
   const [bankPayments, setBankPayments] = useState<BankPaymentsStatus | null>(null);
-  const [showDirectDepositModal, setShowDirectDepositModal] = useState(false);
   const [showHardshipModal, setShowHardshipModal] = useState(false);
   const [hardshipModalTab, setHardshipModalTab] = useState<'hardship' | 'trade'>('hardship');
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
@@ -2223,7 +2221,6 @@ export default function App() {
           {!isAdvertiser && activeTab === 'perks' && (
             <div id="section-perks" data-section="perks" className="scroll-mt-24 sm:scroll-mt-28 min-h-[500px]">
               <PerksMarketplace
-                onOpenDirectDeposit={() => setShowDirectDepositModal(true)}
                 currentUser={currentUser || {
                   id: 'usr_guest',
                   email: '',
@@ -2393,17 +2390,6 @@ export default function App() {
               setShowBankModal(false);
               fetchAppData(updatedUser?.id);
             }}
-          />
-        </Suspense>
-      )}
-
-      {showDirectDepositModal && currentUser && (
-        <Suspense fallback={null}>
-          <DirectDepositModal
-            isOpen={showDirectDepositModal}
-            user={currentUser}
-            onClose={() => setShowDirectDepositModal(false)}
-            onOpenAccount={() => setShowAddFundsModal(true)}
           />
         </Suspense>
       )}

@@ -1,0 +1,109 @@
+// Gear Studio end to end on the DEMO_MODE test server, which uses the offline
+// Fourthwall stand-in (src/server/fourthwallClient.ts): setup, approval,
+// price check, order, and a signed order update.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+
+const BASE_URL = process.env.TEST_BASE_URL || 'http://127.0.0.1:3000';
+const WEBHOOK_SECRET = process.env.FOURTHWALL_WEBHOOK_SECRET || 'fw_test_secret';
+const stamp = Date.now().toString(36);
+
+const user = (id: string, extra: Record<string, string> = {}) => ({ 'content-type': 'application/json', 'x-user-id': id, 'x-user-email': `${id}@example.test`, 'x-user-name': 'Gear Tester', ...extra });
+const admin = user(`usr_gear_admin_${stamp}`, { 'x-user-role': 'Admin' });
+const sponsor = user(`usr_gear_sponsor_${stamp}`);
+
+async function api(path: string, headers: Record<string, string>, body?: unknown, method?: string) {
+  const res = await fetch(`${BASE_URL}${path}`, { method: method || (body === undefined ? 'GET' : 'POST'), headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+}
+
+const SHIP_TO = { firstName: 'Ana', lastName: 'Lee', address1: '1 Main St', city: 'Austin', state: 'TX', zip: '78701', country: 'US' };
+
+test('a sponsor design is approved onto a Fourthwall product, priced, ordered once and tracked', async () => {
+  const status = await api('/api/admin/fourthwall/setup', admin);
+  assert.equal(status.status, 200);
+  assert.equal(status.body.connected, true);
+  assert.equal(status.body.live, false, 'tests never reach the real Fourthwall');
+  assert.equal((await api('/api/admin/fourthwall/setup', sponsor)).status, 403);
+
+  const found = await api('/api/admin/fourthwall/templates?q=hoodie', admin);
+  const template = found.body.results[0];
+  assert.ok(template?.productId);
+  const setup = await api('/api/admin/fourthwall/setup/HOODIE', admin, { templateId: template.productId });
+  assert.equal(setup.status, 200, JSON.stringify(setup.body));
+  assert.equal(setup.body.setup.colorMap.BLACK, 'Black');
+  assert.equal(setup.body.setup.zoneRegions.FRONT_CHEST, 'front');
+
+  const created = await api('/api/fourthwall/designs', sponsor, {
+    sponsorBrand: 'TestBrand', gearType: 'HOODIE', baseColor: 'BLACK', quantity: 12,
+    zones: {
+      FRONT_CHEST: { zone: 'FRONT_CHEST', label: 'Front', sponsorMessage: 'TESTBRAND', fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: true },
+      BACK_FULL: { zone: 'BACK_FULL', label: 'Back', sponsorMessage: 'Ride with us', fontSize: 'xl', textColor: '#ffffff', badgeStyle: 'OUTLINED', active: true },
+    },
+  });
+  assert.equal(created.status, 201);
+  const id = created.body.design.id;
+  assert.equal((await api(`/api/fourthwall/designs/${id}/submit`, sponsor, {})).status, 200);
+
+  assert.equal((await api(`/api/fourthwall/designs/${id}/approve`, sponsor, {})).status, 403);
+  const approved = await api(`/api/fourthwall/designs/${id}/approve`, admin, {});
+  assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  assert.equal(approved.body.design.status, 'APPROVED');
+  assert.ok(approved.body.design.fourthwallProductId);
+  assert.equal(approved.body.design.fourthwallOrderId, undefined, 'approval alone orders nothing');
+
+  const options = await api(`/api/fourthwall/designs/${id}/order-options`, admin);
+  assert.deepEqual(options.body.sizes, ['S', 'M', 'L', 'XL', '2XL']);
+
+  const order = { sizes: { M: 6, L: 6 }, shipTo: SHIP_TO };
+  assert.equal((await api(`/api/fourthwall/designs/${id}/order`, admin, order)).status, 400, 'the price must be checked first');
+  const quote = await api(`/api/fourthwall/designs/${id}/order-quote`, admin, order);
+  assert.equal(quote.status, 200, JSON.stringify(quote.body));
+  assert.equal(quote.body.valid, true);
+  assert.equal(quote.body.units, 12);
+  const total = quote.body.costs.totalUsd;
+  assert.ok(total > 0);
+
+  const wrongPrice = await api(`/api/fourthwall/designs/${id}/order`, admin, { ...order, confirmTotalUsd: total + 5 });
+  assert.equal(wrongPrice.status, 409);
+  assert.equal(wrongPrice.body.error, 'PRICE_CHANGED');
+
+  assert.equal((await api(`/api/fourthwall/designs/${id}/order`, sponsor, { ...order, confirmTotalUsd: total })).status, 403);
+  const placed = await api(`/api/fourthwall/designs/${id}/order`, admin, { ...order, confirmTotalUsd: total });
+  assert.equal(placed.status, 200, JSON.stringify(placed.body));
+  const d = placed.body.design;
+  assert.ok(d.fourthwallOrderId && d.fourthwallOrderNumber);
+  assert.equal(d.fourthwallOrderStatus, 'CONFIRMED');
+  assert.equal(d.fourthwallOrderUnits, 12);
+  assert.equal(d.fourthwallOrderCostUsd, total);
+
+  const again = await api(`/api/fourthwall/designs/${id}/order`, admin, { ...order, confirmTotalUsd: total });
+  assert.equal(again.status, 409);
+  assert.equal(again.body.error, 'ALREADY_ORDERED');
+
+  // Fourthwall reports the order in production (signed like the real webhook).
+  const payload = JSON.stringify({ id: `evt_${stamp}`, type: 'ORDER_UPDATED', apiVersion: 'V1', data: { order: { id: d.fourthwallOrderId, friendlyId: d.fourthwallOrderNumber, status: 'IN_PRODUCTION', updatedAt: new Date(Date.now() + 1000).toISOString() }, update: { type: 'STATUS' } } });
+  const signature = crypto.createHmac('sha256', WEBHOOK_SECRET).update(payload).digest('base64');
+  const hook = await fetch(`${BASE_URL}/api/fourthwall/webhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-fourthwall-hmac-sha256': signature }, body: payload });
+  assert.equal(hook.status, 200);
+  const after = await api(`/api/fourthwall/designs/${id}`, sponsor);
+  assert.equal(after.body.design.status, 'PRINTING');
+  assert.equal(after.body.design.fourthwallOrderStatus, 'IN_PRODUCTION');
+
+  // Admins can also ask Fourthwall directly.
+  const refreshed = await api(`/api/fourthwall/designs/${id}/refresh-status`, admin, {});
+  assert.equal(refreshed.status, 200);
+});
+
+test('a design is not approved while its gear type or print zones are not set up', async () => {
+  const created = await api('/api/fourthwall/designs', sponsor, {
+    sponsorBrand: 'TestBrand', gearType: 'COURIER_CAP', baseColor: 'BLACK', quantity: 5,
+    zones: { CROWN: { zone: 'CROWN', label: 'Crown', sponsorMessage: 'TB', fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: true } },
+  });
+  const id = created.body.design.id;
+  await api(`/api/fourthwall/designs/${id}/submit`, sponsor, {});
+  const r = await api(`/api/fourthwall/designs/${id}/approve`, admin, {});
+  assert.equal(r.status, 409);
+  assert.match(r.body.message, /Choose the Fourthwall product/);
+});

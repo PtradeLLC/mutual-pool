@@ -25,6 +25,11 @@ ENV NODE_ENV=production
 # on server-local time; without this the container runs on UTC. Override with
 # --set-env-vars=TZ=... if members are promised a different time zone.
 ENV TZ=America/New_York
+# Gear Studio draws sponsor text into print artwork (src/server/gearArtwork.ts);
+# the slim image has no fonts, so the text would come out blank without these.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core \
+  && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist

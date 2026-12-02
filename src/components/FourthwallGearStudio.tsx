@@ -281,18 +281,18 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
           // Orders are only ever placed by the server (admin-verified).
           const approveData = await approveRes.json().catch(() => ({}));
           if (!approveRes.ok || !approveData.design) {
-            throw new Error(approveData.error || 'Fourthwall dispatch failed');
+            throw new Error(approveData.message || approveData.error || 'Fourthwall product could not be created');
           }
           serverDesign = approveData.design;
         } catch (dispatchErr) {
-          toast.error(dispatchErr instanceof Error ? dispatchErr.message : 'Fourthwall dispatch failed', { title: 'Order Not Dispatched' });
+          toast.error(dispatchErr instanceof Error ? dispatchErr.message : 'Fourthwall product could not be created', { title: 'Not approved' });
           return;
         }
 
         setDispatchedOrder(serverDesign);
         toast.success(
-          `Order ${serverDesign.fourthwallOrderNumber || 'FW-ORDER'} successfully transmitted to Fourthwall print pipeline! Production confirmed for ${quantity} units.`,
-          { title: 'Fourthwall Order Dispatched' }
+          'Design approved and its Fourthwall product created. Place the order from Admin > Gear approvals.',
+          { title: 'Fourthwall product ready' }
         );
       } else {
         // Submit for stewardship review
@@ -1339,7 +1339,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                 </button>
 
                 <p className="text-[11px] text-slate-500 text-center leading-relaxed">
-                  Upon approval, design assets and fleet quantities are transmitted via the Fourthwall Ordering API to trigger direct-to-film printing.
+                  Once approved, the artwork is put on a Fourthwall product and MutualPool places the print order with Fourthwall. Costs shown here are estimates.
                 </p>
               </div>
 
@@ -1349,9 +1349,11 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-sm text-emerald-800 flex items-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      {dispatchedOrder.status === 'DISPATCHED_TO_FOURTHWALL' 
-                        ? 'Fourthwall Order Dispatched!' 
-                        : 'Design Submitted for Stewardship Approval'}
+                      {dispatchedOrder.fourthwallOrderNumber
+                        ? 'Ordered from Fourthwall'
+                        : dispatchedOrder.status === 'APPROVED'
+                        ? 'Approved: Fourthwall product ready'
+                        : 'Design submitted for review'}
                     </span>
                     <span className="font-mono text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold">
                       {dispatchedOrder.status}
@@ -1365,22 +1367,14 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                         <strong className="text-slate-900">{dispatchedOrder.fourthwallOrderNumber}</strong>
                       </div>
                       <div className="bg-white p-2 rounded-lg border border-emerald-200">
-                        <span className="text-[10px] text-slate-500 block font-sans">Production Pipeline</span>
-                        <strong className="text-emerald-700">{dispatchedOrder.fourthwallProductionStage || 'ARTWORK_VALIDATED'}</strong>
+                        <span className="text-[10px] text-slate-500 block font-sans">Fourthwall status</span>
+                        <strong className="text-emerald-700">{(dispatchedOrder.fourthwallOrderStatus || 'CONFIRMED').replace(/_/g, ' ').toLowerCase()}</strong>
                       </div>
                     </div>
                   )}
 
-                  {dispatchedOrder.fourthwallTrackingUrl && (
-                    <a
-                      href={dispatchedOrder.fourthwallTrackingUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] text-blue-700 hover:text-blue-900 underline font-mono"
-                    >
-                      <span>Track Order on Fourthwall Dashboard</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
+                  {dispatchedOrder.status === 'APPROVED' && !dispatchedOrder.fourthwallOrderNumber && (
+                    <p className="text-[11px] text-emerald-800">Place the order from Admin &gt; Gear approvals: choose sizes and the shipping address, check Fourthwall's price, then order.</p>
                   )}
                 </div>
               )}

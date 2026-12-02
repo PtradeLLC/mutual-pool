@@ -31,7 +31,8 @@ const serverEnv: NodeJS.ProcessEnv = {
   CRON_SECRET: 'test-cron-secret',
   GEMINI_API_KEY: '',
   GROQ_API_KEY: '',
-  FOURTHWALL_API_KEY: '',
+  FOURTHWALL_API_USERNAME: '',
+  FOURTHWALL_API_PASSWORD: '',
   FOURTHWALL_WEBHOOK_SECRET: 'fw_test_secret',
   // The server loads .env, which on a developer machine holds the live alert
   // webhook and mail key. Blank them (dotenv never overrides a variable that is

@@ -1,5 +1,6 @@
-// Premium perks unlock only for members whose earnings land in their MutualPool
-// account. Runs against the DEMO_MODE test server (see scripts/run-server-tests.ts).
+// Premium perks unlock for members in good standing in a pod (the rule itself is
+// unit-tested in tests/premium.test.ts). Runs against the DEMO_MODE test server
+// (see scripts/run-server-tests.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -22,7 +23,7 @@ async function api(path: string, init: RequestInit = {}) {
   return { status: res.status, body };
 }
 
-test('premium perks are locked until an earnings deposit arrives, then unlock', async () => {
+test('premium perks stay locked without good standing in a pod; standard perks stay open', async () => {
   const list = await api('/api/perks');
   assert.equal(list.status, 200);
   const premium = list.body.find((p: any) => p.tier === 'PREMIUM');
@@ -35,8 +36,10 @@ test('premium perks are locked until an earnings deposit arrives, then unlock', 
 
   const me = await api('/api/users/current');
   assert.equal(me.status, 200);
-  assert.equal(me.body.premium?.active, false);
-  assert.equal(me.body.premium?.windowDays, 35);
+  assert.deepEqual(
+    { active: me.body.premium?.active, onTime: me.body.premium?.onTimeDeposits, required: me.body.premium?.required, reason: me.body.premium?.reason },
+    { active: false, onTime: 0, required: 4, reason: 'NO_ACTIVE_POD' },
+  );
 
   const denied = await api('/api/perks/redeem', { method: 'POST', body: JSON.stringify({ perkId: premium.id }) });
   assert.equal(denied.status, 403);
@@ -45,22 +48,11 @@ test('premium perks are locked until an earnings deposit arrives, then unlock', 
   const ok = await api('/api/perks/redeem', { method: 'POST', body: JSON.stringify({ perkId: standard.id }) });
   assert.equal(ok.status, 200, 'standard perks stay open to every member');
 
+  // Earnings deposits no longer unlock premium perks.
   const deposit = await api('/api/platform/demo/earnings-deposit', { method: 'POST', body: JSON.stringify({ amount: 150, source: 'Demo Delivery Co' }) });
   assert.equal(deposit.status, 200);
-  assert.equal(deposit.body.user.premium.active, true);
-  assert.equal(deposit.body.user.earningsDeposit.count, 1);
-
-  const after = await api('/api/users/current');
-  assert.equal(after.body.premium.active, true);
-  assert.ok(new Date(after.body.premium.until).getTime() > Date.now());
-  assert.ok(after.body.treasury.balanceUsd >= 150, 'the deposit is spendable balance');
-
-  const unlocked = (await api('/api/perks')).body.find((p: any) => p.id === premium.id);
-  assert.equal(unlocked.locked, false);
-
-  const redeemed = await api('/api/perks/redeem', { method: 'POST', body: JSON.stringify({ perkId: premium.id }) });
-  assert.equal(redeemed.status, 200);
-  assert.ok(redeemed.body.redemption?.codeOrLink, 'the code is revealed once unlocked');
+  assert.equal(deposit.body.user.premium.active, false);
+  assert.equal((await api('/api/perks')).body.find((p: any) => p.id === premium.id).locked, true);
 });
 
 test('the demo earnings-deposit endpoint validates its input', async () => {

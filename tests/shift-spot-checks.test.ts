@@ -39,9 +39,9 @@ async function ensureCampaign() {
   CAMPAIGN.id = r.body.campaign.id;
 }
 
-async function startShift(u: TestUser) {
+async function startShift(u: TestUser, campaignId?: string) {
   await ensureCampaign();
-  const r = await api('/api/campaigns/shifts/start', u, { method: 'POST', body: { campaignId: CAMPAIGN.id, platform: 'DoorDash', neighborhood: 'Downtown', sampleTag: 'MATCH_ACTIVE_CAMPAIGN' } });
+  const r = await api('/api/campaigns/shifts/start', u, { method: 'POST', body: { campaignId: campaignId || CAMPAIGN.id, platform: 'DoorDash', neighborhood: 'Downtown', sampleTag: 'MATCH_ACTIVE_CAMPAIGN' } });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   return r.body.shift;
 }
@@ -118,21 +118,75 @@ test('spot checks surface only when due, are AI-verified, and decide the payout'
   assert.equal((await api('/api/campaigns/shifts/active', u)).body.shift, null);
 });
 
-test('a fully compliant shift is paid (demo credits the balance)', async () => {
-  const u = makeUser('clean');
-  const shift = await startShift(u);
+async function completeCleanShift(u: TestUser, campaignId?: string) {
+  const shift = await startShift(u, campaignId);
   for (let i = 0; i < 2; i++) {
     await api(`/api/campaigns/shifts/${shift.id}/force-prompt`, u, { method: 'POST' });
     const r = await api(`/api/campaigns/shifts/${shift.id}/spot-check`, u, { method: 'POST', body: { sampleTag: 'MATCH_ACTIVE_CAMPAIGN' } });
     assert.equal(r.body.check.status, 'VERIFIED');
   }
+  return api(`/api/campaigns/shifts/${shift.id}/complete`, u, { method: 'POST', body: { checkedGear: { 'Branded Hoodie': true, 'Hi-Vis Vest': true }, sampleTag: 'MATCH_ACTIVE_CAMPAIGN' } });
+}
+
+test('a fully compliant shift is paid by Stripe transfer to the courier, not to their balance', async () => {
+  const u = makeUser('clean');
   const before = await balance(u);
-  const done = await api(`/api/campaigns/shifts/${shift.id}/complete`, u, { method: 'POST', body: { checkedGear: { 'Branded Hoodie': true, 'Hi-Vis Vest': true }, sampleTag: 'MATCH_ACTIVE_CAMPAIGN' } });
+  const done = await completeCleanShift(u);
   assert.equal(done.status, 200, JSON.stringify(done.body));
   assert.equal(done.body.shift.payoutStatus, 'PAID');
+  assert.match(done.body.shift.payoutTransferId, /^tr_demo_shiftpay_/, 'demo stands in for the Stripe transfer');
   assert.equal(done.body.shift.complianceScore, 100);
   assert.equal(done.body.shift.courierPayoutEarned, 65);
-  assert.equal(await balance(u), before + 65);
+  assert.equal(await balance(u), before, 'shift pay goes to the bank, not the MutualPool balance');
+  const notes = await api('/api/notifications', u);
+  assert.ok(JSON.stringify(notes.body).includes('Shift pay sent'), 'the courier is told the pay is on its way');
+
+  // One paid shift per campaign per day.
+  const again = await api('/api/campaigns/shifts/start', u, { method: 'POST', body: { campaignId: CAMPAIGN.id, sampleTag: 'MATCH_ACTIVE_CAMPAIGN' } });
+  assert.equal(again.status, 409);
+  assert.equal(again.body.error, 'SHIFT_ALREADY_PAID_TODAY');
+});
+
+test('admins record campaign funding; shifts stop when the funded budget is used up', async () => {
+  // Its own campaign, so the budget doesn't affect other tests.
+  const created = await api('/api/campaigns', admin, { method: 'POST', body: { ...CAMPAIGN_INPUT, title: 'Budget Test Fleet' } });
+  const campaignId = created.body.campaign.id as string;
+  const start = (u: TestUser) => api('/api/campaigns/shifts/start', u, { method: 'POST', body: { campaignId, sampleTag: 'MATCH_ACTIVE_CAMPAIGN' } });
+  const setBudget = (u: TestUser, payoutBudgetUsd: unknown) => api(`/api/admin/campaigns/${campaignId}/payout-budget`, u, { method: 'POST', body: { payoutBudgetUsd } });
+
+  const [c1, c2, c3] = [makeUser('budget1'), makeUser('budget2'), makeUser('budget3')];
+  assert.equal((await api('/api/admin/shift-payouts', c1)).status, 403, 'admins only');
+  assert.equal((await setBudget(c1, 500)).status, 403);
+  assert.equal((await setBudget(admin, 'lots')).status, 400);
+
+  assert.equal((await setBudget(admin, 65)).status, 200);
+  const paid = await completeCleanShift(c1, campaignId);
+  assert.equal(paid.body.shift.payoutStatus, 'PAID');
+
+  const list = await api('/api/admin/shift-payouts', admin);
+  assert.equal(list.status, 200, JSON.stringify(list.body));
+  assert.equal(list.body.stripeMode, 'demo');
+  const summary = list.body.campaigns.find((c: any) => c.id === campaignId);
+  assert.deepEqual([summary.payoutBudgetUsd, summary.payoutsUsedUsd, summary.payoutBudgetLeftUsd], [65, 65, 0]);
+  const paidRow = list.body.recent.find((r: any) => r.campaignId === campaignId);
+  assert.equal(paidRow.status, 'PAID');
+  assert.match(paidRow.transferId, /^tr_demo_/);
+
+  const full = await start(c2);
+  assert.equal(full.status, 409);
+  assert.equal(full.body.error, 'CAMPAIGN_FULLY_BOOKED');
+  assert.equal((await setBudget(admin, 64)).status, 409, 'the budget can never be set below what was paid');
+
+  const more = await setBudget(admin, 130);
+  assert.equal(more.body.campaign.payoutBudgetLeftUsd, 65);
+  assert.equal((await start(c2)).status, 201);
+  const blocked = await start(c3);
+  assert.equal(blocked.body.error, 'CAMPAIGN_FULLY_BOOKED', 'a shift under way holds its share of the budget');
+
+  // A paid payout can't be re-sent or cancelled.
+  assert.equal((await api(`/api/admin/shift-payouts/${paidRow.shiftId}/resolve`, admin, { method: 'POST', body: { resolution: 'NOT_PAID_RETRY' } })).status, 409);
+  assert.equal((await api(`/api/admin/shift-payouts/${paidRow.shiftId}/resolve`, admin, { method: 'POST', body: { resolution: 'CANCEL', note: 'test' } })).status, 409);
+  assert.equal((await api(`/api/admin/shift-payouts/${paidRow.shiftId}/resolve`, admin, { method: 'POST', body: { resolution: 'CANCEL' } })).status, 400, 'cancelling needs a reason');
 });
 
 test('a failed final gear check does not end the shift; the courier can retake the photo', async () => {

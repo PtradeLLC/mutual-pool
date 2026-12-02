@@ -45,7 +45,7 @@ machine or change the strategy without first moving state out of memory.
          EMAIL_FROM='MutualPool <no-reply@themutualpool.com>' \
          ALERT_WEBHOOK_URL=https://hooks.slack.com/... \
          GEMINI_API_KEY=... GROQ_API_KEY=... \
-         FOURTHWALL_API_KEY=... FOURTHWALL_SHOP_ID=... FOURTHWALL_WEBHOOK_SECRET=...
+         FOURTHWALL_API_USERNAME=... FOURTHWALL_API_PASSWORD=... FOURTHWALL_WEBHOOK_SECRET=...
 
    `FIREBASE_SERVICE_ACCOUNT` is optional for the server itself (token
    verification works without it) but needed by `scripts/set-admin-claim.ts`.
