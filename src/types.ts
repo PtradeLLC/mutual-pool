@@ -130,6 +130,10 @@ export interface User {
   // Direct Pay: where this member is paid in their payout week (src/server/directPay.ts).
   // Shown only to their own pod's members while a payment to them is open.
   payoutMethods?: PayoutMethod[];
+  // Direct Pay: the card or bank MutualPool bills its own fees to (src/server/directPayFees.ts).
+  feeBilling?: FeeBillingMethod;
+  // Direct Pay: a fee charge failed. `restricted` after the retry also fails.
+  feesOverdue?: { since: string; amountUsd: number; failedCharges: number; restricted?: boolean };
   accountRestriction?: AccountRestriction;
   // Bank account in the member's name at Column (see src/server/custody.ts).
   custody?: MemberCustody;
@@ -571,6 +575,59 @@ export interface DirectPayment {
   resolution?: { outcome: 'PAID' | 'NOT_PAID'; at: string; byUserId: string; byName: string; note?: string };
   reminders?: string[];
   nudges?: Array<{ byUserId: string; at: string }>;
+}
+
+export interface FeeBillingMethod {
+  status: 'ACTIVE' | 'PENDING' | 'FAILED' | 'REMOVED';
+  kind: 'CARD' | 'BANK';
+  stripeCustomerId?: string;
+  paymentMethodId?: string;
+  mandateId?: string;
+  setupIntentId?: string;
+  brand?: string;
+  bankName?: string;
+  last4?: string;
+  addedAt: string;
+}
+
+// One MutualPool fee owed for a confirmed Direct Pay payment: the payer's 5%
+// (PAYMENT) or the recipient's 10% (PAYOUT). Billed through Stripe weekly.
+export interface DirectPayFee {
+  id: string;
+  userId: string;
+  userName: string;
+  podId: string;
+  podName: string;
+  cycleWeek: number;
+  paymentId: string;
+  kind: 'PAYMENT' | 'PAYOUT';
+  rate: number;
+  baseUsd: number;
+  amountUsd: number;
+  status: 'UNBILLED' | 'BILLING' | 'PAID' | 'WAIVED';
+  chargeId?: string;
+  createdAt: string;
+  updatedAt: string;
+  paidAt?: string;
+  waivedReason?: string;
+}
+
+export interface DirectPayFeeCharge {
+  id: string;
+  userId: string;
+  userName: string;
+  feeIds: string[];
+  amountUsd: number;
+  // NONE: there was no payment method on file to charge.
+  method: 'CARD' | 'BANK' | 'NONE';
+  last4?: string;
+  status: 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'NEEDS_REVIEW' | 'RETURNED';
+  trigger: 'WEEKLY' | 'RETRY' | 'MEMBER';
+  stripePaymentIntentId?: string;
+  failureReason?: string;
+  createdAt: string;
+  updatedAt: string;
+  settledAt?: string;
 }
 
 export interface DepositDefault {

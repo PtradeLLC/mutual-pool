@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, Plus, Trash2, ShieldCheck, Loader2 } from 'lucide-react';
 import type { PayoutMethod, PayoutMethodType } from '../types';
 import { useToast } from '../context/ToastContext';
+import { FeeBillingSection } from './FeeBillingSection';
 
 // "How you get paid" for Direct Pay pods (src/server/directPay.ts): the
 // accounts pod members pay in your payout week. Shown only to your own pod's
@@ -27,6 +28,7 @@ interface Props {
   onClose: () => void;
   defaultName?: string;
   onSaved?: (methods: PayoutMethod[]) => void;
+  onFeesChanged?: () => void;
 }
 
 const shown = (m: Pick<PayoutMethod, 'type' | 'handle'>) => {
@@ -37,7 +39,7 @@ const shown = (m: Pick<PayoutMethod, 'type' | 'handle'>) => {
   return p ? `(${p[1]}) ${p[2]}-${p[3]}` : m.handle;
 };
 
-export const PayoutMethodsModal: React.FC<Props> = ({ isOpen, onClose, defaultName, onSaved }) => {
+export const PayoutMethodsModal: React.FC<Props> = ({ isOpen, onClose, defaultName, onSaved, onFeesChanged }) => {
   const toast = useToast();
   const [methods, setMethods] = useState<PayoutMethod[]>([]);
   const [loading, setLoading] = useState(false);
@@ -111,7 +113,7 @@ export const PayoutMethodsModal: React.FC<Props> = ({ isOpen, onClose, defaultNa
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
         <div className="flex items-start justify-between p-5 border-b border-gray-200">
           <div>
-            <h2 id="payout-methods-title" className="text-lg font-bold text-[#111827]">How you get paid</h2>
+            <h2 id="payout-methods-title" className="text-lg font-bold text-[#111827]">How you pay and get paid</h2>
             <p className="text-xs text-[#6B7280] mt-1 leading-relaxed">
               In your payout week, the other members of your pod send their payments straight to you. MutualPool never holds the money.
               Only your pod&apos;s members see these details, and only while a payment to you is open.
@@ -184,6 +186,8 @@ export const PayoutMethodsModal: React.FC<Props> = ({ isOpen, onClose, defaultNa
           ) : null}
 
           {error && <p className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2.5" role="alert">{error}</p>}
+
+          <FeeBillingSection onChanged={onFeesChanged} />
         </div>
       </div>
     </div>

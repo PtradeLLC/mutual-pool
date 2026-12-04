@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Scale, CheckCircle2, AlertCircle } from 'lucide-react';
 import { User } from '../types';
 import { TERMS_VERSION } from '../lib/legal';
+import { useDirectPayMode } from '../lib/directPayMode';
 
 interface TermsAcceptanceGateProps {
   user: User;
@@ -15,6 +16,7 @@ interface TermsAcceptanceGateProps {
 // server also refuses money actions until acceptance is recorded.
 export const TermsAcceptanceGate: React.FC<TermsAcceptanceGateProps> = ({ user, onAccepted, onOpenTerms, onOpenPrivacy }) => {
   const [agreed, setAgreed] = useState(false);
+  const directPay = useDirectPayMode();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isUpdate = Boolean(user.termsAcceptedVersion);
@@ -54,8 +56,9 @@ export const TermsAcceptanceGate: React.FC<TermsAcceptanceGateProps> = ({ user, 
         </div>
 
         <p className="text-xs text-[#374151] leading-relaxed">
-          The terms explain your commitment to each pod you join, the fees ({'10% per payout'}) and the refundable 5% pod buffer, what happens if a member stops paying,
-          and how brand-campaign shifts are verified and paid.
+          {directPay
+            ? 'The terms explain your commitment to each pod you join, how members pay each other directly (MutualPool never holds the money), MutualPool\'s fees (5% of payments you make, 10% of payments you receive, billed separately), what happens if a member stops paying, and how brand-campaign shifts are verified and paid.'
+            : 'The terms explain your commitment to each pod you join, the fees (10% per payout) and the refundable 5% pod buffer, what happens if a member stops paying, and how brand-campaign shifts are verified and paid.'}
         </p>
 
         <label className="flex items-start gap-2.5 text-xs text-[#374151] cursor-pointer">

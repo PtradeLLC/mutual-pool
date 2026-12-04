@@ -35,6 +35,11 @@ const tick = async (now: Date) => {
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body;
 };
+// DEMO_MODE simulates Stripe: pm_demo_decline* cards are declined.
+const addFeeCard = (u: TestUser, paymentMethodId?: string) => api('/api/direct-pay/fees/setup', {
+  method: 'POST', headers: headers(u), body: JSON.stringify({ kind: 'CARD', ...(paymentMethodId ? { paymentMethodId } : {}) }),
+});
+const feesOf = async (u: TestUser) => (await api('/api/direct-pay/fees', { headers: headers(u) })).body;
 const addCashApp = (u: TestUser, tag: string) => api('/api/direct-pay/methods', {
   method: 'PUT', headers: headers(u), body: JSON.stringify({ methods: [{ type: 'CASHAPP', handle: `$${tag}`, accountName: u.name, confirmed: true }] }),
 });
@@ -86,6 +91,16 @@ test('Direct Pay: invite-only pods, free to join, members pay each other, deadli
   assert.equal(bad.status, 400, 'must confirm the account is theirs');
   for (const [u, tag] of [[ana, 'AnaTag'], [ben, 'BenTag'], [cara, 'CaraTag']] as const) assert.equal((await addCashApp(u, tag)).status, 200);
 
+  // ...and until everyone has a card or bank for MutualPool's fees.
+  const noFees = await api(`/api/pods/${podId}/lock`, { method: 'POST', headers: headers(ana), body: JSON.stringify({}) });
+  assert.equal(noFees.status, 400);
+  assert.equal(noFees.body.error, 'MEMBERS_FEE_METHOD_MISSING');
+  for (const u of [ana, ben, cara]) {
+    const added = await addFeeCard(u);
+    assert.equal(added.status, 200, JSON.stringify(added.body));
+    assert.equal(added.body.fees.billing.kind, 'CARD');
+  }
+
   const locked = await api(`/api/pods/${podId}/lock`, { method: 'POST', headers: headers(ana), body: JSON.stringify({}) });
   assert.equal(locked.status, 200, JSON.stringify(locked.body));
   assert.equal(locked.body.status, 'ACTIVE');
@@ -122,6 +137,16 @@ test('Direct Pay: invite-only pods, free to join, members pay each other, deadli
   assert.equal(recView.toConfirm[0].payerNote, 'ref 42');
   const ok = await api(`/api/direct-pay/payments/${pay1.id}/received`, { method: 'POST', headers: headers(recipient), body: '{}' });
   assert.equal(ok.body.payment.status, 'CONFIRMED');
+
+  // MutualPool's fees on the confirmed $20: 5% to the payer, 10% to the recipient, billed separately.
+  assert.equal((await feesOf(payer1)).unbilledUsd, 1);
+  assert.equal((await feesOf(recipient)).unbilledUsd, 2);
+  assert.equal((await feesOf(payer2)).unbilledUsd, 0, 'no fee on a payment not made');
+  const paid = await api('/api/direct-pay/fees/pay-now', { method: 'POST', headers: headers(payer1), body: '{}' });
+  assert.equal(paid.status, 200, JSON.stringify(paid.body));
+  assert.equal(paid.body.charge.status, 'SUCCEEDED');
+  assert.equal(paid.body.fees.paidUsd, 1);
+  assert.equal(paid.body.fees.unbilledUsd, 0);
 
   // payer2 never pays. A teammate nudges them.
   const pay2 = (await viewOf(payer2)).myPayments[0];
@@ -165,6 +190,8 @@ test('Direct Pay: an unconfirmed payment is never auto-confirmed and goes to adm
   for (const u of [a, b]) await api(`/api/pods/${podId}/agreement/sign`, { method: 'POST', headers: headers(u), body: JSON.stringify({ signatureName: u.name }) });
   await addCashApp(a, 'DeeTag');
   await addCashApp(b, 'EliTag');
+  await addFeeCard(a);
+  await addFeeCard(b);
   const locked = await api(`/api/pods/${podId}/lock`, { method: 'POST', headers: headers(a), body: '{}' });
   assert.equal(locked.status, 200, JSON.stringify(locked.body));
 
@@ -187,4 +214,51 @@ test('Direct Pay: an unconfirmed payment is never auto-confirmed and goes to adm
   const resolved = await api(`/api/admin/direct-pay/payments/${pay.id}/resolve`, { method: 'POST', headers: headers(admin, { 'x-user-role': 'Admin' }), body: JSON.stringify({ outcome: 'PAID', note: 'Screenshot checked' }) });
   assert.equal(resolved.status, 200, JSON.stringify(resolved.body));
   assert.equal(resolved.body.payment.status, 'CONFIRMED');
+});
+
+test('Direct Pay fees: a declined card is retried, then restricts the account until paid', async () => {
+  const fay = makeUser('Fay');
+  const gus = makeUser('Gus');
+  const created = await api('/api/pods', { method: 'POST', headers: headers(gus), body: JSON.stringify({ name: `DP Fees ${Date.now()}`, sizeTier: 2, depositTier: 50, podType: 'TRUSTED_CIRCLE' }) });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const podId = created.body.id;
+  assert.equal((await api(`/api/pods/${podId}/join`, { method: 'POST', headers: headers(fay), body: JSON.stringify({ inviteCode: created.body.inviteCode }) })).status, 200);
+  for (const u of [fay, gus]) await api(`/api/pods/${podId}/agreement/sign`, { method: 'POST', headers: headers(u), body: JSON.stringify({ signatureName: u.name }) });
+  await addCashApp(fay, 'FayTag');
+  await addCashApp(gus, 'GusTag');
+  await addFeeCard(fay, 'pm_demo_decline_fay');
+  await addFeeCard(gus);
+  const locked = await api(`/api/pods/${podId}/lock`, { method: 'POST', headers: headers(gus), body: '{}' });
+  assert.equal(locked.status, 200, JSON.stringify(locked.body));
+
+  // Make sure Fay is a payer this week: whoever pays, confirm it.
+  const view = (await api(`/api/pods/${podId}/direct-pay`, { headers: headers(gus) })).body;
+  const recipient = view.week.recipient.userId === fay.id ? fay : gus;
+  const payer = recipient === fay ? gus : fay;
+  const pay = (await api(`/api/pods/${podId}/direct-pay`, { headers: headers(payer) })).body.myPayments[0];
+  await api(`/api/direct-pay/payments/${pay.id}/sent`, { method: 'POST', headers: headers(payer), body: JSON.stringify({ method: 'CASHAPP' }) });
+  assert.equal((await api(`/api/direct-pay/payments/${pay.id}/received`, { method: 'POST', headers: headers(recipient), body: '{}' })).status, 200);
+  const fayOwes = payer === fay ? 2.5 : 5; // 5% of $50 as payer, 10% as recipient
+  assert.equal((await feesOf(fay)).unbilledUsd, fayOwes);
+
+  const first = await api('/api/direct-pay/fees/pay-now', { method: 'POST', headers: headers(fay), body: '{}' });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.charge.status, 'FAILED');
+  assert.equal(first.body.fees.overdue.failedCharges, 1);
+  assert.ok(!first.body.fees.overdue.restricted, 'one failure: told, not restricted yet');
+
+  const second = await api('/api/direct-pay/fees/pay-now', { method: 'POST', headers: headers(fay), body: '{}' });
+  assert.equal(second.body.fees.overdue.restricted, true);
+  const blocked = await api('/api/pods', { method: 'POST', headers: headers(fay), body: JSON.stringify({ name: 'Blocked', sizeTier: 2, depositTier: 20, podType: 'TRUSTED_CIRCLE' }) });
+  assert.equal(blocked.status, 403);
+  assert.equal(blocked.body.error, 'FEES_OVERDUE');
+
+  // A working card, then Pay now: paid, and the restriction lifts.
+  await addFeeCard(fay, 'pm_demo_good_fay');
+  const fixed = await api('/api/direct-pay/fees/pay-now', { method: 'POST', headers: headers(fay), body: '{}' });
+  assert.equal(fixed.body.charge.status, 'SUCCEEDED');
+  assert.equal(fixed.body.fees.overdue, null);
+  assert.equal(fixed.body.fees.paidUsd, fayOwes);
+  const allowed = await api('/api/pods', { method: 'POST', headers: headers(fay), body: JSON.stringify({ name: `Fay again ${Date.now()}`, sizeTier: 2, depositTier: 20, podType: 'TRUSTED_CIRCLE' }) });
+  assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
 });

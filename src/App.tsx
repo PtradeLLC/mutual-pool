@@ -9,6 +9,7 @@ import { PodCard } from './components/PodCard';
 import { SwipeablePodContainer } from './components/SwipeablePodContainer';
 import { WeeklySavingsChart } from './components/WeeklySavingsChart';
 import { UpcomingPayments } from './components/UpcomingPayments';
+import { DirectPayOverview } from './components/DirectPayOverview';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
 import { HardshipRequestModal } from './components/HardshipRequestModal';
 import { VoiceAgent } from './components/VoiceAgent';
@@ -96,6 +97,10 @@ interface BankPaymentsStatus {
   // Direct Pay (src/server/directPay.ts): members pay each other; nothing to link.
   mode?: 'DIRECT';
   payoutMethods?: Array<{ type: string; label: string; handle: string }>;
+  // Direct Pay fees (src/server/directPayFees.ts): billed to a card or bank.
+  feesEnabled?: boolean;
+  feeBilling?: { kind: 'CARD' | 'BANK'; brand: string | null; bankName: string | null; last4: string | null } | null;
+  feesOverdue?: { amountUsd: number; restricted?: boolean } | null;
 }
 import { useTranslation } from './i18n';
 import { fetchWithExponentialBackoff } from './utils/apiRetry';
@@ -521,6 +526,17 @@ export default function App() {
   // Direct Pay: members pay each other; invite-only at launch.
   const directPayOn = bankPayments?.mode === 'DIRECT';
   const payoutMethodsShort = (bankPayments?.payoutMethods || []).map(m => m.label).join(', ');
+  // Direct Pay setup: how you get paid, plus a card or bank for MutualPool's fees.
+  const feeMethodMissing = Boolean(directPayOn && bankPayments?.feesEnabled && !bankPayments?.feeBilling);
+  const feesOverdue = Boolean(directPayOn && bankPayments?.feesOverdue);
+  const directPayLabel = !payoutMethodsShort
+    ? 'Add how you get paid'
+    : feesOverdue
+      ? 'Fees overdue: pay now'
+      : feeMethodMissing
+        ? 'Add a card for fees'
+        : `Get paid by ${payoutMethodsShort}`;
+  const directPayNeedsAction = !payoutMethodsShort || feeMethodMissing || feesOverdue;
 
   // Returning from Stripe-hosted pages: refresh Connect status / wait for the top-up webhook.
   useEffect(() => {
@@ -530,7 +546,8 @@ export default function App() {
     const topupReturn = params.get('topup');
     const mandateReturn = params.get('mandate');
     const mandateSessionId = params.get('session_id');
-    if (!stripeReturn && !topupReturn && !mandateReturn) return;
+    const feesReturn = params.get('fees');
+    if (!stripeReturn && !topupReturn && !mandateReturn && !feesReturn) return;
 
     const cleanUrl = () => window.history.replaceState({}, '', window.location.pathname);
     (async () => {
@@ -574,6 +591,21 @@ export default function App() {
         }
       } else if (mandateReturn === 'cancelled') {
         toast.error('Bank authorization cancelled. You need it before creating or joining a pod.');
+      } else if (feesReturn === 'success') {
+        // Direct Pay: a card or bank was added for MutualPool's fees.
+        const res = await fetch('/api/direct-pay/fees/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId: mandateSessionId }),
+        }).catch(() => null);
+        const data = res?.ok ? await res.json().catch(() => null) : null;
+        if (data?.fees?.billing?.status === 'ACTIVE') toast.success('Payment method added for MutualPool fees.');
+        else toast.info('Your payment method is being confirmed. Bank accounts can take a little longer.');
+        void refreshBankPayments();
+        setShowPayoutMethodsModal(true);
+      } else if (feesReturn === 'cancelled') {
+        toast.error('No payment method added. You need one for MutualPool fees before your pod can start.');
+        setShowPayoutMethodsModal(true);
       }
       cleanUrl();
     })();
@@ -1987,13 +2019,13 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setShowPayoutMethodsModal(true)}
-                    className={payoutMethodsShort
+                    className={!directPayNeedsAction
                       ? 'px-3.5 py-2 rounded-lg bg-white hover:bg-gray-50 text-[#111827] border border-[#DDE1E6] font-semibold text-xs transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer'
-                      : 'px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95'}
-                    title="Where pod members pay you in your payout week"
+                      : `px-3.5 py-2 rounded-lg ${feesOverdue ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'} text-white font-bold text-xs transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95`}
+                    title="Where pod members pay you, and the card or bank for MutualPool's fees"
                   >
-                    <Wallet className={`w-4 h-4 ${payoutMethodsShort ? 'text-[#005FB8]' : 'text-white'}`} />
-                    <span>{payoutMethodsShort ? `Get paid by ${payoutMethodsShort}` : 'Add how you get paid'}</span>
+                    <Wallet className={`w-4 h-4 ${!directPayNeedsAction ? 'text-[#005FB8]' : 'text-white'}`} />
+                    <span>{directPayLabel}</span>
                   </button>
                 ) : bankPaymentsOn ? (
                   // Bank payments: no top-ups or Treasury; the Hardship Fund is paused.
@@ -2204,14 +2236,25 @@ export default function App() {
           />
         )}
 
+        {/* Direct Pay: members pay each other. No balances, debits or sweeps to show. */}
+        {!isAdvertiser && directPayOn && (
+          <DirectPayOverview
+            refreshKey={myPods}
+            onOpenPod={(podId) => {
+              const pod = myPods.find(p => p.id === podId);
+              if (pod) setSelectedPodDetail(pod);
+            }}
+          />
+        )}
+
         {/* FDIC Disclosure Notice Banner (Couriers & Admin only) */}
-        {!isAdvertiser && <FDICNoticeBanner />}
+        {!isAdvertiser && !directPayOn && <FDICNoticeBanner />}
 
         {/* Synchronized Platform Settlement Heartbeat (Couriers & Admin only) */}
-        {!isAdvertiser && <PlatformScheduleBanner onRefreshData={fetchAppData} currentUser={activeUser} />}
+        {!isAdvertiser && !directPayOn && <PlatformScheduleBanner onRefreshData={fetchAppData} currentUser={activeUser} />}
 
         {/* Member-Specific Upcoming Automated Payments (Couriers & Admin only) */}
-        {!isAdvertiser && (
+        {!isAdvertiser && !directPayOn && (
           <UpcomingPayments
             currentUser={activeUser}
             myPods={myPods}
@@ -2646,6 +2689,7 @@ export default function App() {
             onClose={() => setShowPayoutMethodsModal(false)}
             defaultName={currentUser.name || currentUser.displayName}
             onSaved={() => { void refreshBankPayments(); }}
+            onFeesChanged={() => { void refreshBankPayments(); }}
           />
         </Suspense>
       )}

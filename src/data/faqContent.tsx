@@ -5,6 +5,7 @@ import {
   Lock
 } from 'lucide-react';
 import { TREASURY_PROGRAM_ENABLED } from '../lib/treasuryClaims';
+import { directPayFaqItems, LEDGER_ONLY_FAQ_IDS } from './directPayFaq';
 
 export type FaqCategory = 
   | 'ALL'
@@ -130,7 +131,11 @@ export const FAQ_CATEGORIES: Record<SupportedLanguage, FaqCategoryInfo[]> = {
 // Items that only apply once member funds are held in Stripe Treasury accounts.
 const TREASURY_ONLY_FAQ_IDS = new Set(['faq_fdic_insurance']);
 
-export const getFaqItems = (lang: SupportedLanguage): LocalizedFaqItem[] => getFaqItemsRaw(lang).filter(item => TREASURY_PROGRAM_ENABLED || !TREASURY_ONLY_FAQ_IDS.has(item.id));
+export const getFaqItems = (lang: SupportedLanguage, directPay = false): LocalizedFaqItem[] => {
+  const items = getFaqItemsRaw(lang).filter(item => TREASURY_PROGRAM_ENABLED || !TREASURY_ONLY_FAQ_IDS.has(item.id));
+  // Direct Pay: members pay each other; drop the answers about balances and debits.
+  return directPay ? [...directPayFaqItems(lang), ...items.filter(item => !LEDGER_ONLY_FAQ_IDS.has(item.id))] : items;
+};
 
 const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
   if (lang === 'es') {

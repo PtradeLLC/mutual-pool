@@ -67,6 +67,17 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
   const [activeTab, setActiveTab] = useState<PodDetailTab>(() =>
     isDirectPay && (initialTab === 'deposits' || initialTab === 'hardship' || (initialTab === 'rotation' && pod.status !== 'FORMING')) ? 'payments' : initialTab);
   const [podLogs, setPodLogs] = useState<AuditLogEntry[]>([]);
+  // Direct Pay: each member's payment record ("Paid on time 8 of 9"), shown on their card.
+  const [directRecords, setDirectRecords] = useState<Record<string, { onTime: number; total: number; late: number }>>({});
+  useEffect(() => {
+    if (!isDirectPay || pod.status === 'FORMING') return;
+    let cancelled = false;
+    fetch(`/api/pods/${pod.id}/direct-pay`, { headers: { Accept: 'application/json' } })
+      .then(r => (r.ok ? r.json() : null))
+      .then(v => { if (!cancelled && v?.memberRecords) setDirectRecords(v.memberRecords); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isDirectPay, pod.id, pod.status, pod.currentCycleWeek]);
   const [depositing, setDepositing] = useState(false);
   const [processingPayout, setProcessingPayout] = useState(false);
   const [reasonInput, setReasonInput] = useState('');
@@ -1400,7 +1411,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
                   </span>
                 </div>
               </div>
-              {pod.status === 'ACTIVE' && isMember && (
+              {pod.status === 'ACTIVE' && isMember && !isDirectPay && (
                 <button
                   type="button"
                   onClick={handleDeposit}
@@ -1454,7 +1465,21 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
                             {t('podCreator.lastBadge' as any)}
                           </span>
                         )}
-                        {isPodCreator && (
+                        {isDirectPay && directRecords[member.userId] && directRecords[member.userId].total > 0 && (
+                          <span
+                            title="Direct Pay payments confirmed on time, across all their pods"
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${directRecords[member.userId].late > 0 ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}`}
+                          >
+                            On time {directRecords[member.userId].onTime}/{directRecords[member.userId].total}
+                          </span>
+                        )}
+                        {isPodCreator && isDirectPay && (
+                          <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-bold border border-purple-200 flex items-center gap-1">
+                            <ShieldCheck className="w-3 h-3 text-purple-700" />
+                            <span>POD CREATOR</span>
+                          </span>
+                        )}
+                        {isPodCreator && !isDirectPay && (
                           <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-bold border border-purple-200 flex items-center gap-1">
                             <ShieldCheck className="w-3 h-3 text-purple-700" />
                             <span>
@@ -1465,7 +1490,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
                             </span>
                           </span>
                         )}
-                        {isTransferredBeneficiary && (
+                        {isTransferredBeneficiary && !isDirectPay && (
                           <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold border border-emerald-300 flex items-center gap-1">
                             <Sparkles className="w-3 h-3 text-emerald-600" />
                             <span>

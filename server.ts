@@ -65,6 +65,8 @@ import {
   retrieveSetupIntentForSession,
   retrievePaymentMethod,
   createAchDebit,
+  createFeeBillingCheckoutSession,
+  createFeeCharge,
 } from './src/services/stripe';
 import { GoogleGenAI, Modality, Type } from '@google/genai';
 import Groq from 'groq-sdk';
@@ -131,7 +133,8 @@ import { premiumStanding, PREMIUM_ON_TIME_REQUIRED } from './src/server/premium'
 import { payShift, payDueShifts, resolveShiftPayout, payoutAccountReady, campaignBudgetLeftUsd, campaignPayoutsUsedUsd, campaignPayoutsOwedUsd, type PayableShift, type ShiftPayoutDeps, type AdminResolution } from './src/server/shiftPayouts';
 import { initBankPods, isBankPod, membersNotReady, startWeekContributions, finishWeek, handleFailedContribution } from './src/server/bankPods';
 import { setRailProvider, RailError } from './src/server/bankRail';
-import { initDirectPay, directPayEnabled, isDirectPod, directPayCollection, openWeek as openDirectPayWeek, directPayTick, membersWithoutPayoutMethod, validatePayoutMethods, podView as directPayPodView, canViewPod as canViewDirectPayPod, logAppOpened, markSent as markDirectPaymentSent, confirmReceived as confirmDirectPayment, reportNotReceived as reportDirectPaymentNotReceived, nudge as nudgeDirectPayment, resolvePayment as resolveDirectPayment, reviewQueue as directPayReviewQueue, recipientRemoved as directPayRecipientRemoved, DirectPayError, DIRECT_PAY_GRACE_MS, PAYOUT_METHOD_LABELS, displayHandle } from './src/server/directPay';
+import { initDirectPayFees, directPayFeesEnabled, directPayFeeCollection, directPayFeeChargeCollection, accrueFees, billingTick as directPayBillingTick, settleFeeCharge, isFeeCharge, payNow as payDirectPayFeesNow, resolveCharge as resolveDirectPayFeeCharge, setFeeBilling, feeMandateRevoked, feeSummary as directPayFeeSummary, adminFeeView as directPayAdminFeeView, membersWithoutFeeBilling, feesRestricted, hasFeeBilling, FeeError } from './src/server/directPayFees';
+import { initDirectPay, DIRECT_PAY_AGREEMENT_VERSION, directPayEnabled, isDirectPod, directPayCollection, openWeek as openDirectPayWeek, directPayTick, membersWithoutPayoutMethod, validatePayoutMethods, podView as directPayPodView, memberOverview as directPayMemberOverview, canViewPod as canViewDirectPayPod, logAppOpened, markSent as markDirectPaymentSent, confirmReceived as confirmDirectPayment, reportNotReceived as reportDirectPaymentNotReceived, nudge as nudgeDirectPayment, resolvePayment as resolveDirectPayment, reviewQueue as directPayReviewQueue, recipientRemoved as directPayRecipientRemoved, DirectPayError, DIRECT_PAY_GRACE_MS, PAYOUT_METHOD_LABELS, displayHandle } from './src/server/directPay';
 import { astraProvider, initAstra, connectUrl as astraConnectUrl, completeConnect as completeAstraConnect, refreshMember as refreshAstraMember, refreshAllTokens as refreshAstraTokens, handleWebhook as handleAstraWebhook, memberView as astraMemberView, asRailError as astraRailError } from './src/server/astraRail';
 import { verifyWebhookSignature as verifyAstraSignature } from './src/services/astra';
 
@@ -1704,6 +1707,12 @@ async function runDelinquencyTick(now: Date = new Date()): Promise<{ removed: nu
   } catch (err) {
     console.error('[Direct Pay] tick failed:', err);
   }
+  // Direct Pay fees: Friday billing of the week's confirmed payments, and retries.
+  try {
+    await directPayBillingTick(now);
+  } catch (err) {
+    console.error('[Direct Pay] fee billing failed:', err);
+  }
   for (const d of [...depositDefaults]) {
     if (!removalDue(d, now)) continue;
     // Direct Pay: removal and restriction only. There is no bank collection.
@@ -2081,6 +2090,47 @@ async function applyDebitMandateSetup(si: any): Promise<User | null> {
   return target;
 }
 
+// Direct Pay: record the card or bank a member added for MutualPool's fees.
+async function applyFeeBillingSetup(si: any): Promise<User | null> {
+  if (!si || !si.id) return null;
+  const customerId = typeof si.customer === 'string' ? si.customer : si.customer?.id;
+  const target = users.find(u => u && u.id === si.metadata?.userId);
+  if (!target) {
+    console.warn('[Fee billing] SetupIntent for unknown user:', si.id);
+    return null;
+  }
+  if (si.status !== 'succeeded') {
+    if (!hasFeeBilling(target)) {
+      target.feeBilling = { ...(target.feeBilling || { kind: 'CARD', addedAt: new Date().toISOString() }), status: si.status === 'canceled' ? 'FAILED' : 'PENDING', setupIntentId: si.id, stripeCustomerId: customerId || target.stripeCustomerId };
+      saveUsersToDisk();
+    }
+    return target;
+  }
+  if (target.feeBilling?.status === 'ACTIVE' && target.feeBilling.setupIntentId === si.id) return target; // redelivery
+  let pm: any = si.payment_method;
+  if (pm && typeof pm === 'string' && !DEMO_MODE) {
+    try { pm = await retrievePaymentMethod(pm); } catch (err) { console.warn('[Fee billing] Could not retrieve payment method:', err); }
+  }
+  const isBank = Boolean(pm && typeof pm === 'object' && (pm.type === 'us_bank_account' || pm.us_bank_account));
+  const card = pm && typeof pm === 'object' ? pm.card || {} : {};
+  const bank = pm && typeof pm === 'object' ? pm.us_bank_account || {} : {};
+  target.stripeCustomerId = customerId || target.stripeCustomerId;
+  setFeeBilling(target, {
+    status: 'ACTIVE',
+    kind: isBank ? 'BANK' : 'CARD',
+    stripeCustomerId: target.stripeCustomerId,
+    paymentMethodId: typeof pm === 'string' ? pm : pm?.id,
+    mandateId: typeof si.mandate === 'string' ? si.mandate : si.mandate?.id,
+    setupIntentId: si.id,
+    brand: isBank ? undefined : card.brand || undefined,
+    bankName: isBank ? bank.bank_name || undefined : undefined,
+    last4: (isBank ? bank.last4 : card.last4) || undefined,
+    addedAt: new Date().toISOString(),
+  });
+  saveUsersToDisk();
+  return target;
+}
+
 function markMandateRevoked(mandateId: string): void {
   const target = users.find(u => u && u.debitMandate?.mandateId === mandateId);
   if (!target || !target.debitMandate || target.debitMandate.status === 'REVOKED') return;
@@ -2172,6 +2222,13 @@ function reverseTopup(paymentIntentId: string, amountUsd: number, eventType: str
   notifyAdmins({ type: 'PAYMENT_FAILED', title: '🚨 Card top-up reversed', message: `${target.displayName}'s $${amount.toFixed(2)} card deposit was ${eventType === 'charge.dispute.created' ? 'disputed' : 'refunded'}. $${taken.toFixed(2)} recovered from their balance, $${shortfall.toFixed(2)} outstanding. Their account is on hold until you clear it in Admin Ops.`, metadata: { userId: target.id, paymentIntentId, shortfall } });
   createNotification({ userId: target.id, type: 'PAYMENT_FAILED', title: 'Account on hold', message: `A card payment of $${amount.toFixed(2)} to your account was ${eventType === 'charge.dispute.created' ? 'disputed by the cardholder' : 'refunded'}. Withdrawals and new pods are paused while we review it. Contact support if this is unexpected.` });
   return true;
+}
+
+function feesOverdueResponse(res: Response) {
+  return res.status(403).json({
+    error: 'FEES_OVERDUE',
+    message: 'Your MutualPool fees are overdue. Update your card or bank in "How you pay and get paid" and tap Pay now to create, join or start pods again.',
+  });
 }
 
 function riskHoldResponse(res: Response, user: User) {
@@ -3929,6 +3986,7 @@ app.get(['/api/health', '/health'], (req, res) => {
     }
     if (user.riskHold) return riskHoldResponse(res, user);
     if (restrictionFor(user)) return accountRestrictedResponse(res, user);
+    if (feesRestricted(users.find(u => u && u.id === user.id) || user)) return feesOverdueResponse(res);
 
     // Hard Gate: Maximum 3 Created Pods per User Limit (Anti-Fraud & Financial Integrity Policy)
     const userActiveCreatedPodsCount = pods.filter(p => {
@@ -4043,7 +4101,7 @@ app.get(['/api/health', '/health'], (req, res) => {
       status: 'FORMING',
       currentCycleWeek: 1,
       totalCycles: Number(sizeTier),
-      agreementVersion: 'v2.0-2026',
+      agreementVersion: onDirectPay ? DIRECT_PAY_AGREEMENT_VERSION : 'v2.0-2026',
       holdingFinAccountId: `fa_pod_holding_${Date.now()}`,
       createdBy: user.id,
       creatorName: user.displayName,
@@ -4295,6 +4353,7 @@ app.get(['/api/health', '/health'], (req, res) => {
       }
       if (user.riskHold) return riskHoldResponse(res, user);
       if (restrictionFor(user)) return accountRestrictedResponse(res, user);
+      if (feesRestricted(users.find(u => u && u.id === user.id) || user)) return feesOverdueResponse(res);
       // Join cap ladder: how big a pot a member may join grows with completed pods.
       if (pod.createdBy !== user.id) {
         const capProblem = potCapProblem(users.find(u => u && u.id === user.id) || user, pod);
@@ -4580,6 +4639,23 @@ app.get(['/api/health', '/health'], (req, res) => {
           error: 'MEMBERS_PAYOUT_METHODS_MISSING',
           message: `${missing.length} member(s) still need to add how they get paid (Cash App, Venmo, PayPal or Zelle): ${missing.map(m => m.displayName).join(', ')}.`,
           members: missing.map(m => ({ userId: m.userId, displayName: m.displayName })),
+        });
+      }
+      // MutualPool bills its fees to a card or bank each member adds.
+      const noFeeMethod = membersWithoutFeeBilling(pod);
+      if (noFeeMethod.length > 0) {
+        return res.status(400).json({
+          error: 'MEMBERS_FEE_METHOD_MISSING',
+          message: `${noFeeMethod.length} member(s) still need to add a card or bank for MutualPool's fees: ${noFeeMethod.map(m => m.displayName).join(', ')}.`,
+          members: noFeeMethod.map(m => ({ userId: m.userId, displayName: m.displayName })),
+        });
+      }
+      const owing = pod.members.filter(m => m && feesRestricted(users.find(u => u && u.id === m.userId)));
+      if (owing.length > 0) {
+        return res.status(400).json({
+          error: 'MEMBERS_FEES_OVERDUE',
+          message: `${owing.map(m => m.displayName).join(', ')} must pay overdue MutualPool fees before the pod can start.`,
+          members: owing.map(m => ({ userId: m.userId, displayName: m.displayName })),
         });
       }
     }
@@ -8283,6 +8359,9 @@ Return ONLY a valid JSON object in this exact schema:
         case 'checkout.session.async_payment_succeeded':
           if (obj.metadata?.kind === 'treasury_topup' && obj.payment_status === 'paid') {
             applied = creditTopup(obj.id, obj.metadata.userId, Number(obj.metadata.depositAmountUsd), 'checkout.session', typeof obj.payment_intent === 'string' ? obj.payment_intent : obj.payment_intent?.id);
+          } else if (obj.metadata?.kind === 'fee_billing' && obj.mode === 'setup' && obj.setup_intent) {
+            const si = typeof obj.setup_intent === 'object' ? obj.setup_intent : (DEMO_MODE ? null : await retrieveSetupIntentForSession(obj.id, 'fee_billing'));
+            if (si) await applyFeeBillingSetup(si);
           } else if (obj.metadata?.kind === 'debit_mandate' && obj.mode === 'setup' && obj.setup_intent) {
             const si = typeof obj.setup_intent === 'object' ? obj.setup_intent : (DEMO_MODE ? null : await retrieveSetupIntentForSession(obj.id));
             if (si) await applyDebitMandateSetup(si);
@@ -8291,29 +8370,40 @@ Return ONLY a valid JSON object in this exact schema:
         case 'setup_intent.succeeded':
         case 'setup_intent.setup_failed':
         case 'setup_intent.canceled':
-          if (obj.metadata?.kind === 'debit_mandate' || users.some(u => u && u.stripeCustomerId && u.stripeCustomerId === obj.customer)) {
+          if (obj.metadata?.kind === 'fee_billing') {
+            await applyFeeBillingSetup(obj);
+          } else if (obj.metadata?.kind === 'debit_mandate' || users.some(u => u && u.stripeCustomerId && u.stripeCustomerId === obj.customer)) {
             await applyDebitMandateSetup(obj);
           }
           break;
         case 'mandate.updated':
-          if (obj.status === 'inactive' && obj.id) markMandateRevoked(obj.id);
+          if (obj.status === 'inactive' && obj.id) {
+            if (!feeMandateRevoked(obj.id)) markMandateRevoked(obj.id);
+          }
           break;
         case 'payment_intent.succeeded':
           if (obj.metadata?.kind === 'treasury_topup') {
             applied = creditTopup(obj.id, obj.metadata.userId, Number(obj.metadata.depositAmountUsd), 'payment_intent');
           } else if (obj.metadata?.kind === 'ach_default_collection') {
             applied = settleAchCollection(obj.id, 'SUCCEEDED');
+          } else if (obj.metadata?.kind === 'direct_pay_fees') {
+            applied = settleFeeCharge(obj.id, 'SUCCEEDED');
           }
           break;
         case 'payment_intent.payment_failed':
         case 'payment_intent.canceled':
           if (obj.metadata?.kind === 'ach_default_collection') {
             applied = settleAchCollection(obj.id, 'FAILED', obj.last_payment_error?.message || obj.cancellation_reason || event.type);
+          } else if (obj.metadata?.kind === 'direct_pay_fees') {
+            applied = settleFeeCharge(obj.id, 'FAILED', obj.last_payment_error?.message || obj.cancellation_reason || event.type);
           }
           break;
         case 'charge.dispute.created':
         case 'charge.refunded':
-          if (obj.payment_intent && achCollections.some(c => c.stripePaymentIntentId === obj.payment_intent)) {
+          if (obj.payment_intent && isFeeCharge(String(obj.payment_intent))) {
+            // A fee charge was refunded or disputed: the fees are owed again.
+            applied = settleFeeCharge(String(obj.payment_intent), 'FAILED', obj.reason || event.type);
+          } else if (obj.payment_intent && achCollections.some(c => c.stripePaymentIntentId === obj.payment_intent)) {
             applied = settleAchCollection(String(obj.payment_intent), 'RETURNED', obj.reason || event.type);
           } else if (obj.payment_intent) {
             // A card top-up was refunded or charged back: take the money back out
@@ -9139,6 +9229,12 @@ MutualPool`,
     return res.status(502).json({ error: 'PAYMENTS_UNAVAILABLE', message: 'Our payments partner is unavailable. Please try again shortly.' });
   };
 
+  // Public (no sign-in): lets the landing page, Terms and copy match the payment mode.
+  app.get('/api/public/config', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.json({ directPay: directPayEnabled(), directPayFees: directPayEnabled() && directPayFeesEnabled() });
+  });
+
   app.get('/api/payments/status', (req: Request, res: Response) => {
     const user = getCurrentUser(req);
     if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
@@ -9153,6 +9249,9 @@ MutualPool`,
         mode: 'DIRECT',
         ready: true,
         payoutMethods: methods.map(m => ({ type: m.type, label: PAYOUT_METHOD_LABELS[m.type], handle: displayHandle(m) })),
+        feesEnabled: directPayFeesEnabled(),
+        feeBilling: me.feeBilling && me.feeBilling.status === 'ACTIVE' ? { kind: me.feeBilling.kind, brand: me.feeBilling.brand || null, bankName: me.feeBilling.bankName || null, last4: me.feeBilling.last4 || null } : null,
+        feesOverdue: me.feesOverdue || null,
       });
     }
     if (!railEnabled()) return res.json({ ...railStatus(), ready: false });
@@ -9200,6 +9299,14 @@ MutualPool`,
     res.json({ success: true, methods: result.methods });
   });
 
+  // The dashboard: the member's payments, confirmations and payout weeks across their pods.
+  app.get('/api/direct-pay/me', (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const me = users.find(u => u && u.id === user.id) || user;
+    res.json(directPayMemberOverview(me));
+  });
+
   // The pod page: this week's payments, the viewer's own payments and what they need to confirm.
   app.get('/api/pods/:id/direct-pay', (req: Request, res: Response) => {
     const user = getCurrentUser(req);
@@ -9229,6 +9336,105 @@ MutualPool`,
   app.post('/api/direct-pay/payments/:id/received', directPayAction((id, me) => confirmDirectPayment(id, me)));
   app.post('/api/direct-pay/payments/:id/not-received', directPayAction((id, me, b) => reportDirectPaymentNotReceived(id, me, { note: b.note })));
   app.post('/api/direct-pay/payments/:id/nudge', directPayAction((id, me) => nudgeDirectPayment(id, me)));
+
+  // ---- Direct Pay fees (src/server/directPayFees.ts): billed to a card or bank the member adds ----
+  const feeFail = (res: Response, err: unknown) => {
+    if (err instanceof FeeError) return res.status(err.status).json({ error: err.code, message: err.message });
+    console.error('[direct pay fees]', err);
+    return res.status(500).json({ error: 'FEES_FAILED', message: 'Something went wrong. Please try again.' });
+  };
+
+  app.get('/api/direct-pay/fees', (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const me = users.find(u => u && u.id === user.id) || user;
+    res.json(directPayFeeSummary(me));
+  });
+
+  // Start adding a card or bank for fees: returns a Stripe Checkout (setup) URL.
+  app.post('/api/direct-pay/fees/setup', async (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const me = users.find(u => u && u.id === user.id);
+    if (!me) return res.status(404).json({ error: 'USER_NOT_FOUND', message: 'Your account could not be found. Please sign in again.' });
+    if (!directPayFeesEnabled()) return res.status(400).json({ error: 'FEES_OFF', message: 'MutualPool fees are not being charged right now.' });
+    if (DEMO_MODE) {
+      // Demo/tests: simulate a completed Stripe setup.
+      const kind = req.body?.kind === 'BANK' ? 'BANK' : 'CARD';
+      me.stripeCustomerId = me.stripeCustomerId || `cus_demo_${me.id}`;
+      const pmId = typeof req.body?.paymentMethodId === 'string' ? req.body.paymentMethodId : `pm_demo_fee_${me.id}`;
+      await applyFeeBillingSetup({
+        id: `seti_demo_fee_${me.id}_${Date.now()}`,
+        status: 'succeeded',
+        customer: me.stripeCustomerId,
+        mandate: kind === 'BANK' ? `mandate_demo_fee_${me.id}` : undefined,
+        metadata: { userId: me.id, kind: 'fee_billing' },
+        payment_method: kind === 'BANK'
+          ? { id: pmId, type: 'us_bank_account', us_bank_account: { bank_name: 'Demo Bank', last4: '6789' } }
+          : { id: pmId, type: 'card', card: { brand: 'visa', last4: '4242' } },
+      });
+      return res.json({ success: true, simulated: true, fees: directPayFeeSummary(me) });
+    }
+    try {
+      const customerId = await getOrCreateCustomer(me);
+      if (me.stripeCustomerId !== customerId) {
+        me.stripeCustomerId = customerId;
+        saveUsersToDisk();
+      }
+      const session = await createFeeBillingCheckoutSession({ userId: me.id, customerId });
+      res.json({ success: true, url: session.url });
+    } catch (err: any) {
+      console.error('[/api/direct-pay/fees/setup] error:', err?.message);
+      res.status(502).json({ error: 'STRIPE_UNAVAILABLE', message: 'Could not open the card and bank setup. Please try again.' });
+    }
+  });
+
+  // Called when the member returns from Stripe Checkout (the webhook keeps it current afterwards).
+  app.post('/api/direct-pay/fees/refresh', async (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const me = users.find(u => u && u.id === user.id) || user;
+    const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+    if (!DEMO_MODE && sessionId.startsWith('cs_')) {
+      try {
+        const si = await retrieveSetupIntentForSession(sessionId, 'fee_billing');
+        if (si && si.metadata?.userId === me.id) await applyFeeBillingSetup(si);
+      } catch (err: any) {
+        console.error('[/api/direct-pay/fees/refresh] error:', err?.message);
+        return res.status(502).json({ error: 'STRIPE_UNAVAILABLE', message: 'Could not confirm your card or bank yet. It will update automatically.' });
+      }
+    }
+    res.json({ success: true, fees: directPayFeeSummary(me) });
+  });
+
+  app.post('/api/direct-pay/fees/pay-now', moneyRateLimiter, async (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const me = users.find(u => u && u.id === user.id);
+    if (!me) return res.status(404).json({ error: 'USER_NOT_FOUND', message: 'Your account could not be found. Please sign in again.' });
+    try {
+      const charge = await payDirectPayFeesNow(me);
+      res.json({ success: charge.status !== 'FAILED', charge, fees: directPayFeeSummary(me) });
+    } catch (err) {
+      feeFail(res, err);
+    }
+  });
+
+  app.get('/api/admin/direct-pay/fees', (req: Request, res: Response) => {
+    if (!checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN', message: 'Administrator role required.' });
+    res.json(directPayAdminFeeView());
+  });
+  app.post('/api/admin/direct-pay/fee-charges/:id/resolve', (req: Request, res: Response) => {
+    if (!checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN', message: 'Administrator role required.' });
+    const admin = getCurrentUser(req);
+    try {
+      const charge = resolveDirectPayFeeCharge(req.params.id, req.body?.outcome);
+      addAuditLog(undefined, admin?.id || 'admin', admin?.displayName || 'Admin', 'DIRECT_PAY_FEES_RESOLVED' as any, `Resolved fee charge ${charge.id} for ${charge.userName} as ${charge.status}.`, { chargeId: charge.id });
+      res.json({ success: true, charge });
+    } catch (err) {
+      feeFail(res, err);
+    }
+  });
 
   // Admin review: disputed payments, and payments marked paid but unconfirmed 48h after the deadline.
   app.get('/api/admin/direct-pay/review', (req: Request, res: Response) => {
@@ -14077,7 +14283,7 @@ MUTUALPOOL OFFICIAL FAQ KNOWLEDGE BASE:
 - What is MutualPool? A modernized peer-to-peer Rotating Savings and Credit Association (ROSCA) for anyone saving with people they trust.
 ${directPayOn ? '- How Pods Work: Members pay a fixed amount each week (e.g. $20/wk). Each week one member receives a payment from every other member (e.g. 10 members: $180 from the other 9). Over the cycle every member receives once.\n' : ledgerHowPodsWork}- 0% Interest, 0 Debt, No Credit Checks: MutualPool is NOT a loan, credit card, or bank. There is zero compounding interest, no predatory APR, and no credit score checks. Balances do not earn interest.
 - Who can join: 18+ and lives in the United States. One account per person. Non-US markets are not available yet. Gig work is not required (perks and brand campaigns are for gig workers).
-${directPayOn ? '- Before a pod can start every member must (a) verify identity (Stripe Identity) and (b) add how they get paid (Cash App, Venmo, PayPal or Zelle). No bank debit authorization is needed. The OPEN_MODAL target BANK opens "How you get paid".\n- Invite-only for now: Trusted Circles only (private, invite link/code). Open Pods and Join a Pod (matching with strangers) are off.\n' : ledgerJoinRules}- A member can have at most 3 pods they created forming or active at the same time. A pod needs at least 2 members to lock and start.
+${directPayOn ? '- Before a pod can start every member must (a) verify identity (Stripe Identity) and (b) add how they get paid (Cash App, Venmo, PayPal or Zelle). They also (c) add a card or bank for the MutualPool fees (through Stripe; only ever charged those fees). There is no bank debit authorization for contributions. The OPEN_MODAL target BANK opens "How you pay and get paid".\n- Invite-only for now: Trusted Circles only (private, invite link/code). Open Pods and Join a Pod (matching with strangers) are off.\n' : ledgerJoinRules}- A member can have at most 3 pods they created forming or active at the same time. A pod needs at least 2 members to lock and start.
 - A pod has 2 to 20 members (the creator chooses), and a full cycle lasts one week per member. Larger pods aren't offered: the last members would wait too long.
 - POD SIZE LADDER (how big a pot you may join; pot = weekly deposit x members): up to $1,000 before your first completed pod; up to $2,500 after 1 completed pod; up to $5,000 after 2; no limit after 3. Only pods completed with no missed deposit count. An unresolved missed deposit drops you back to the $1,000 tier until it is settled.
 - EARLY SLOTS BY TRUST: when the creator locks the pod, the first half of the rotation goes to the most established members: completed-pod members first, then members with 90+ days on MutualPool, then newer members. Random order within each group; the creator always takes the final slot. For pots over $1,000 every early slot must be held by a completed-pod or 90+ day member, otherwise the pod cannot lock. Pots of $1,000 or less always lock.
@@ -14414,6 +14620,8 @@ function registerPersistentState(): void {
   // Bank payments: weekly contribution and reserve-cover transfers.
   registerCollection({ collection: 'railTransfers', get: railCollections.transfers.get, set: railCollections.transfers.set });
   registerCollection({ collection: 'directPayments', get: directPayCollection.get, set: directPayCollection.set });
+  registerCollection({ collection: 'directPayFees', get: directPayFeeCollection.get, set: directPayFeeCollection.set });
+  registerCollection({ collection: 'directPayFeeCharges', get: directPayFeeChargeCollection.get, set: directPayFeeChargeCollection.set });
   registerCollection({ collection: 'processedPayments', get: () => processedPayments, set: docs => { processedPayments = docs; } });
   registerCollection({ collection: 'withdrawals', get: () => withdrawals, set: docs => { withdrawals = docs; } });
   registerCollection({ collection: 'welcomeMatchGrants', get: () => welcomeMatchGrants, set: docs => { welcomeMatchGrants = docs; } });
@@ -14459,7 +14667,47 @@ function registerPersistentState(): void {
     recordMissed: (pod, member, payment) => recordDirectPayDefault(pod, member, payment),
     settleMissed: (defaultId, payment) => settleDirectPayDefault(defaultId, payment),
     onCompleted: pod => onPodCompleted(pod),
+    onConfirmed: (payment, now) => accrueFees(payment, now),
     persist: () => { savePodsToDisk(); saveUsersToDisk(); requestFlush(); },
+  });
+  initDirectPayFees({
+    users: () => users,
+    pods: () => pods,
+    audit: (userId, userName, action, message, meta) => {
+      try { addAuditLog(undefined, userId, userName, action as any, message, meta || {}); } catch (err) { console.warn('[direct pay fees audit]', err); }
+    },
+    notify: (userId, type, title, message, metadata) => {
+      try { createNotification({ userId, type, title, message, metadata }); } catch (err) { console.warn('[direct pay fees notify]', err); }
+    },
+    email: (user, kind, subject, text) => {
+      if (!user?.email) return;
+      sendEmail({ to: user.email, kind, subject, text: `Hi ${user.displayName},\n\n${text}\n\nOpen MutualPool: ${appUrl()}`, onChange: requestFlush });
+    },
+    notifyAdmins: (title, message, metadata) => notifyAdmins({ type: 'PAYMENT_FAILED', title, message, metadata }),
+    incident: (code, message, meta) => reportIncident('error', code, message, meta || {}),
+    charge: async ({ user, billing, amountUsd, chargeId, description, metadata }) => {
+      if (DEMO_MODE) {
+        // Demo/tests: pm_demo_decline* simulates a declined card; bank debits stay processing.
+        if (String(billing.paymentMethodId || '').startsWith('pm_demo_decline')) {
+          const err: any = new Error('Your card was declined.');
+          err.type = 'StripeCardError';
+          throw err;
+        }
+        return { id: `pi_demo_${chargeId}`, status: billing.kind === 'BANK' ? 'processing' : 'succeeded' };
+      }
+      return createFeeCharge({
+        customerId: billing.stripeCustomerId || user.stripeCustomerId!,
+        paymentMethodId: billing.paymentMethodId!,
+        kind: billing.kind,
+        mandateId: billing.mandateId,
+        amountUsd,
+        idempotencyKey: chargeId,
+        description,
+        metadata,
+      });
+    },
+    persist: () => { saveUsersToDisk(); requestFlush(); },
+    persistNow: () => persistNow(),
   });
   initBankPods({
     users: () => users,
@@ -14580,6 +14828,7 @@ async function startServer() {
       entity: US_CONFIG.regulations.legalEntityName,
       retentionYears: Math.max(1, Math.round((US_CONFIG.regulations.dataRetentionDays || 2555) / 365)),
       treasuryEnabled: TREASURY_PROGRAM_ENABLED,
+      directPay: directPayEnabled(),
     });
     const lastUpdated = new Date(`${doc.version}T00:00:00Z`).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
     res.setHeader('Cache-Control', 'public, max-age=300');

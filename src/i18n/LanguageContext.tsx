@@ -5,6 +5,7 @@ import { es } from './es';
 import { fr } from './fr';
 import { formatCurrency as formatCountryCurrency } from '../services/currency/currencyService';
 import { TREASURY_PROGRAM_ENABLED } from '../lib/treasuryClaims';
+import { useDirectPayMode } from '../lib/directPayMode';
 
 const translationsMap: Record<SupportedLanguage, Record<TranslationKey, string>> = {
   en,
@@ -55,6 +56,9 @@ function getInitialLanguage(): SupportedLanguage {
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [language, setLanguageState] = useState<SupportedLanguage>(getInitialLanguage);
+  // Direct Pay (members pay each other): strings about balances, debits or
+  // deposit insurance are swapped for their "<key>.directPay" variant.
+  const directPay = useDirectPayMode();
 
   const setLanguage = (lang: SupportedLanguage) => {
     setLanguageState(lang);
@@ -87,6 +91,11 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!TREASURY_PROGRAM_ENABLED) {
       const altKey = `${key}.noTreasury` as TranslationKey;
       const alt = (currentDict as Record<string, string>)[altKey] || (translationsMap.en as Record<string, string>)[altKey];
+      if (alt) translation = alt;
+    }
+    if (directPay) {
+      const dpKey = `${key}.directPay`;
+      const alt = (currentDict as Record<string, string>)[dpKey] || (translationsMap.en as Record<string, string>)[dpKey];
       if (alt) translation = alt;
     }
 

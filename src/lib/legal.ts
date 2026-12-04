@@ -5,7 +5,7 @@
 //
 // Shared by the browser and the server.
 
-export const TERMS_VERSION = '2026-10-21';
+export const TERMS_VERSION = '2026-12-04';
 export const PRIVACY_VERSION = '2026-11-09';
 
 // Guarded so the same file works in the browser bundle and in Node.

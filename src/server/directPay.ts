@@ -36,6 +36,8 @@ export function directPayEnabled(): boolean {
   return String(env.DIRECT_PAY_ENABLED || '').toLowerCase() === 'true';
 }
 export const isDirectPod = (pod?: Pod | null): boolean => Boolean(pod && pod.paymentRail === 'DIRECT');
+/** The Pod Agreement members sign for Direct Pay pods (src/components/PodAgreementModal.tsx). */
+export const DIRECT_PAY_AGREEMENT_VERSION = 'direct-pay-v1-2026-12';
 
 export const DIRECT_PAY_TIMEZONE = env.DIRECT_PAY_TIMEZONE || 'America/New_York';
 /** Time after the deadline before a member who never paid is removed (decided: 48h). */
@@ -190,7 +192,7 @@ export function paymentReference(podId: string, cycleWeek: number, payerUserId: 
 // Deadlines (pure)
 // ---------------------------------------------------------------------------
 
-function tzParts(at: Date, tz: string) {
+export function tzParts(at: Date, tz: string) {
   const f = new Intl.DateTimeFormat('en-US', {
     timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
   });
@@ -251,6 +253,8 @@ export interface DirectPayDeps {
   /** A late payment was confirmed: settle the default it created. */
   settleMissed: (defaultId: string, payment: DirectPayment) => void;
   onCompleted: (pod: Pod) => void;
+  /** A payment was confirmed (by the recipient or an admin): MutualPool's fees on it are now owed. */
+  onConfirmed?: (payment: DirectPayment, now: Date) => void;
   persist: () => void;
 }
 
@@ -563,6 +567,7 @@ function confirm(p: DirectPayment, pod: Pod | null, by: 'RECIPIENT' | 'ADMIN', n
   p.confirmedBy = by;
   p.updatedAt = p.confirmedAt;
   if (p.defaultId) d.settleMissed(p.defaultId, p);
+  d.onConfirmed?.(p, now);
   if (pod) {
     const rec = pod.members.find(m => m && m.userId === p.recipientUserId);
     if (rec && rec.payoutCycleWeek === p.cycleWeek) {
@@ -801,5 +806,60 @@ export function podView(pod: Pod, viewer: User, isAdmin: boolean, now: Date = ne
     toConfirm,
     history,
     memberRecords,
+  };
+}
+
+/** The member's Direct Pay week across all their pods, for the dashboard. */
+export function memberOverview(viewer: User, now: Date = new Date()) {
+  const myPods = need().pods().filter(p => p && isDirectPod(p) && p.status === 'ACTIVE' && p.members.some(m => m && m.userId === viewer.id));
+  const mine = payments.filter(p => p.payerUserId === viewer.id || p.recipientUserId === viewer.id);
+  const item = (p: DirectPayment) => ({
+    id: p.id,
+    podId: p.podId,
+    podName: p.podName,
+    cycleWeek: p.cycleWeek,
+    amountUsd: p.amountUsd,
+    status: p.status,
+    late: Boolean(p.late),
+    dueAt: p.dueAt,
+    dueLabel: dueLabel(p.dueAt),
+    payerName: p.payerName,
+    recipientName: p.recipientName,
+    inReview: Boolean(p.escalatedAt) && p.status !== 'CONFIRMED',
+  });
+  const byDue = (a: DirectPayment, b: DirectPayment) => a.dueAt.localeCompare(b.dueAt);
+  const payoutWeeks = myPods.map(pod => {
+    const me = pod.members.find(m => m && m.userId === viewer.id)!;
+    const myWeek = (me.rotationIndex ?? 0) + 1;
+    const current = pod.directWeek?.cycleWeek || pod.currentCycleWeek || 1;
+    const currentDue = pod.directWeek?.dueAt ? new Date(pod.directWeek.dueAt).getTime() : directPayDueAt(now).getTime();
+    const weeksAway = myWeek - current;
+    const dueAt = new Date(currentDue + Math.max(0, weeksAway) * 7 * DAY_MS).toISOString();
+    return {
+      podId: pod.id,
+      podName: pod.name,
+      myWeek,
+      currentWeek: current,
+      totalCycles: pod.totalCycles || pod.members.length,
+      weeksAway,
+      received: Boolean(me.hasReceivedPayout),
+      // In the recipient's week every other member pays them the weekly amount.
+      expectedUsd: round2((Number(pod.depositTier) || 0) * Math.max(0, pod.members.length - 1)),
+      dueAt,
+      dueLabel: dueLabel(dueAt),
+    };
+  }).sort((a, b) => a.dueAt.localeCompare(b.dueAt));
+  const upcoming = myPods.map(p => p.directWeek?.dueAt).filter((x): x is string => Boolean(x)).sort()[0];
+  return {
+    timezone: DIRECT_PAY_TIMEZONE,
+    nextDueAt: upcoming || null,
+    nextDueLabel: upcoming ? dueLabel(upcoming) : null,
+    activePods: myPods.length,
+    toPay: mine.filter(p => p.payerUserId === viewer.id && (p.status === 'DUE' || p.status === 'DISPUTED')).sort(byDue).map(item),
+    waiting: mine.filter(p => p.payerUserId === viewer.id && p.status === 'SENT').sort(byDue).map(item),
+    toConfirm: mine.filter(p => p.recipientUserId === viewer.id && (p.status === 'SENT' || p.status === 'DISPUTED')).sort(byDue).map(item),
+    payoutWeeks,
+    record: reliability(viewer.id, now),
+    completedPods: viewer.completedPodsCount || 0,
   };
 }

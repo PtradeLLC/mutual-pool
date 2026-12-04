@@ -1,6 +1,8 @@
 # Tracking-only mode ("Direct Pay"): plan
 
-Status, 2026-12-03: phases 1–3 (section 6) are built behind `DIRECT_PAY_ENABLED=true` (off by default); phases 4–6 are not. Items marked **Decision** need the founder; items marked **Lawyer** need counsel before launch.
+Status, 2026-12-04: phases 1–6 (section 6) are built behind `DIRECT_PAY_ENABLED=true` (off by default). Fees (phase 5) are in `src/server/directPayFees.ts`; `DIRECT_PAY_FEES=off` turns them off for a fee-free beta. Not built: screenshot proof uploads, reminder Web Push/SMS, and other countries. Before real members: **Lawyer** review (section 8), live Stripe keys, and testing the pay links on real iOS and Android phones. Items marked **Decision** need the founder; items marked **Lawyer** need counsel before launch.
+
+How fees work as built (section 4): each fee is owed only once a payment is CONFIRMED (5% to the payer, 10% to the recipient). Fees are billed together every Friday at 9am Eastern for the payments confirmed before then, to a card or bank the member adds through Stripe Checkout (setup mode) before their pod can start. Cards are bundled until $10 (`DIRECT_PAY_CARD_BUNDLE_MIN_USD`) or 28 days. A failed charge is retried once after 72 hours; if that fails too the account is restricted (no creating, joining or starting pods) until the member pays with "Pay now". Admin Ops shows totals, overdue members and any charge Stripe didn't confirm.
 
 ## 1. The model in one paragraph
 
@@ -153,9 +155,11 @@ Made 2026-12-03:
 6. **Grace period:** 48 hours, set by `DEFAULT_REMOVAL_GRACE_HOURS` so it can be changed to 24.
 7. **US-only** at launch.
 
+8. **Fee timing** (2026-12-04): fees are owed when a payment is confirmed and charged on Fridays, so nobody pays a fee on a payment that didn't happen.
+
 Still open:
-- **The 5% reserve fee:** Pod Protection (a) or relabel (b), after the lawyer's answer (section 4).
-- **Fee timing:** charge the payer's 5% at "I paid" or at Thursday's deadline.
+- **The 5% fee:** Pod Protection (a) or relabel (b), after the lawyer's answer (section 4). Built as (b) for now: the copy calls it a 5% fee on each payment and says plainly that MutualPool doesn't cover missed payments.
+- **The 3% host reward:** not offered in Direct Pay pods for now. Option: turn it into a fee credit for the pod's host.
 
 ## 8. Questions for the lawyer
 

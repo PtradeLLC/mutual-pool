@@ -2,6 +2,40 @@ import React, { useState } from 'react';
 import { Pod, User } from '../types';
 import { FileText, CheckCircle2, Lock, ShieldCheck, AlertTriangle, X } from 'lucide-react';
 import { TREASURY_PROGRAM_ENABLED } from '../lib/treasuryClaims';
+import { FEES } from '../lib/legal';
+
+// Direct Pay pods (src/server/directPay.ts): members pay each other directly.
+const DIRECT_PAY_AGREEMENT_VERSION = 'direct-pay-v1-2026-12';
+const usd = (n: number) => `$${n.toFixed(2)}`;
+
+const DirectPayAgreementText: React.FC<{ pod: Pod }> = ({ pod }) => {
+  const amount = Number(pod.depositTier) || 0;
+  const members = pod.sizeTier || pod.members.length;
+  const weekTotal = amount * Math.max(1, members - 1);
+  const sections: Array<[string, React.ReactNode]> = [
+    ['1. How this pod works', <>Every week each member pays that week&apos;s recipient {usd(amount)} directly. With {members} members, the recipient receives {usd(amount)} from each of the other {members - 1} ({usd(weekTotal)} in total). The rotation order is fixed when the creator starts the pod; the creator takes the last turn, and the first half of the rotation goes to the members with the longest track record. The pod runs for {pod.totalCycles || members} weeks, one turn each.</>],
+    ['2. You pay each other directly', <>Payments go from your own Cash App, Venmo, PayPal, Zelle or bank account straight to the recipient. <strong>MutualPool never receives, holds or moves this money, and does not guarantee it.</strong> MutualPool organizes the pod, reminds everyone, and keeps the record. Opening an app from MutualPool is not proof of payment: a payment counts once the recipient confirms it (or MutualPool confirms it after a review).</>],
+    ['3. Deadlines and your commitment', <>Each week opens on Friday and payment is due by the end of Thursday, Eastern Time. You commit to paying every week of the cycle, including after you have received your own payout.</>],
+    ['4. Confirming honestly', <>When it&apos;s your payout week, check your app and tap Received for each payment that arrives, or Not received if it doesn&apos;t. Falsely marking a payment as sent, or falsely denying one arrived, breaks this agreement. In a dispute MutualPool may ask both members for evidence (such as the transaction ID) and decide for the pod&apos;s records; that doesn&apos;t move or refund any money.</>],
+    ['5. Missed payments', <>A payment not marked as sent by the deadline is late and the whole pod is told. If it is still unpaid 48 hours later, the member is removed from the pod and their account is restricted until they pay the member they owe and that payment is confirmed. <strong>MutualPool does not cover missed payments:</strong> the recipient receives what members actually send. A member who stops paying after receiving their payout is in default, and the default may be shared with the pod.</>],
+    ["6. MutualPool's fees", <>{Math.round(FEES.depositFeeRate * 100)}% of each payment you make ({usd(amount * FEES.depositFeeRate)} a week here) and {Math.round(FEES.payoutFeeRate * 100)}% of each payment you receive (about {usd(weekTotal * FEES.payoutFeeRate)} in your payout week), owed only once a payment is confirmed. They are charged to the card or bank you add for fees, normally on Fridays, and are never taken out of the money members send each other.</>],
+    ['7. Swaps and votes', <>Two members may swap payout weeks if both agree, and a member facing an emergency may ask the pod to vote them into the next slot (more than half must agree). Hardship advances are not available in Direct Pay pods.</>],
+    ['8. What members see', <>Pod members see your name, photo, each week&apos;s payment status and your payment record. Your payout accounts are shown only to your pod, and only while a payment to you is open.</>],
+  ];
+  return (
+    <>
+      <div className="p-3 bg-blue-50 border border-blue-200 rounded-md text-[#005FB8] font-medium">
+        <strong>PLAIN-LANGUAGE SUMMARY:</strong> You and the other members of &quot;{pod.name}&quot; agree to pay each other {usd(amount)} a week, directly, until everyone has had a turn. MutualPool keeps the record and reminds everyone; it never holds the money.
+      </div>
+      {sections.map(([title, body]) => (
+        <section key={title}>
+          <h4 className="font-bold text-[#111827] text-sm mb-1">{title}</h4>
+          <p>{body}</p>
+        </section>
+      ))}
+    </>
+  );
+};
 
 interface PodAgreementModalProps {
   pod: Pod;
@@ -11,6 +45,7 @@ interface PodAgreementModalProps {
 }
 
 export const PodAgreementModal: React.FC<PodAgreementModalProps> = ({ pod, user, onClose, onSigned }) => {
+  const isDirectPay = pod.paymentRail === 'DIRECT';
   const [signatureName, setSignatureName] = useState(user.displayName);
   const [acknowledged, setAcknowledged] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -79,7 +114,7 @@ export const PodAgreementModal: React.FC<PodAgreementModalProps> = ({ pod, user,
       const returnedPod: Pod = (data && data.pod) ? data.pod : {
         ...pod,
         members: updatedMembers,
-        agreementVersion: 'v2.0-2026',
+        agreementVersion: isDirectPay ? DIRECT_PAY_AGREEMENT_VERSION : 'v2.0-2026',
       };
 
       onSigned(returnedPod);
@@ -105,7 +140,7 @@ export const PodAgreementModal: React.FC<PodAgreementModalProps> = ({ pod, user,
             <FileText className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="text-xl font-bold text-[#111827]">Pod Mutual Agreement v2.0-2026</h3>
+            <h3 className="text-xl font-bold text-[#111827]">{isDirectPay ? 'Pod Agreement (Direct Pay)' : 'Pod Mutual Agreement v2.0-2026'}</h3>
             <p className="text-xs text-[#6B7280]">{pod.name} ({pod.sizeTier} Members @ ${pod.depositTier}/wk)</p>
           </div>
         </div>
@@ -118,6 +153,7 @@ export const PodAgreementModal: React.FC<PodAgreementModalProps> = ({ pod, user,
 
         {/* Scrollable Document Text */}
         <div className="overflow-y-auto space-y-4 text-xs text-[#4B5563] bg-[#F8FAFC] p-5 rounded-lg border border-[#E2E8F0] flex-1 leading-relaxed mb-4">
+          {isDirectPay ? <DirectPayAgreementText pod={pod} /> : (<>
           <div className="p-3 bg-blue-50 border border-blue-200 rounded-md text-[#005FB8] font-medium">
             <strong>PLAIN-LANGUAGE SUMMARY:</strong> This is a legally binding agreement for a digital Rotating Savings and Credit Association (ROSCA). All deposits are committed to weekly member rotation payouts.
           </div>
@@ -181,6 +217,7 @@ export const PodAgreementModal: React.FC<PodAgreementModalProps> = ({ pod, user,
               For new pod creators with verified KYC accounts, Mutual Pool provides a 100% platform-funded Welcome Match equal to the pod deposit tier (${(pod.welcomeMatchAmountUsd || pod.contingencyBufferInitialUsd || pod.depositTier || 20).toFixed(2)}). This non-withdrawable promotional credit is deposited directly into the pod's First-Cycle Contingency Buffer to safeguard rotation payout schedules against missed deposits during Cycle 1. If the pod disbands prior to activation, unspent match funds revert to Mutual Pool Treasury.
             </p>
           </section>
+          </>)}
         </div>
 
         {/* Signature Controls */}
@@ -194,7 +231,9 @@ export const PodAgreementModal: React.FC<PodAgreementModalProps> = ({ pod, user,
               className="mt-0.5 rounded border-gray-300 text-[#005FB8] focus:ring-[#005FB8] shrink-0"
             />
             <span>
-              I have read, understood, and agree to abide by all 7 clauses of the Pod Mutual Agreement v2.0-2026, including automated weekly deposit withdrawals and automated rotation payouts.
+              {isDirectPay
+                ? "I have read and agree to the Pod Agreement (Direct Pay): I will pay each week's recipient directly and on time for the whole cycle, confirm payments to me honestly, and pay MutualPool's fees, which are billed separately."
+                : 'I have read, understood, and agree to abide by all 7 clauses of the Pod Mutual Agreement v2.0-2026, including automated weekly deposit withdrawals and automated rotation payouts.'}
             </span>
           </label>
 
