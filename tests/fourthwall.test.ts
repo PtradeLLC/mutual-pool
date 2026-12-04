@@ -5,7 +5,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import sharp from 'sharp';
 import { createDemoFourthwall, createFourthwallClient, fourthwallConfigFromEnv, FourthwallApiError, type FourthwallApi, type FwExternalOrder, type FwTemplateDetail } from '../src/server/fourthwallClient';
-import { suggestSetup, applySetupOverrides, productProblem, createProductForDesign, orderItems, parseShipTo, externalOrderRequest, placeOrderOnce, applyOrderStatus, orderFromWebhook, findDesignForOrder, sizesForColor } from '../src/server/gearFulfillment';
+import { suggestSetup, applySetupOverrides, productProblem, explainOrderProblem, createProductForDesign, orderItems, parseShipTo, externalOrderRequest, placeOrderOnce, applyOrderStatus, orderFromWebhook, findDesignForOrder, sizesForColor } from '../src/server/gearFulfillment';
 import { renderZoneArtwork, wrapText } from '../src/server/gearArtwork';
 import { FOURTHWALL_GEAR_CATALOG } from '../src/services/fourthwall';
 import type { FourthwallGearSetup, GearDesignOrder } from '../src/types';
@@ -113,10 +113,14 @@ const TEMPLATE: FwTemplateDetail = {
     { color: { name: 'Orange', hex: '#f26b21' }, available: true, sizeVariants: [] },
     { color: { name: 'Pink', hex: '#f4b6c2' }, available: true, sizeVariants: [] },
   ],
+  // Shaped like Fourthwall's real responses (Dec 2026): one area can appear
+  // twice under two names, and each area says how it is produced.
   customizableAreas: [
-    { regionId: 'front', name: 'Front', available: true, dimensions: { dpi: 150, pixelsWidth: 1800, pixelsHeight: 2400, inchesWidth: 12, inchesHeight: 16 } },
-    { regionId: 'back', name: 'Back', available: true, dimensions: { dpi: 150, pixelsWidth: 1800, pixelsHeight: 2400, inchesWidth: 12, inchesHeight: 16 } },
-    { regionId: 'sleeve_left', name: 'Left Sleeve', available: true, dimensions: null },
+    { regionId: 'front', name: 'Front', available: true, productionMethod: 'DTFX', dimensions: { dpi: 150, pixelsWidth: 1800, pixelsHeight: 2400, inchesWidth: 12, inchesHeight: 16 } },
+    { regionId: 'back', name: 'Back', available: true, productionMethod: 'DTFX', dimensions: { dpi: 150, pixelsWidth: 1800, pixelsHeight: 2400, inchesWidth: 12, inchesHeight: 16 } },
+    { regionId: 'back', name: 'Back Large', available: true, productionMethod: 'DTFX', dimensions: { dpi: 150, pixelsWidth: 1800, pixelsHeight: 2400, inchesWidth: 12, inchesHeight: 16 } },
+    { regionId: 'long_sleeve_left_dtf', name: 'Sleeve Left', available: true, productionMethod: 'DTFX', dimensions: null },
+    { regionId: 'embroidery_wrist_right', name: 'Right wrist', available: true, productionMethod: 'EMBROIDERY', dimensions: null },
     { regionId: 'hood', name: 'Hood', available: false },
   ],
 };
@@ -127,7 +131,9 @@ function setupFor(): FourthwallGearSetup {
 
 test('the setup guesses print areas and colors from the Fourthwall template', () => {
   const s = setupFor();
-  assert.deepEqual(s.zoneRegions, { FRONT_CHEST: 'front', BACK_FULL: 'back', LEFT_SLEEVE: 'sleeve_left' });
+  assert.deepEqual(s.zoneRegions, { FRONT_CHEST: 'front', BACK_FULL: 'back', LEFT_SLEEVE: 'long_sleeve_left_dtf', RIGHT_SLEEVE: 'embroidery_wrist_right' });
+  assert.equal(s.regions.filter(r => r.region === 'back').length, 1, 'a print area listed twice appears once');
+  assert.equal(s.regions.find(r => r.region === 'embroidery_wrist_right')?.method, 'EMBROIDERY');
   assert.equal(s.colorMap.BLACK, 'Black');
   assert.equal(s.colorMap.STEALTH_CHARCOAL, 'Dark Grey Heather');
   assert.equal(s.colorMap.SAFETY_ORANGE, 'Orange');
@@ -140,7 +146,7 @@ test('admin changes to the setup must name real print areas and colors', () => {
   const s = setupFor();
   assert.match(applySetupOverrides(s, { zoneRegions: { RIGHT_SLEEVE: 'hood' } }, HOODIE)!, /no print area/);
   assert.match(applySetupOverrides(s, { colorMap: { NAVY: 'Navy' } }, HOODIE)!, /doesn't come in/);
-  assert.match(applySetupOverrides(s, { zoneRegions: { RIGHT_SLEEVE: 'front' } }, HOODIE)!, /same Fourthwall print area/);
+  assert.match(applySetupOverrides(setupFor(), { zoneRegions: { RIGHT_SLEEVE: 'front' } }, HOODIE)!, /same Fourthwall print area/);
   const ok = setupFor();
   assert.equal(applySetupOverrides(ok, { zoneRegions: { LEFT_SLEEVE: '' }, colorMap: { NAVY: 'Black' } }, HOODIE), null);
   assert.equal(ok.zoneRegions.LEFT_SLEEVE, undefined);
@@ -167,8 +173,20 @@ test('a design can only be made once its gear, color and print zones are set up'
   assert.match(productProblem(design({ baseColor: 'NAVY' }), HOODIE, setupFor())!, /no color set for NAVY/);
   const withSleeve = design();
   withSleeve.zones.RIGHT_SLEEVE.sponsorMessage = 'TAG';
-  assert.match(productProblem(withSleeve, HOODIE, setupFor())!, /no print area for: Right sleeve/);
+  const noRightSleeve = setupFor();
+  delete noRightSleeve.zoneRegions.RIGHT_SLEEVE;
+  assert.match(productProblem(withSleeve, HOODIE, noRightSleeve)!, /no print area for: Right sleeve/);
   assert.equal(productProblem(design(), HOODIE, setupFor()), null, 'empty zones are skipped');
+  // A QR code can't be embroidered.
+  const qrOnWrist = design();
+  qrOnWrist.zones.RIGHT_SLEEVE = { ...qrOnWrist.zones.RIGHT_SLEEVE, sponsorMessage: 'SCAN', qrCodeEnabled: true, qrCodeUrl: 'https://themutualpool.com/' };
+  assert.match(productProblem(qrOnWrist, HOODIE, setupFor())!, /embroidered/);
+});
+
+test("Fourthwall's order problems are explained in plain words", () => {
+  // Real response when the shop has no card on file (Dec 2026).
+  assert.match(explainOrderProblem({ code: 'INSUFFICIENT_BALANCE', message: 'No default payment method configured' }), /Settings > Billing/);
+  assert.equal(explainOrderProblem({ code: 'X', message: 'Bad zip' }), 'Bad zip');
 });
 
 test('approval renders one artwork per printed zone and creates a hidden product in the chosen color', async () => {
@@ -324,4 +342,7 @@ test('artwork is a transparent PNG of the print area with the text drawn on it',
   // Huge areas are scaled down; words are kept whole where possible.
   assert.equal(Math.max((await renderZoneArtwork(zone, 9000, 3000)).width, 0), 6000);
   assert.deepEqual(wrapText('ADVERTISE WITH US', 10), ['ADVERTISE', 'WITH US']);
+  // Tall, narrow areas (sleeves) get the text along their length.
+  const sleeve = await renderZoneArtwork({ ...zone, sponsorMessage: 'ADVERTISE WITH US' }, 450, 2100);
+  assert.deepEqual([sleeve.width, sleeve.height], [450, 2100]);
 });

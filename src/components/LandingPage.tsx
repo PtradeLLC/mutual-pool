@@ -13,7 +13,7 @@ import { AppStoreModal } from './AppStoreModal';
 import { CampaignHowItWorksModal } from './CampaignHowItWorksModal';
 import { LanguageSelector } from './LanguageSelector';
 import { CountrySelector } from './CountrySelector';
-import { PartnerLogoStrip } from './PartnerLogoStrip';
+import { PaymentAppsStrip } from './PaymentAppsStrip';
 import { ROSCA_TRADITIONS, FEATURED_TRADITION_IDS } from '../data/roscaTraditions';
 import { useTranslation } from '../i18n';
 import { useCountry } from '../context/CountryContext';
@@ -739,8 +739,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     );
   })()}
 
-      {/* 2b. GIG PLATFORMS OUR MEMBERS WORK FOR */}
-      <PartnerLogoStrip />
+      {/* 2b. THE PAYMENT APPS MEMBERS PAY EACH OTHER WITH */}
+      <PaymentAppsStrip />
 
       {/* 3. INTERACTIVE ROSCA CALCULATOR SIMULATOR */}
       <section className="py-12 px-4 sm:px-6 max-w-7xl mx-auto w-full">

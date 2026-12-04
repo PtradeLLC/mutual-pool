@@ -140,7 +140,8 @@ export const FourthwallOrderModal: React.FC<{ design: GearDesignOrder; onClose: 
 
             {quote && (
               <div className={`rounded-lg border p-3 text-[11px] space-y-1 ${quote.valid ? 'border-[#DDE1E6]' : 'border-red-200 bg-red-50'}`}>
-                {quote.valid && quote.costs ? (
+                {!quote.valid && <div className="text-red-800 font-semibold pb-1">{quote.problems.join(' ') || 'Fourthwall would not accept this order.'}</div>}
+                {quote.costs ? (
                   <>
                     <div className="flex justify-between"><span>Making {quote.units} units</span><span>{usd(quote.costs.manufacturingUsd)}</span></div>
                     <div className="flex justify-between"><span>Fulfillment</span><span>{usd(quote.costs.fulfillmentUsd)}</span></div>
@@ -148,9 +149,7 @@ export const FourthwallOrderModal: React.FC<{ design: GearDesignOrder; onClose: 
                     <div className="flex justify-between font-bold text-slate-900 border-t border-[#DDE1E6] pt-1"><span>Fourthwall charges</span><span>{usd(quote.costs.totalUsd)}</span></div>
                     {quote.delivery && <div className="text-slate-500">Estimated delivery {quote.delivery.minDate} to {quote.delivery.maxDate}</div>}
                   </>
-                ) : (
-                  <div className="text-red-800">{quote.problems.join(' ') || 'Fourthwall would not accept this order.'}</div>
-                )}
+                ) : null}
               </div>
             )}
           </>

@@ -90,9 +90,10 @@ export const es: Record<TranslationKey, string> = {
   'hero.featureEmergencySwapDesc': 'Intercambio transparente de turnos',
 
   // Interactive ROSCA Calculator Simulator
-  // Gig platform strip (landing page)
-  'partners.heading': 'Usado por trabajadores de estas empresas',
-  'partners.disclaimer': 'MutualPool es independiente y no está afiliado, patrocinado ni respaldado por estas empresas. Los nombres son marcas registradas de sus respectivos propietarios.',
+  // Payment apps strip (landing page)
+  'payApps.heading': "Los miembros se pagan con las apps que ya usan",
+  'payApps.subheading': "Cada semana, tu grupo le paga directamente a quien le toca recibir con Cash App, Venmo, PayPal o Zelle. MutualPool nunca guarda tu dinero: lleva el calendario, envía los recordatorios y registra cada pago confirmado.",
+  'payApps.disclaimer': "MutualPool es independiente y no está afiliado, patrocinado ni respaldado por Cash App, Venmo, PayPal o Zelle. Los nombres son marcas registradas de sus respectivos propietarios.",
   'calculator.badge': 'Calculadora Interactiva',
   'calculator.title': 'Calcula Tu Pago en Mutual Pool',
   'calculator.subtitle': 'Descubre cómo un pequeño compromiso semanal se convierte en un fondo de emergencia para imprevistos financieros.',

@@ -89,10 +89,10 @@ export const en = {
   "hero.featureEmergencySwapDesc": "Receive your payout when your turn arrives or request a swap with another member for approval in an emergency.",
 
   // Interactive ROSCA Calculator Simulator
-  // Gig platform strip (landing page)
-  "partners.heading": "Used by workers from these companies and Warehouses",
-  "partners.disclaimer":
-    "MutualPool is independent and not affiliated with, sponsored by, or endorsed by these companies. Names are trademarks of their respective owners.",
+  // Payment apps strip (landing page)
+  'payApps.heading': "Members pay each other with the apps they already use",
+  'payApps.subheading': "Each week, your pod pays that week's recipient directly with Cash App, Venmo, PayPal or Zelle. MutualPool never holds your money: we keep the schedule, send the reminders and record every confirmed payment.",
+  'payApps.disclaimer': "MutualPool is independent and not affiliated with, sponsored by, or endorsed by Cash App, Venmo, PayPal or Zelle. Names are trademarks of their respective owners.",
   "calculator.badge": "Interactive Calculator",
   "calculator.title": "Calculate Your Mutual Pool Payout",
   "calculator.subtitle":

@@ -96,14 +96,20 @@ test('a sponsor design is approved onto a Fourthwall product, priced, ordered on
   assert.equal(refreshed.status, 200);
 });
 
-test('a design is not approved while its gear type or print zones are not set up', async () => {
-  const created = await api('/api/fourthwall/designs', sponsor, {
-    sponsorBrand: 'TestBrand', gearType: 'COURIER_CAP', baseColor: 'BLACK', quantity: 5,
-    zones: { CROWN: { zone: 'CROWN', label: 'Crown', sponsorMessage: 'TB', fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: true } },
-  });
-  const id = created.body.design.id;
-  await api(`/api/fourthwall/designs/${id}/submit`, sponsor, {});
-  const r = await api(`/api/fourthwall/designs/${id}/approve`, admin, {});
-  assert.equal(r.status, 409);
-  assert.match(r.body.message, /Choose the Fourthwall product/);
+test('once gear is set up, sponsors can only design gear and colors that can be made', async () => {
+  // (The first test set up the hoodie.) An admin turns one color off.
+  const off = await api('/api/admin/fourthwall/setup/HOODIE', admin, { colorMap: { SAFETY_ORANGE: '' } });
+  assert.equal(off.status, 200, JSON.stringify(off.body));
+  const catalog = await api('/api/fourthwall/catalog', sponsor);
+  assert.ok(catalog.body.availability.HOODIE.includes('BLACK'));
+  assert.equal(catalog.body.availability.COURIER_CAP, undefined);
+  assert.ok(!catalog.body.availability.HOODIE.includes('SAFETY_ORANGE'));
+
+  const zones = { CROWN: { zone: 'CROWN', label: 'Crown', sponsorMessage: 'TB', fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: true } };
+  const cap = await api('/api/fourthwall/designs', sponsor, { sponsorBrand: 'TestBrand', gearType: 'COURIER_CAP', baseColor: 'BLACK', quantity: 5, zones });
+  assert.equal(cap.status, 400);
+  assert.equal(cap.body.error, 'GEAR_NOT_AVAILABLE');
+  const orange = await api('/api/fourthwall/designs', sponsor, { sponsorBrand: 'TestBrand', gearType: 'HOODIE', baseColor: 'SAFETY_ORANGE', quantity: 5, zones: {} });
+  assert.equal(orange.status, 400);
+  assert.equal(orange.body.error, 'COLOR_NOT_AVAILABLE');
 });

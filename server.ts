@@ -21,7 +21,7 @@ import { PremiumStatus, PerkTier,
   ReprioritizationRequest, Deposit, WeeklyCycle, Redemption, InvitedContact,
   HardshipFundRequest, AppNotification, NotificationType, SwapRequest,
   PlatformScheduleStatus, SweepExecutionResult, PaymentHistoryItem,
-  DepositDefault, AchCollection, DefaultRecoverySource, DebitMandate, AdCampaign, AccountRestriction, PodPauseVoteChoice, PodPauseVote, PodReplacementVoteChoice, PodReplacementVote, CustodyMovement, CustodySettings, CustodyAccountRef, CustodyPurpose } from './src/types';
+  DepositDefault, DirectPayment, AchCollection, DefaultRecoverySource, DebitMandate, AdCampaign, AccountRestriction, PodPauseVoteChoice, PodPauseVote, PodReplacementVoteChoice, PodReplacementVote, CustodyMovement, CustodySettings, CustodyAccountRef, CustodyPurpose } from './src/types';
 import {
   getNextThursdayMidnight,
   getNextFridayMidnight,
@@ -87,7 +87,7 @@ import {
 } from './src/server/chatManager';
 import { FOURTHWALL_GEAR_CATALOG, INITIAL_GEAR_DESIGNS } from './src/services/fourthwall';
 import { createDemoFourthwall, createFourthwallClient, fourthwallConfigFromEnv, FourthwallApiError, FOURTHWALL_EXTERNAL_SOURCE, moneyValue, type FourthwallApi } from './src/server/fourthwallClient';
-import { suggestSetup, applySetupOverrides, productProblem, createProductForDesign, sizesForColor, orderItems, parseShipTo, externalOrderRequest, placeOrderOnce, recordOrder, applyOrderStatus, orderFromWebhook, findDesignForOrder } from './src/server/gearFulfillment';
+import { suggestSetup, applySetupOverrides, productProblem, explainOrderProblem, createProductForDesign, sizesForColor, orderItems, parseShipTo, externalOrderRequest, placeOrderOnce, recordOrder, applyOrderStatus, orderFromWebhook, findDesignForOrder } from './src/server/gearFulfillment';
 import { GearDesignOrder, FourthwallGearSetup, PhotoSpotCheck, CampaignShiftLog, MIN_POD_SIZE, MAX_POD_SIZE, isValidPodSize, capFormingPodSize } from './src/types';
 import type { CreatorProfile, CreatorPool, CreatorWaitlistEntry, CreatorTaxForm, CreatorPoolCloseReason, SocialPlatform, TaxClassification, DebitAuthorizationEvidence } from './src/types';
 import { SOCIAL_PLATFORMS } from './src/types';
@@ -118,6 +118,7 @@ import {
 import type { FinancialProfile, SavingsRange, ExpenseRecord, SavingsPurposeId } from './src/lib/financialAwareness';
 import { taxIdKey, encryptTaxId, decryptTaxId, normalizeTaxId, csvCell } from './src/server/taxIdCrypto';
 import { isCreatorPoolsQuestion, creatorPoolsAnswer, CREATOR_POOLS_BRIEF } from './src/lib/creatorPoolsKnowledge';
+import { isDirectPayQuestion, directPayAnswer, DIRECT_PAY_RULES } from './src/lib/directPayKnowledge';
 import {
   cleanText as cleanTelemetryText, pathTemplate, simplifyUserAgent, errorFingerprint, recordError, markStep, mergeJourneys, computeFunnel, symbolicateStack,
   FUNNELS, CLIENT_STEPS, dayId, TELEMETRY_DAYS_KEPT,
@@ -130,6 +131,7 @@ import { premiumStanding, PREMIUM_ON_TIME_REQUIRED } from './src/server/premium'
 import { payShift, payDueShifts, resolveShiftPayout, payoutAccountReady, campaignBudgetLeftUsd, campaignPayoutsUsedUsd, campaignPayoutsOwedUsd, type PayableShift, type ShiftPayoutDeps, type AdminResolution } from './src/server/shiftPayouts';
 import { initBankPods, isBankPod, membersNotReady, startWeekContributions, finishWeek, handleFailedContribution } from './src/server/bankPods';
 import { setRailProvider, RailError } from './src/server/bankRail';
+import { initDirectPay, directPayEnabled, isDirectPod, directPayCollection, openWeek as openDirectPayWeek, directPayTick, membersWithoutPayoutMethod, validatePayoutMethods, podView as directPayPodView, canViewPod as canViewDirectPayPod, logAppOpened, markSent as markDirectPaymentSent, confirmReceived as confirmDirectPayment, reportNotReceived as reportDirectPaymentNotReceived, nudge as nudgeDirectPayment, resolvePayment as resolveDirectPayment, reviewQueue as directPayReviewQueue, recipientRemoved as directPayRecipientRemoved, DirectPayError, DIRECT_PAY_GRACE_MS, PAYOUT_METHOD_LABELS, displayHandle } from './src/server/directPay';
 import { astraProvider, initAstra, connectUrl as astraConnectUrl, completeConnect as completeAstraConnect, refreshMember as refreshAstraMember, refreshAllTokens as refreshAstraTokens, handleWebhook as handleAstraWebhook, memberView as astraMemberView, asRailError as astraRailError } from './src/server/astraRail';
 import { verifyWebhookSignature as verifyAstraSignature } from './src/services/astra';
 
@@ -841,6 +843,12 @@ function emailAdmins(kind: string, subject: string, text: string): void {
 // 2. Every member authorizes bank debits before joining, and admins can recover
 //    what a defaulting member owes through that mandate.
 
+// Pods whose money never sits in the MutualPool ledger: bank payments (the
+// provider moves it) and Direct Pay (members pay each other).
+function isOffLedgerPod(pod?: Pod | null): boolean {
+  return isBankPod(pod) || isDirectPod(pod);
+}
+
 function hasActiveDebitMandate(user: User | null | undefined): boolean {
   return user?.debitMandate?.status === 'ACTIVE';
 }
@@ -1106,7 +1114,9 @@ function accountRestrictedResponse(res: Response, user: User) {
   const r = restrictionFor(user);
   return res.status(403).json({
     error: 'ACCOUNT_RESTRICTED',
-    message: `Your account is restricted because of an unsettled missed deposit ($${(r?.owedUsd || 0).toFixed(2)} owed). Pay it in full from your pod page, or add funds so it can be collected, and your account is restored automatically.`,
+    message: (r?.defaultIds || []).every(id => depositDefaults.find(x => x.id === id)?.trigger === 'DIRECT_PAY_MISSED')
+      ? `Your account is restricted because of a missed pod payment ($${(r?.owedUsd || 0).toFixed(2)} owed). Pay the member you owe from the pod page; once they confirm it, your account is restored automatically.`
+      : `Your account is restricted because of an unsettled missed deposit ($${(r?.owedUsd || 0).toFixed(2)} owed). Pay it in full from your pod page, or add funds so it can be collected, and your account is restored automatically.`,
     restriction: r,
   });
 }
@@ -1169,6 +1179,36 @@ function restrictAccount(user: User | undefined, d: DepositDefault): void {
   };
   saveUsersToDisk();
   if (already) return;
+  // Direct Pay defaults are settled by paying the member owed, never by MutualPool collecting.
+  const direct = open.every(x => x.trigger === 'DIRECT_PAY_MISSED');
+  if (direct) {
+    addAuditLog(d.podId, 'SYSTEM', 'MutualPool Default Monitor', 'ACCOUNT_RESTRICTED',
+      `${user.displayName}'s account was restricted: $${owed.toFixed(2)} in missed Direct Pay payments. No new pods, swaps or votes until they are paid and confirmed.`,
+      { userId: user.id, owedUsd: owed, defaultIds: open.map(x => x.id) });
+    createNotification({
+      userId: user.id,
+      type: 'ACCOUNT_RESTRICTED',
+      title: '🔒 Account restricted',
+      message: `Your account is restricted until your missed payments ($${owed.toFixed(2)}) are paid to the members you owe and confirmed by them. Pay from the pod page. Everything is restored automatically once it's settled.`,
+      podId: d.podId,
+      podName: d.podName,
+      metadata: { defaultIds: open.map(x => x.id), owedUsd: owed },
+    });
+    sendEmail({
+      to: user.email,
+      kind: 'account_restricted',
+      subject: 'Your MutualPool account is restricted',
+      text: `Hi ${user.displayName},
+
+Your MutualPool account is restricted because $${owed.toFixed(2)} in missed pod payments hasn't been paid.
+
+While restricted you cannot create or join pods, swap slots or vote. Pay the members you owe from the pod page; once they confirm the payments arrived, your account is restored automatically.
+
+Open MutualPool: ${appUrl()}`,
+      onChange: requestFlush,
+    });
+    return;
+  }
   addAuditLog(d.podId, 'SYSTEM', 'MutualPool Default Monitor', 'ACCOUNT_RESTRICTED',
     `${user.displayName}'s account was restricted: $${owed.toFixed(2)} owed from missed deposits. No new pods, swaps, votes or hardship requests until it is paid in full.`,
     { userId: user.id, owedUsd: owed, defaultIds: open.map(x => x.id) });
@@ -1652,12 +1692,30 @@ What they owe ($${defaultRemainingUsd(d).toFixed(2)}) is being collected under t
   d.updatedAt = now.toISOString();
 }
 // Runs every minute from the scheduler (and on demand from the tick endpoint).
-async function runDelinquencyTick(now: Date = new Date()): Promise<{ removed: number; collectionsStarted: number; votesResolved: number; creatorChanges: number }> {
+async function runDelinquencyTick(now: Date = new Date()): Promise<{ removed: number; collectionsStarted: number; votesResolved: number; creatorChanges: number; directPay: { weeksClosed: number; reminders: number; escalated: number } }> {
   let removed = 0;
   let collectionsStarted = 0;
   let votesResolved = 0;
+  // Direct Pay: close weeks whose deadline passed (recording missed payments),
+  // send reminders, escalate unconfirmed payments.
+  let directPay = { weeksClosed: 0, reminders: 0, escalated: 0 };
+  try {
+    directPay = directPayTick(now);
+  } catch (err) {
+    console.error('[Direct Pay] tick failed:', err);
+  }
   for (const d of [...depositDefaults]) {
     if (!removalDue(d, now)) continue;
+    // Direct Pay: removal and restriction only. There is no bank collection.
+    if (d.trigger === 'DIRECT_PAY_MISSED') {
+      try {
+        removeDirectPayDefaulter(d, now);
+        removed += 1;
+      } catch (err) {
+        console.error('[Direct Pay] removal failed:', err);
+      }
+      continue;
+    }
     try {
       autoRemoveDefaultedMember(d, now);
       removed += 1;
@@ -1711,7 +1769,174 @@ async function runDelinquencyTick(now: Date = new Date()): Promise<{ removed: nu
     saveUsersToDisk();
     requestFlush();
   }
-  return { removed, collectionsStarted, votesResolved, creatorChanges };
+  return { removed, collectionsStarted, votesResolved, creatorChanges, directPay };
+}
+
+// ---------------------------------------------------------------------------
+// Direct Pay defaults (src/server/directPay.ts). Nobody fronts a missed Direct
+// Pay payment (MutualPool holds no money), so the default records what the
+// payer owes that week's recipient. The member and pod are told at once; if it
+// is still unpaid after DIRECT_PAY_GRACE_MS the member is removed and their
+// account restricted. It is settled only when the recipient (or an admin)
+// confirms the payment arrived. There is no bank collection.
+// ---------------------------------------------------------------------------
+function recordDirectPayDefault(pod: Pod, member: PodMembership, payment: DirectPayment): string | null {
+  const nowIso = new Date().toISOString();
+  const cycleWeek = payment.cycleWeek;
+  const existing = depositDefaults.find(x => x.podId === pod.id && x.userId === member.userId && x.cycleWeek === cycleWeek && x.trigger === 'DIRECT_PAY_MISSED' && x.status !== 'WRITTEN_OFF');
+  if (existing) return existing.id;
+  const d: DepositDefault = {
+    id: newLedgerId('dflt'),
+    podId: pod.id,
+    podName: pod.name,
+    userId: member.userId,
+    userName: member.displayName,
+    cycleWeek,
+    depositTierUsd: pod.depositTier,
+    trigger: 'DIRECT_PAY_MISSED',
+    bufferCoveredUsd: 0,
+    escrowCoveredUsd: 0,
+    potShortfallUsd: roundCents(payment.amountUsd),
+    remainingObligationUsd: 0,
+    owedUsd: 0,
+    recoveredUsd: 0,
+    reserveUsd: 0,
+    recoveries: [],
+    status: 'OPEN',
+    memberRemoved: false,
+    payoutReceivedUsd: member.hasReceivedPayout ? roundCents(Number(member.payoutNetAmountUsd) || 0) : 0,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  depositDefaults.unshift(d);
+  refreshDefaultStatus(d);
+  d.memberNotifiedAt = nowIso;
+  d.podNotifiedAt = nowIso;
+  d.removalDueAt = new Date(Date.now() + DIRECT_PAY_GRACE_MS).toISOString();
+  const hoursText = `${Math.round(DIRECT_PAY_GRACE_MS / 3_600_000)} hours`;
+  const amount = `$${payment.amountUsd.toFixed(2)}`;
+  const tookPayout = d.payoutReceivedUsd > 0 ? ' They have already received their own payout in this pod.' : '';
+  const memberUser = users.find(u => u && u.id === member.userId);
+  addAuditLog(pod.id, 'SYSTEM', 'MutualPool Default Monitor', 'DEPOSIT_DEFAULT_RECORDED',
+    `${member.displayName} did not mark their week ${cycleWeek} payment of ${amount} to ${payment.recipientName} as paid by the deadline (Direct Pay).${tookPayout}`,
+    { defaultId: d.id, memberUserId: member.userId, cycleWeek, paymentId: payment.id, trigger: 'DIRECT_PAY_MISSED', owedUsd: d.owedUsd });
+  createNotification({
+    userId: member.userId,
+    type: 'PAYMENT_FAILED',
+    title: `Week ${cycleWeek} payment is late`,
+    message: `You haven't marked your ${amount} payment to ${payment.recipientName} in "${pod.name}" as paid. Send it now from the pod page and tap "I paid". If it isn't paid within ${hoursText}, you'll be removed from the pod and your account restricted until it's settled.`,
+    podId: pod.id,
+    podName: pod.name,
+    metadata: { defaultId: d.id, paymentId: payment.id },
+  });
+  sendEmail({
+    to: memberUser?.email,
+    kind: 'direct_pay_missed',
+    subject: `Late: your week ${cycleWeek} payment in "${pod.name}"`,
+    text: `Hi ${member.displayName},
+
+Your week ${cycleWeek} payment of ${amount} to ${payment.recipientName} in "${pod.name}" wasn't marked as paid by the deadline. The other members of your pod have been told.
+
+Please send it now with Cash App, Venmo, PayPal or Zelle from the pod page, then tap "I paid". It's settled once ${payment.recipientName} confirms it arrived.
+
+If it isn't paid within ${hoursText}, you'll be removed from the pod and your account will be restricted (no creating or joining pods) until it's settled.
+
+Open MutualPool: ${appUrl()}`,
+    onChange: requestFlush,
+  });
+  notifyPodMembers(pod, {
+    type: 'POD_MEMBER_DEFAULT',
+    title: `${member.displayName} hasn't paid this week`,
+    message: `${member.displayName} didn't mark their week ${cycleWeek} payment (${amount}) to ${payment.recipientName} as paid by the deadline. They have ${hoursText} before they're removed from the pod. A friendly nudge often helps.`,
+    excludeUserId: member.userId,
+    metadata: { defaultId: d.id, memberUserId: member.userId, removalDueAt: d.removalDueAt },
+  });
+  notifyAdmins({
+    type: 'PAYMENT_FAILED',
+    title: d.payoutReceivedUsd > 0 ? '🚨 Direct Pay: missed payment after payout' : 'Direct Pay: missed payment',
+    message: `${member.displayName} didn't pay week ${cycleWeek} (${amount} to ${payment.recipientName}) in "${pod.name}".${tookPayout}`,
+    podId: pod.id,
+    podName: pod.name,
+    metadata: { defaultId: d.id, paymentId: payment.id },
+  });
+  if (d.payoutReceivedUsd > 0) reportIncident('error', 'default_after_payout', `${member.displayName} missed a Direct Pay payment after receiving their payout in "${pod.name}"`, { defaultId: d.id, podId: pod.id, userId: member.userId });
+  // Nobody can be charged to cover a Direct Pay pod, so there is no cover vote:
+  // admins decide what happens when several members fall behind.
+  const behind = defaultingUserIds(pod.id, depositDefaults);
+  if (behind.length >= PAUSE_VOTE_DEFAULTERS) {
+    notifyAdmins({ type: 'PAYMENT_FAILED', title: 'Direct Pay: several members behind', message: `${behind.length} members of "${pod.name}" have unpaid weeks. Consider pausing the pod.`, podId: pod.id, podName: pod.name, metadata: { memberUserIds: behind } });
+  }
+  return d.id;
+}
+
+// A late Direct Pay payment was confirmed: settle that much of the default.
+function settleDirectPayDefault(defaultId: string, payment: DirectPayment): void {
+  const d = depositDefaults.find(x => x.id === defaultId);
+  if (!d || d.status === 'RECOVERED' || d.status === 'WRITTEN_OFF') return;
+  const applied = roundCents(Math.min(payment.amountUsd, defaultRemainingUsd(d)));
+  if (applied <= 0) return;
+  d.recoveredUsd = roundCents((d.recoveredUsd || 0) + applied);
+  d.recoveries.push({ at: new Date().toISOString(), amountUsd: applied, source: 'DIRECT_PAYMENT', ref: payment.id });
+  refreshDefaultStatus(d); // restores the account once every default is settled
+  addAuditLog(d.podId, 'SYSTEM', 'MutualPool Default Monitor', 'DEFAULT_RECOVERY_APPLIED',
+    `${d.userName}'s late week ${d.cycleWeek} payment of $${applied.toFixed(2)} to ${payment.recipientName} was confirmed. Remaining owed: $${defaultRemainingUsd(d).toFixed(2)}. Status: ${d.status}.`,
+    { defaultId: d.id, amountUsd: applied, source: 'DIRECT_PAYMENT', paymentId: payment.id, status: d.status });
+  savePodsToDisk();
+  saveUsersToDisk();
+}
+
+// Grace period over and still unpaid: out of the pod and restricted.
+function removeDirectPayDefaulter(d: DepositDefault, now: Date): void {
+  const pod = pods.find(p => p && p.id === d.podId);
+  const user = users.find(u => u && u.id === d.userId);
+  const hoursText = `${Math.round(DIRECT_PAY_GRACE_MS / 3_600_000)} hours`;
+  d.autoRemovedAt = now.toISOString();
+  if (pod && pod.status === 'ACTIVE') {
+    const member = pod.members.find(m => m && m.userId === d.userId);
+    if (member) {
+      // Already paid out: they still owe the weeks they would have paid others.
+      if (member.hasReceivedPayout) {
+        const weeksLeft = Math.max(0, (pod.totalCycles || pod.members.length) - (pod.currentCycleWeek || 1));
+        if (weeksLeft > 0) d.remainingObligationUsd = roundCents((d.remainingObligationUsd || 0) + weeksLeft * (Number(pod.depositTier) || 0));
+      }
+      d.memberRemoved = true;
+      refreshDefaultStatus(d);
+      removeMemberFromRotation(pod, d.userId);
+      directPayRecipientRemoved(pod, d.userId, now);
+      addAuditLog(pod.id, 'SYSTEM', 'MutualPool Default Monitor', 'MEMBER_AUTO_REMOVED',
+        `${member.displayName} was removed from "${pod.name}": the week ${d.cycleWeek} payment was not made within ${hoursText} of the deadline (Direct Pay). Still owed: $${defaultRemainingUsd(d).toFixed(2)}.`,
+        { defaultId: d.id, memberUserId: d.userId, remainingMembers: pod.memberCount });
+      notifyPodMembers(pod, {
+        type: 'STATUS_CHANGE',
+        title: 'Member removed after missed payment',
+        message: `${member.displayName} was removed from "${pod.name}" after not paying week ${d.cycleWeek} within ${hoursText}. ${member.hasReceivedPayout ? 'They had already received their payout; MutualPool is following up on what they owe.' : 'Later payout weeks move up by one.'}`,
+        excludeUserId: d.userId,
+        metadata: { defaultId: d.id, memberUserId: d.userId },
+      });
+      try {
+        postPodMessage(pod, { senderId: 'system', senderName: 'MutualPool', content: `${member.displayName} was removed from the pod after not paying week ${d.cycleWeek}.`, type: 'SYSTEM', metadata: { kind: 'direct_pay_member_removed' } });
+      } catch (err) {
+        console.warn('[Direct Pay] chat', err);
+      }
+      if (member.hasReceivedPayout) {
+        notifyAdmins({ type: 'PAYMENT_FAILED', title: '🚨 Direct Pay: member removed after payout', message: `${member.displayName} was removed from "${pod.name}" after receiving their payout. Owed: $${defaultRemainingUsd(d).toFixed(2)}.`, podId: pod.id, podName: pod.name, metadata: { defaultId: d.id } });
+      }
+      savePodsToDisk();
+    }
+  }
+  if (user) {
+    createNotification({
+      userId: user.id,
+      type: 'STATUS_CHANGE',
+      title: 'Removed from pod after missed payment',
+      message: `You were removed from "${d.podName}" because your week ${d.cycleWeek} payment wasn't made within ${hoursText} of the deadline. Your account is restricted until it's settled: pay the member you owe from the pod page.`,
+      podId: d.podId,
+      podName: d.podName,
+      metadata: { defaultId: d.id },
+    });
+    restrictAccount(user, d);
+  }
+  d.updatedAt = now.toISOString();
 }
 
 // Deposits the member still owes under the Pod Agreement if they drop out now.
@@ -3688,11 +3913,18 @@ app.get(['/api/health', '/health'], (req, res) => {
     // Bank payments: creating is free; weekly debits start once the pod is full.
     // The member needs verified bank payments instead of a Stripe debit mandate
     // and a balance.
-    const onBankRail = railEnabled();
+    // Direct Pay (DIRECT_PAY_ENABLED): members pay each week's recipient
+    // directly; MutualPool charges and holds nothing. Invite-only at launch.
+    const onDirectPay = directPayEnabled();
+    const onBankRail = !onDirectPay && railEnabled();
+    const offLedger = onDirectPay || onBankRail;
+    if (onDirectPay && podType === 'OPEN_POD') {
+      return res.status(403).json({ error: 'INVITE_ONLY', message: 'MutualPool is invite-only for now: create a Trusted Circle and invite people you know.' });
+    }
     if (onBankRail && !paymentsReady(users.find(u => u.id === user.id) || user)) {
       return res.status(400).json({ error: 'PAYMENTS_SETUP_REQUIRED', message: 'Set up bank payments (verify your details and link your bank) before creating a pod.' });
     }
-    if (!onBankRail && DEBIT_MANDATE_REQUIRED && !hasActiveDebitMandate(user)) {
+    if (!offLedger && DEBIT_MANDATE_REQUIRED && !hasActiveDebitMandate(user)) {
       return debitMandateRequiredResponse(res);
     }
     if (user.riskHold) return riskHoldResponse(res, user);
@@ -3745,13 +3977,13 @@ app.get(['/api/health', '/health'], (req, res) => {
     const identityAlreadyMatched = creatorIdentityKeys.some(key => welcomeMatchGrants.some(g => g.identityKey === key));
     const isEligibleForWelcomeMatch = isKycVerified && !creatorUser?.welcomeMatchReceived && creatorIdentityKeys.length > 0 && !identityAlreadyMatched;
     // The welcome match is paused on bank payments.
-    const welcomeMatchAmount = !onBankRail && isEligibleForWelcomeMatch ? baseDepositAmount : 0;
+    const welcomeMatchAmount = !offLedger && isEligibleForWelcomeMatch ? baseDepositAmount : 0;
 
     // Ledger rail: charge the creator's first deposit from their Treasury
     // balance (the welcome match goes only to the pod's contingency buffer).
     // Bank payments: nothing is charged until the pod is full and running.
     if (!creatorUser) return res.status(404).json({ error: 'USER_NOT_FOUND', message: 'Your account could not be found. Please sign in again.' });
-    if (!onBankRail && !debitLedger(creatorUser, totalChargedAmount)) {
+    if (!offLedger && !debitLedger(creatorUser, totalChargedAmount)) {
       return insufficientFunds(res, totalChargedAmount, creatorUser);
     }
     if (welcomeMatchAmount > 0) {
@@ -3774,7 +4006,7 @@ app.get(['/api/health', '/health'], (req, res) => {
     }
 
     const creatorMemberId = `pm_${Date.now()}_1`;
-    if (!onBankRail) {
+    if (!offLedger) {
       mv(MEMBER(creatorUser.id), POD(podId), baseDepositAmount, 'DEPOSIT', 'Week 1 deposit (pod created)', { podId, userId: creatorUser.id, cycleWeek: 1 });
       mv(MEMBER(creatorUser.id), POD(podId), platformFee, 'BUFFER_CONTRIBUTION', 'Week 1 contingency buffer contribution (5% of deposit)', { podId, userId: creatorUser.id, cycleWeek: 1 });
       if (welcomeMatchAmount > 0) mv(PLATFORM('operating'), POD(podId), welcomeMatchAmount, 'WELCOME_MATCH', 'Welcome match into the pod buffer', { podId, userId: creatorUser.id });
@@ -3803,7 +4035,7 @@ app.get(['/api/health', '/health'], (req, res) => {
       podType: requestedPodType,
       activationPolicy: requestedActivationPolicy,
       inviteWindowDays: Number(inviteWindowDays) || 7,
-      autoOpenOnExpire: autoOpenOnExpire !== false,
+      autoOpenOnExpire: onDirectPay ? false : autoOpenOnExpire !== false,
       inviteCode: randomCode,
       invitedContacts: sanitizeInvitedContacts(invitedContacts, user),
       sizeTier: Number(sizeTier) as Pod['sizeTier'],
@@ -3817,13 +4049,13 @@ app.get(['/api/health', '/health'], (req, res) => {
       creatorName: user.displayName,
       createdAt: new Date().toISOString(),
       weeklyPoolTarget: Number(sizeTier) * Number(depositTier),
-      currentWeeklyCollected: onBankRail ? 0 : baseDepositAmount,
-      ...(onBankRail ? { paymentRail: 'BANK' as const } : {}),
+      currentWeeklyCollected: offLedger ? 0 : baseDepositAmount,
+      ...(onDirectPay ? { paymentRail: 'DIRECT' as const } : onBankRail ? { paymentRail: 'BANK' as const } : {}),
       welcomeMatchGranted: welcomeMatchAmount > 0,
       welcomeMatchAmountUsd: welcomeMatchAmount,
-      contingencyBufferUsd: onBankRail ? 0 : roundCents(welcomeMatchAmount + platformFee),
+      contingencyBufferUsd: offLedger ? 0 : roundCents(welcomeMatchAmount + platformFee),
       contingencyBufferInitialUsd: welcomeMatchAmount,
-      feeBufferContributedUsd: onBankRail ? 0 : platformFee,
+      feeBufferContributedUsd: offLedger ? 0 : platformFee,
       feeBufferRefundedUsd: 0,
       stewardshipMode: 'CREATOR_MANAGED',
       managedBy: 'CREATOR',
@@ -3862,10 +4094,12 @@ app.get(['/api/health', '/health'], (req, res) => {
       user.id,
       user.displayName,
       'POD_CREATED',
-      onBankRail
+      onDirectPay
+        ? `Created new 🔒 Trusted Circle pod "${newPod.name}" (${newPod.sizeTier} members @ $${newPod.depositTier}/wk) on Direct Pay: members pay each week's recipient directly, and MutualPool charges and holds nothing. Activation Policy: ${policyLabel}. Invite Code: ${newPod.inviteCode}.`
+        : onBankRail
         ? `Created new ${newPod.podType === 'TRUSTED_CIRCLE' ? '🔒 Trusted Circle' : '🌐 Open'} pod "${newPod.name}" (${newPod.sizeTier} members @ $${newPod.depositTier}/wk) on bank payments. Nothing charged now: weekly contributions ($${baseDepositAmount.toFixed(2)} + $${platformFee.toFixed(2)} reserve fee) start once the pod is full. Activation Policy: ${policyLabel}. Invite Code: ${newPod.inviteCode}.`
         : `Created new ${newPod.podType === 'TRUSTED_CIRCLE' ? '🔒 Trusted Circle' : '🌐 Open'} pod "${newPod.name}" (${newPod.sizeTier} members @ $${newPod.depositTier}/wk). Initial pool deposit charged: $${baseDepositAmount.toFixed(2)} deposit + $${platformFee.toFixed(2)} (5% platform fee) = $${totalChargedAmount.toFixed(2)} total. Activation Policy: ${policyLabel}. Invite Code: ${newPod.inviteCode}. Holding Account ${newPod.holdingFinAccountId} initialized.`,
-      { baseDepositAmount, platformFee, totalChargedAmount: onBankRail ? 0 : totalChargedAmount, sizeTier, depositTier, paymentRail: onBankRail ? 'BANK' : 'LEDGER' }
+      { baseDepositAmount, platformFee, totalChargedAmount: offLedger ? 0 : totalChargedAmount, sizeTier, depositTier, paymentRail: onDirectPay ? 'DIRECT' : onBankRail ? 'BANK' : 'LEDGER' }
     );
 
     if (welcomeMatchAmount > 0) {
@@ -4043,13 +4277,20 @@ app.get(['/api/health', '/health'], (req, res) => {
       // Bank-payments pods are free to join; the member needs bank payments set
       // up (verified, bank linked and debits authorized) instead of a Stripe mandate.
       const joinOnBankRail = isBankPod(pod);
+      const joinOnDirectPay = isDirectPod(pod);
+      const joinOffLedger = joinOnBankRail || joinOnDirectPay;
+      // While Direct Pay is on, only Direct Pay pods take new members, so no
+      // new member money ever lands in the MutualPool ledger.
+      if (directPayEnabled() && !joinOnDirectPay) {
+        return res.status(403).json({ error: 'POD_NOT_AVAILABLE', message: 'This pod is not taking new members.' });
+      }
       if (joinOnBankRail && !railEnabled()) {
         return res.status(503).json({ error: 'BANK_PAYMENTS_OFF', message: 'Bank payments are temporarily unavailable. Please try again later.' });
       }
       if (joinOnBankRail && !paymentsReady(users.find(u => u.id === user.id) || user)) {
         return res.status(400).json({ error: 'PAYMENTS_SETUP_REQUIRED', message: 'Set up bank payments (verify your details and link your bank) before joining this pod.' });
       }
-      if (!joinOnBankRail && DEBIT_MANDATE_REQUIRED && !hasActiveDebitMandate(user)) {
+      if (!joinOffLedger && DEBIT_MANDATE_REQUIRED && !hasActiveDebitMandate(user)) {
         return debitMandateRequiredResponse(res);
       }
       if (user.riskHold) return riskHoldResponse(res, user);
@@ -4134,7 +4375,7 @@ app.get(['/api/health', '/health'], (req, res) => {
       const platformFee = Math.round(baseDepositAmount * FEES.depositFeeRate * 100) / 100;
       const totalChargedAmount = baseDepositAmount + platformFee;
       const targetUser = users.find(u => u && u.id === user.id) || user;
-      if (!joinOnBankRail) {
+      if (!joinOffLedger) {
         if (!debitLedger(targetUser, totalChargedAmount)) {
           return insufficientFunds(res, totalChargedAmount, targetUser);
         }
@@ -4164,7 +4405,7 @@ app.get(['/api/health', '/health'], (req, res) => {
       pod.memberCount = pod.members.length;
 
       // Record completed deposit for joining member (ledger rail only)
-      if (!joinOnBankRail) {
+      if (!joinOffLedger) {
       const joinDeposit: Deposit = {
         id: newLedgerId('dep_join'),
         membershipId: newMember.id,
@@ -4199,9 +4440,9 @@ app.get(['/api/health', '/health'], (req, res) => {
           pod.id,
           user.id,
           user.displayName || 'Verified Member',
-          joinOnBankRail ? 'MEMBER_JOINED' as any : 'DEPOSIT_COMPLETED',
-          joinOnBankRail
-            ? `Joined pod "${pod.name}"${inviterDisplayName ? ` (Invited by ${inviterDisplayName})` : ''} on bank payments. Nothing charged now: weekly contributions start once the pod is full.`
+          joinOffLedger ? 'MEMBER_JOINED' as any : 'DEPOSIT_COMPLETED',
+          joinOffLedger
+            ? `Joined pod "${pod.name}"${inviterDisplayName ? ` (Invited by ${inviterDisplayName})` : ''} on ${joinOnDirectPay ? 'Direct Pay' : 'bank payments'}. Nothing charged now: weekly ${joinOnDirectPay ? 'payments between members' : 'contributions'} start once the pod is full.`
             : `Joined pod "${pod.name}"${inviterDisplayName ? ` (Invited by ${inviterDisplayName})` : ''} and deposited $${baseDepositAmount.toFixed(2)} into Treasury holding account ${pod.holdingFinAccountId} for Week ${pod.currentCycleWeek || 1} cycle ($${platformFee.toFixed(2)} 5% platform fee, $${totalChargedAmount.toFixed(2)} total charged).`,
           { baseDepositAmount, platformFee, totalChargedAmount, cycleWeek: pod.currentCycleWeek || 1 }
         );
@@ -4213,7 +4454,7 @@ app.get(['/api/health', '/health'], (req, res) => {
         ...pod,
         pod,
         user: targetUser,
-        charged: joinOnBankRail
+        charged: joinOffLedger
           ? { baseDepositAmount: 0, platformFee: 0, totalChargedAmount: 0 }
           : { baseDepositAmount, platformFee, totalChargedAmount },
       });
@@ -4331,6 +4572,18 @@ app.get(['/api/health', '/health'], (req, res) => {
       }
     }
 
+    // Direct Pay: every member needs somewhere to be paid before week 1.
+    if (isDirectPod(pod)) {
+      const missing = membersWithoutPayoutMethod(pod);
+      if (missing.length > 0) {
+        return res.status(400).json({
+          error: 'MEMBERS_PAYOUT_METHODS_MISSING',
+          message: `${missing.length} member(s) still need to add how they get paid (Cash App, Venmo, PayPal or Zelle): ${missing.map(m => m.displayName).join(', ')}.`,
+          members: missing.map(m => ({ userId: m.userId, displayName: m.displayName })),
+        });
+      }
+    }
+
     const locked = lockPodRotation(pod);
     if (locked.ok === false) {
       const plan = locked.plan;
@@ -4376,7 +4629,11 @@ app.get(['/api/health', '/health'], (req, res) => {
       };
     }
 
+    // Direct Pay: week 1 opens now (due the end of the first Thursday at least 4 days away).
+    if (isDirectPod(pod)) openDirectPayWeek(pod);
+
     savePodsToDisk();
+    requestFlush();
 
     const auditDetail = isFull
       ? `Pod reached full capacity (${pod.sizeTier}/${pod.sizeTier}) and locked rotation order.`
@@ -4477,6 +4734,9 @@ app.get(['/api/health', '/health'], (req, res) => {
     if (!pod) {
       return res.status(404).json({ error: 'Pod not found' });
     }
+    if (isDirectPod(pod)) {
+      return res.status(409).json({ error: 'DIRECT_PAY_POD', message: "Members of this pod pay each other directly. Pay this week's recipient from the pod page." });
+    }
 
     if (user.kycStatus !== 'VERIFIED') {
       return res.status(403).json({ error: 'KYC required before making deposits.' });
@@ -4571,6 +4831,9 @@ app.get(['/api/health', '/health'], (req, res) => {
 
       if (!pod) {
         return res.status(404).json({ error: 'Pod not found' });
+      }
+      if (isOffLedgerPod(pod)) {
+        return res.status(409).json({ error: 'OFF_LEDGER_POD', message: 'This pod does not pay out from the MutualPool ledger.' });
       }
 
       if (pod.status !== 'ACTIVE') {
@@ -4934,12 +5197,12 @@ app.get(['/api/health', '/health'], (req, res) => {
     let failedCount = 0;
 
     // Bank-payments pods run through src/server/bankPods.ts instead.
-    let activePods = pods.filter(p => p && p.status === 'ACTIVE' && !isBankPod(p));
+    let activePods = pods.filter(p => p && p.status === 'ACTIVE' && !isOffLedgerPod(p));
 
     // DEMO_MODE only: auto-activate a pod so the sweep can be exercised locally.
     if (DEMO_MODE && activePods.length === 0) {
-      const candidatePod = pods.find(p => p && !isBankPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 2) ||
-                           pods.find(p => p && !isBankPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 1);
+      const candidatePod = pods.find(p => p && !isOffLedgerPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 2) ||
+                           pods.find(p => p && !isOffLedgerPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 1);
       if (candidatePod) {
         candidatePod.status = 'ACTIVE';
         candidatePod.currentCycleWeek = 1;
@@ -5174,12 +5437,12 @@ app.get(['/api/health', '/health'], (req, res) => {
     let failedCount = 0;
 
     // Bank-payments pods run through src/server/bankPods.ts instead.
-    let activePods = pods.filter(p => p && p.status === 'ACTIVE' && !isBankPod(p));
+    let activePods = pods.filter(p => p && p.status === 'ACTIVE' && !isOffLedgerPod(p));
 
     // DEMO_MODE only: auto-activate a funded pod so the sweep can be exercised locally.
     if (DEMO_MODE && activePods.length === 0) {
-      const candidatePod = pods.find(p => p && !isBankPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 2) ||
-                           pods.find(p => p && !isBankPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 1);
+      const candidatePod = pods.find(p => p && !isOffLedgerPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 2) ||
+                           pods.find(p => p && !isOffLedgerPod(p) && (p.status === 'FORMING' || p.status === 'LOCKED') && Array.isArray(p.members) && p.members.length >= 1);
       if (candidatePod) {
         candidatePod.status = 'ACTIVE';
         candidatePod.currentCycleWeek = 1;
@@ -6565,6 +6828,10 @@ Return ONLY a valid JSON object in this exact schema:
     const pod = pods.find(p => p.id === podId);
     if (!pod) {
       return res.status(404).json({ error: 'Pod not found' });
+    }
+    // Paused for Direct Pay pods: MutualPool holds no money there to advance.
+    if (isDirectPod(pod)) {
+      return res.status(409).json({ error: 'HARDSHIP_PAUSED', message: 'The Hardship Fund is paused for Direct Pay pods, because MutualPool does not hold or advance money in them. You can still ask another member to swap payout weeks.' });
     }
     // Paused for pods on bank payments: a missed week is covered by
     // MutualPool's reserve instead.
@@ -8096,6 +8363,10 @@ Return ONLY a valid JSON object in this exact schema:
     if (!['GRACE_PERIOD', 'COVER_GAP', 'REMOVE'].includes(actionChoice)) {
       return res.status(400).json({ error: 'INVALID_ACTION', message: 'actionChoice must be GRACE_PERIOD, COVER_GAP or REMOVE.' });
     }
+    // Direct Pay: MutualPool holds no money, so it can't cover a member's week.
+    if (isDirectPod(pod) && actionChoice === 'COVER_GAP') {
+      return res.status(409).json({ error: 'DIRECT_PAY_POD', message: "Members of this pod pay each other directly, so MutualPool can't cover a missed week." });
+    }
 
     const member = pod.members.find(m => m.userId === memberUserId);
     if (!member) return res.status(404).json({ error: 'Member not found in this pod' });
@@ -8497,6 +8768,10 @@ Return ONLY a valid JSON object in this exact schema:
     if (d.status === 'WRITTEN_OFF' || d.status === 'RECOVERED') {
       return fail(400, { error: 'DEFAULT_CLOSED', message: `This default is ${d.status.toLowerCase().replace('_', ' ')}.` });
     }
+    // Direct Pay: the money is owed to another member, so MutualPool never collects it.
+    if (d.trigger === 'DIRECT_PAY_MISSED') {
+      return fail(400, { error: 'DIRECT_PAY_DEFAULT', message: `${d.userName} owes another member directly (Direct Pay). It is settled when they pay that member and the payment is confirmed, never by MutualPool collecting it.` });
+    }
     if (achCollections.some(c => c.defaultId === d.id && (c.status === 'PROCESSING' || c.status === 'NEEDS_REVIEW'))) {
       return fail(409, { error: 'COLLECTION_IN_PROGRESS', message: 'An ACH debit for this default is already processing or awaiting review. Resolve it first.' });
     }
@@ -8867,6 +9142,19 @@ MutualPool`,
   app.get('/api/payments/status', (req: Request, res: Response) => {
     const user = getCurrentUser(req);
     if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    // Direct Pay: nothing to link. Creating and joining are free; members add
+    // how they get paid before their pod starts.
+    if (directPayEnabled()) {
+      const me = users.find(u => u && u.id === user.id) || user;
+      const methods = me.payoutMethods || [];
+      return res.json({
+        enabled: true,
+        provider: 'direct',
+        mode: 'DIRECT',
+        ready: true,
+        payoutMethods: methods.map(m => ({ type: m.type, label: PAYOUT_METHOD_LABELS[m.type], handle: displayHandle(m) })),
+      });
+    }
     if (!railEnabled()) return res.json({ ...railStatus(), ready: false });
     res.json({
       ...railStatus(),
@@ -8876,6 +9164,87 @@ MutualPool`,
       // Ready to create/join pods on bank payments.
       ready: paymentsReady(user),
     });
+  });
+
+  // ---- Direct Pay (src/server/directPay.ts, TRACKING_ONLY_PLAN.md) ----
+  const directPayFail = (res: Response, err: unknown) => {
+    if (err instanceof DirectPayError) return res.status(err.status).json({ error: err.code, message: err.message });
+    console.error('[direct pay]', err);
+    return res.status(500).json({ error: 'DIRECT_PAY_FAILED', message: 'Something went wrong. Please try again.' });
+  };
+
+  // The member's own payout methods (where they are paid in their payout week).
+  app.get('/api/direct-pay/methods', (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const me = users.find(u => u && u.id === user.id) || user;
+    res.json({ enabled: directPayEnabled(), methods: me.payoutMethods || [] });
+  });
+
+  app.put('/api/direct-pay/methods', (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const me = users.find(u => u && u.id === user.id);
+    if (!me) return res.status(404).json({ error: 'USER_NOT_FOUND', message: 'Your account could not be found. Please sign in again.' });
+    const result = validatePayoutMethods(req.body?.methods, new Date(), me.payoutMethods || []);
+    if (result.ok === false) return res.status(400).json({ error: 'INVALID_PAYOUT_METHOD', message: result.message });
+    if (result.methods.length === 0 && pods.some(p => p && isDirectPod(p) && p.status === 'ACTIVE' && p.members.some(m => m && m.userId === me.id))) {
+      return res.status(409).json({ error: 'PAYOUT_METHOD_REQUIRED', message: 'Keep at least one way to get paid while you are in a running pod.' });
+    }
+    me.payoutMethods = result.methods;
+    saveUsersToDisk();
+    requestFlush();
+    addAuditLog(undefined, me.id, me.displayName, 'PAYOUT_METHODS_UPDATED' as any,
+      `Updated how they get paid: ${result.methods.map(m => PAYOUT_METHOD_LABELS[m.type]).join(', ') || 'none'}.`,
+      { types: result.methods.map(m => m.type) });
+    res.json({ success: true, methods: result.methods });
+  });
+
+  // The pod page: this week's payments, the viewer's own payments and what they need to confirm.
+  app.get('/api/pods/:id/direct-pay', (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const pod = pods.find(p => p && p.id === req.params.id);
+    if (!pod || !isDirectPod(pod)) return res.status(404).json({ error: 'NOT_FOUND', message: 'Pod not found.' });
+    const isAdmin = checkIsAdmin(req);
+    const me = users.find(u => u && u.id === user.id) || user;
+    if (!canViewDirectPayPod(pod, me, isAdmin)) return res.status(403).json({ error: 'NOT_MEMBER', message: 'Only members of this pod can see its payments.' });
+    res.json(directPayPodView(pod, me, isAdmin));
+  });
+
+  const directPayAction = (fn: (id: string, me: User, body: Record<string, unknown>) => DirectPayment) => (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const me = users.find(u => u && u.id === user.id) || user;
+    try {
+      const p = fn(req.params.id, me, (req.body || {}) as Record<string, unknown>);
+      res.json({ success: true, payment: { id: p.id, status: p.status, late: Boolean(p.late) } });
+    } catch (err) {
+      directPayFail(res, err);
+    }
+  };
+  // Logged only: opening a payment app is never proof of payment.
+  app.post('/api/direct-pay/payments/:id/opened', directPayAction((id, me, b) => logAppOpened(id, me, b.method)));
+  app.post('/api/direct-pay/payments/:id/sent', directPayAction((id, me, b) => markDirectPaymentSent(id, me, { method: b.method, note: b.note })));
+  app.post('/api/direct-pay/payments/:id/received', directPayAction((id, me) => confirmDirectPayment(id, me)));
+  app.post('/api/direct-pay/payments/:id/not-received', directPayAction((id, me, b) => reportDirectPaymentNotReceived(id, me, { note: b.note })));
+  app.post('/api/direct-pay/payments/:id/nudge', directPayAction((id, me) => nudgeDirectPayment(id, me)));
+
+  // Admin review: disputed payments, and payments marked paid but unconfirmed 48h after the deadline.
+  app.get('/api/admin/direct-pay/review', (req: Request, res: Response) => {
+    if (!checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN', message: 'Administrator role required.' });
+    res.json({ payments: directPayReviewQueue() });
+  });
+  app.post('/api/admin/direct-pay/payments/:id/resolve', (req: Request, res: Response) => {
+    if (!checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN', message: 'Administrator role required.' });
+    const admin = getCurrentUser(req);
+    if (!admin) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    try {
+      const p = resolveDirectPayment(req.params.id, admin, req.body || {});
+      res.json({ success: true, payment: p });
+    } catch (err) {
+      directPayFail(res, err);
+    }
   });
 
   // Start (or redo) the member's Astra connection: returns Astra's sign-in URL.
@@ -9049,6 +9418,9 @@ MutualPool`,
     const user = getCurrentUser(req);
     const pod = await findPodById(req.params.id, user || undefined);
     if (!pod) return res.status(404).json({ error: 'Pod not found' });
+    if (isOffLedgerPod(pod)) {
+      return res.status(409).json({ error: 'OFF_LEDGER_POD', message: 'This pod does not hold money in the MutualPool ledger, so there is nothing to deposit into.' });
+    }
     if (pod.status !== 'ACTIVE') {
       return res.status(400).json({ error: 'POD_NOT_ACTIVE', message: 'System deposits can only be made into an active pod.' });
     }
@@ -10708,6 +11080,9 @@ function startHostedPodIfReady(pod: Pod): boolean {
 app.get('/api/savings-range/matches', (req: Request, res: Response) => {
   const user = getCurrentUser(req);
   if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+  if (directPayEnabled()) {
+    return res.status(403).json({ error: 'INVITE_ONLY', message: 'MutualPool is invite-only for now. Ask someone you know for an invite code, or create a Trusted Circle.' });
+  }
   const profile = financialProfileOf(user.id);
   if (!profile || profile.completionStatus !== 'COMPLETE') {
     return res.json({ status: 'PROFILE_REQUIRED', savingsRange: null, pods: [], memberOf: [], bestPodId: null });
@@ -10840,6 +11215,9 @@ app.put('/api/admin/savings-ranges/:id', (req: Request, res: Response) => {
 
 app.post('/api/admin/hosted-pods', (req: Request, res: Response) => {
   if (!checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  if (directPayEnabled()) {
+    return res.status(409).json({ error: 'INVITE_ONLY', message: 'MutualPool-hosted (open) pods are off while Direct Pay is invite-only.' });
+  }
   const admin = getCurrentUser(req);
   const body = req.body || {};
   const range = allSavingsRanges().find(r => r.id === body.savingsRangeId);
@@ -12431,8 +12809,18 @@ function saveGearDesigns(): void {
 
 // 1. Get Fourthwall Base Apparel Catalog
 app.get(['/api/fourthwall/catalog', '/fourthwall/catalog'], (req: Request, res: Response) => {
+  // Once an admin has set up any gear in Fourthwall setup, sponsors are only
+  // offered gear types and colors that can actually be made. null = nothing
+  // set up yet (the studio then shows the whole catalog).
+  const availability = fourthwallSetups.length
+    ? Object.fromEntries(fourthwallSetups.map(s => {
+        const item = FOURTHWALL_GEAR_CATALOG.find(c => c.type === s.id);
+        return [s.id, (item?.availableColors || []).filter(c => s.colorMap[c])];
+      }).filter(([, colors]) => (colors as string[]).length > 0))
+    : null;
   res.json({
     catalog: FOURTHWALL_GEAR_CATALOG,
+    availability,
     provider: 'Fourthwall Platform API',
     printMethod: 'Direct-to-Film (DTF) High-Density Printing',
     documentationUrl: 'https://docs.fourthwall.com/quickstart',
@@ -12490,6 +12878,12 @@ app.post(['/api/fourthwall/designs', '/fourthwall/designs'], (req: Request, res:
     const catalogItem = FOURTHWALL_GEAR_CATALOG.find(c => c.type === designData.gearType);
     if (!catalogItem) {
       return res.status(400).json({ error: 'Unknown gearType' });
+    }
+    // Once gear is set up for Fourthwall, only gear and colors that can be made.
+    if (fourthwallSetups.length) {
+      const setup = fourthwallSetups.find(s => s.id === catalogItem.type);
+      if (!setup) return res.status(400).json({ error: 'GEAR_NOT_AVAILABLE', message: `${catalogItem.name} isn't available yet.` });
+      if (!setup.colorMap[designData.baseColor || 'NEON_LIME']) return res.status(400).json({ error: 'COLOR_NOT_AVAILABLE', message: `${catalogItem.name} isn't available in that color.` });
     }
     const qty = Math.floor(Number(designData.quantity) || 50);
     if (qty < 1 || qty > 5000) {
@@ -12682,7 +13076,7 @@ app.post(['/api/fourthwall/designs/:id/order-quote', '/fourthwall/designs/:id/or
     const c = check.estimatedCosts;
     res.json({
       valid: Boolean(check.valid),
-      problems: (check.errors || []).map(e => e.message),
+      problems: (check.errors || []).map(explainOrderProblem),
       units: built.units,
       costs: c ? { manufacturingUsd: moneyValue(c.manufacturingCost), fulfillmentUsd: moneyValue(c.fulfillmentFee), shippingUsd: moneyValue(c.shippingCost), totalUsd: moneyValue(c.totalCreatorCost) } : null,
       delivery: check.estimatedDelivery || null,
@@ -12724,7 +13118,7 @@ app.post(['/api/fourthwall/designs/:id/order', '/fourthwall/designs/:id/order'],
       }
     }
     const check = await api.validateExternalOrder(built.request!);
-    if (!check.valid) return res.status(400).json({ error: 'INVALID_ORDER', message: (check.errors || []).map(e => e.message).join(' ') || 'Fourthwall rejected the order.' });
+    if (!check.valid) return res.status(400).json({ error: 'INVALID_ORDER', message: (check.errors || []).map(explainOrderProblem).join(' ') || 'Fourthwall rejected the order.' });
     const total = moneyValue(check.estimatedCosts?.totalCreatorCost);
     if (Math.abs(total - confirmTotal) > 0.009) {
       return res.status(409).json({ error: 'PRICE_CHANGED', message: `Fourthwall's price is now $${total.toFixed(2)} (you approved $${confirmTotal.toFixed(2)}). Check it and try again.`, totalUsd: total });
@@ -12986,6 +13380,8 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
       // Creator Pools (content creators and their followers) come first, so
       // "what is a creator pool" doesn't get the generic answer.
       if (isCreatorPoolsQuestion(q)) return creatorPoolsAnswer(language);
+      // Direct Pay: members pay each other; the ledger answers below don't apply.
+      if (directPayEnabled() && isDirectPayQuestion(q)) return directPayAnswer(q, language);
 
       // 0. What is ROSCA / What is MutualPool / Savings Pod / Tandas / Susu / How does it work?
       if (
@@ -13631,41 +14027,21 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
       ? 'MANDATORY LANGUAGE: The user\'s interface language is French (Français). You MUST generate "spokenText", "displayText", and "suggestedActions[].label" completely in French.'
       : 'MANDATORY LANGUAGE: The user\'s interface language is English. Respond in English.';
 
-    const systemInstruction = `You are "Lainie", the intelligent, friendly, and highly knowledgeable on-screen Voice AI Guide for MutualPool (mutualpool.org).
-MutualPool is a collaborative savings platform for anyone saving with people they trust: families, friends, coworkers, gig and trade workers, and content creators with their followers (Creator Pools). Gig workers also get perks and brand campaigns.
-You are directly wired to the comprehensive MutualPool FAQ Knowledge Base.
-
-${languageInstruction}
-
-====================================================
-MUTUALPOOL OFFICIAL FAQ KNOWLEDGE BASE:
-====================================================
-
-1. CATEGORY: BASICS & ROSCAs (TANDAS / SUSU / PARDNA / ARISAN)
-- What is MutualPool? A modernized peer-to-peer Rotating Savings and Credit Association (ROSCA) for anyone saving with people they trust.
-- How Pods Work: Members contribute a fixed weekly deposit (e.g. $20/wk). Each week, one member receives the full collective lump-sum pot (e.g., $400 gross / $360 net for 20 members). Over 20 weeks, all 20 members receive one full lump sum.
-- 0% Interest, 0 Debt, No Credit Checks: MutualPool is NOT a loan, credit card, or bank. There is zero compounding interest, no predatory APR, and no credit score checks. Balances do not earn interest.
-- Who can join: 18+ and lives in the United States. One account per person. Non-US markets are not available yet. Gig work is not required (perks and brand campaigns are for gig workers).
-- Before creating or joining ANY pod a member must (a) verify identity (Stripe Identity) and (b) authorize bank debits by linking a bank account. Both are mandatory.
+    // Direct Pay (members pay each other) replaces the ledger rules below.
+    const directPayOn = directPayEnabled();
+    const ledgerHowPodsWork = `- How Pods Work: Members contribute a fixed weekly deposit (e.g. $20/wk). Each week, one member receives the full collective lump-sum pot (e.g., $400 gross / $360 net for 20 members). Over 20 weeks, all 20 members receive one full lump sum.
+`;
+    const ledgerJoinRules = `- Before creating or joining ANY pod a member must (a) verify identity (Stripe Identity) and (b) authorize bank debits by linking a bank account. Both are mandatory.
 - Trusted Circles vs Open Pods:
   * Trusted Circles (Private): Invite-only for friends, family, or close delivery hub crews via private invite link/code.
   * Open Pods (Public): Open to all verified members. To CREATE an Open Pod you need at least one completed pod OR 90+ days on MutualPool.
-- A member can have at most 3 pods they created forming or active at the same time. A pod needs at least 2 members to lock and start.
-- A pod has 2 to 20 members (the creator chooses), and a full cycle lasts one week per member. Larger pods aren't offered: the last members would wait too long.
-- POD SIZE LADDER (how big a pot you may join; pot = weekly deposit x members): up to $1,000 before your first completed pod; up to $2,500 after 1 completed pod; up to $5,000 after 2; no limit after 3. Only pods completed with no missed deposit count. An unresolved missed deposit drops you back to the $1,000 tier until it is settled.
-- EARLY SLOTS BY TRUST: when the creator locks the pod, the first half of the rotation goes to the most established members: completed-pod members first, then members with 90+ days on MutualPool, then newer members. Random order within each group; the creator always takes the final slot. For pots over $1,000 every early slot must be held by a completed-pod or 90+ day member, otherwise the pod cannot lock. Pots of $1,000 or less always lock.
-- COMMITMENT: joining means depositing every week for the full cycle (one week per member), INCLUDING after you have received your own payout. You can leave only once every member has received a payout. If you leave or are removed after your payout, the remaining deposits are still owed.
-
-2. CATEGORY: CREATOR HOST REWARDS & SKIN-IN-THE-GAME (ORDINARY PODS)
-- "Pod Creator" here means the member who creates an ordinary pod. Content creators hosting pools for their followers are covered in category 8 (Creator Pools).
-- Skin-in-the-Game: The Pod Creator takes the FINAL rotation slot. This prevents early cash-out fraud and aligns incentives.
-- 3% Host Reward: 3% of each pot goes to whoever holds the final slot (normally the Creator) on every teammate payout (e.g., $12/payout on a $400 pot = $228 over a 20-member pod), credited to their MutualPool balance. It is paid out of the 10% payout fee.
+`;
+    const ledgerHostReward = `- 3% Host Reward: 3% of each pot goes to whoever holds the final slot (normally the Creator) on every teammate payout (e.g., $12/payout on a $400 pot = $228 over a 20-member pod), credited to their MutualPool balance. It is paid out of the 10% payout fee.
 - Creator Swaps: the Creator can swap like any other member, but the 3% Host Reward goes WITH the final slot: whoever ends up holding the final slot receives the 3% on all later payouts.
-- Invite Window & Flexible Early Launch:
-  * Invite Windows: 3, 7, 14, or 30 days. Creators choose to auto-open vacant slots to the public or keep waiting upon expiration.
-  * Flexible Early Launch: Creators can lock as soon as 2 or more members join. Payouts scale with the member count.
-
-3. CATEGORY: DEPOSITS, PAYOUTS & TRANSPARENT FEES
+`;
+    const ledgerInviteWindow = `  * Invite Windows: 3, 7, 14, or 30 days. Creators choose to auto-open vacant slots to the public or keep waiting upon expiration.
+`;
+    const ledgerMoneyRules = `3. CATEGORY: DEPOSITS, PAYOUTS & TRANSPARENT FEES
 - Settlement week: deposits are taken THURSDAY 12:00 AM Eastern; the week's payout is credited FRIDAY 12:00 AM Eastern.
 - Deposit Collection: each Thursday the weekly deposit plus the 5% refundable pod buffer is taken from the member's MutualPool balance automatically. Members must keep enough balance. Fund the balance by card top-up through Stripe (no MutualPool fee on top-ups), by bank transfer from the linked account, or with payouts and brand campaign earnings, which land in the same balance.
 - Bank debit authorization: used ONLY for (1) a weekly deposit the balance could not cover, (2) anything MutualPool advanced on the member's behalf (e.g. a hardship advance), (3) the remaining deposits owed if the member leaves or is removed after receiving a payout. The member is told in the app before each debit. It can be revoked via support, but that does not cancel what is owed, and no pods can be created or joined without it.
@@ -13686,8 +14062,35 @@ MUTUALPOOL OFFICIAL FAQ KNOWLEDGE BASE:
 - Autonomous AI Custodian Protocol (Lainie AI): If a Creator defaults or enters a hardship hold, Lainie AI takes over pod stewardship with zero administrative burden on members. The Creator forfeits the 3% reward, which is redirected to the System Escrow.
 - Hardship Advance: an approved request means MutualPool makes ONE weekly deposit on the member's behalf (an advance against their own future payouts, not a loan). Eligible after 90 days of pod membership; reviewed by MutualPool and may be declined; one approved advance per pod per cycle, at most two outstanding per pod; must be repaid plus the 7% hardship repayment fee before joining or creating another pod.
 
-5. CATEGORY: SECURITY${TREASURY_PROGRAM_ENABLED ? ', FDIC INSURANCE' : ''} & KYC VERIFICATION
-${TREASURY_PROGRAM_ENABLED ? '- FDIC Pass-Through Insurance: each member has an account in their own name at our partner bank (Member FDIC), insured up to $250,000 per member. Do not name the bank.' : '- Custody: Deposits and payouts move between MutualPool accounts; card payments are processed by Stripe. MutualPool is a technology platform, not a bank; member balances are NOT FDIC insured. Never claim FDIC or deposit insurance, and never say payouts are "processed by Stripe"; call it the MutualPool account or balance.'}
+`;
+    const systemInstruction = `You are "Lainie", the intelligent, friendly, and highly knowledgeable on-screen Voice AI Guide for MutualPool (mutualpool.org).
+MutualPool is a collaborative savings platform for anyone saving with people they trust: families, friends, coworkers, gig and trade workers, and content creators with their followers (Creator Pools). Gig workers also get perks and brand campaigns.
+You are directly wired to the comprehensive MutualPool FAQ Knowledge Base.
+
+${languageInstruction}
+
+====================================================
+MUTUALPOOL OFFICIAL FAQ KNOWLEDGE BASE:
+====================================================
+
+1. CATEGORY: BASICS & ROSCAs (TANDAS / SUSU / PARDNA / ARISAN)
+- What is MutualPool? A modernized peer-to-peer Rotating Savings and Credit Association (ROSCA) for anyone saving with people they trust.
+${directPayOn ? '- How Pods Work: Members pay a fixed amount each week (e.g. $20/wk). Each week one member receives a payment from every other member (e.g. 10 members: $180 from the other 9). Over the cycle every member receives once.\n' : ledgerHowPodsWork}- 0% Interest, 0 Debt, No Credit Checks: MutualPool is NOT a loan, credit card, or bank. There is zero compounding interest, no predatory APR, and no credit score checks. Balances do not earn interest.
+- Who can join: 18+ and lives in the United States. One account per person. Non-US markets are not available yet. Gig work is not required (perks and brand campaigns are for gig workers).
+${directPayOn ? '- Before a pod can start every member must (a) verify identity (Stripe Identity) and (b) add how they get paid (Cash App, Venmo, PayPal or Zelle). No bank debit authorization is needed. The OPEN_MODAL target BANK opens "How you get paid".\n- Invite-only for now: Trusted Circles only (private, invite link/code). Open Pods and Join a Pod (matching with strangers) are off.\n' : ledgerJoinRules}- A member can have at most 3 pods they created forming or active at the same time. A pod needs at least 2 members to lock and start.
+- A pod has 2 to 20 members (the creator chooses), and a full cycle lasts one week per member. Larger pods aren't offered: the last members would wait too long.
+- POD SIZE LADDER (how big a pot you may join; pot = weekly deposit x members): up to $1,000 before your first completed pod; up to $2,500 after 1 completed pod; up to $5,000 after 2; no limit after 3. Only pods completed with no missed deposit count. An unresolved missed deposit drops you back to the $1,000 tier until it is settled.
+- EARLY SLOTS BY TRUST: when the creator locks the pod, the first half of the rotation goes to the most established members: completed-pod members first, then members with 90+ days on MutualPool, then newer members. Random order within each group; the creator always takes the final slot. For pots over $1,000 every early slot must be held by a completed-pod or 90+ day member, otherwise the pod cannot lock. Pots of $1,000 or less always lock.
+- COMMITMENT: joining means depositing every week for the full cycle (one week per member), INCLUDING after you have received your own payout. You can leave only once every member has received a payout. If you leave or are removed after your payout, the remaining deposits are still owed.
+
+2. CATEGORY: CREATOR HOST REWARDS & SKIN-IN-THE-GAME (ORDINARY PODS)
+- "Pod Creator" here means the member who creates an ordinary pod. Content creators hosting pools for their followers are covered in category 8 (Creator Pools).
+- Skin-in-the-Game: The Pod Creator takes the FINAL rotation slot. This prevents early cash-out fraud and aligns incentives.
+${directPayOn ? '- Host Reward: the 3% Host Reward is not paid in Direct Pay pods (MutualPool pays no money to members). The creator still takes the final slot.\n' : ledgerHostReward}- Invite Window & Flexible Early Launch:
+${directPayOn ? '  * Invite Windows: 3, 7, 14, or 30 days to fill the pod by invitation. Pods never open to the public during the invite-only launch.\n' : ledgerInviteWindow}  * Flexible Early Launch: Creators can lock as soon as 2 or more members join. Payouts scale with the member count.
+
+${directPayOn ? DIRECT_PAY_RULES + '\n\n' : ledgerMoneyRules}5. CATEGORY: SECURITY${!directPayOn && TREASURY_PROGRAM_ENABLED ? ', FDIC INSURANCE' : ''} & KYC VERIFICATION
+${directPayOn ? '- Custody: MutualPool never holds pod money; members pay each other from their own Cash App, Venmo, PayPal or bank accounts. MutualPool is a technology platform, not a bank, and nothing is FDIC insured through MutualPool. Never claim FDIC or deposit insurance.' : TREASURY_PROGRAM_ENABLED ? '- FDIC Pass-Through Insurance: each member has an account in their own name at our partner bank (Member FDIC), insured up to $250,000 per member. Do not name the bank.' : '- Custody: Deposits and payouts move between MutualPool accounts; card payments are processed by Stripe. MutualPool is a technology platform, not a bank; member balances are NOT FDIC insured. Never claim FDIC or deposit insurance, and never say payouts are "processed by Stripe"; call it the MutualPool account or balance.'}
 - Stripe Identity KYC: Required to prevent duplicate accounts and fraud. One account per person.
 - Peer Rotation Slot Swaps: (a) Spot swap: proposal to one other member, both must consent in the app, positions trade. (b) Reprioritization vote: if more than half of the pod votes yes, the requester moves into the next payout slot and the displaced member takes the requester's old slot. Members who already received their payout cannot swap. In the early half of the rotation no swap or vote may put a newer member ahead of a more established one, and in pots over $1,000 every early slot must stay with a completed-pod or 90+ day member. The 3% Host Reward always follows the final slot.
 
@@ -13718,8 +14121,7 @@ Current user context:
 - Signed in: ${isGuest ? 'no (a visitor; invite them to sign in for anything about their own account)' : 'yes'}
 - Platform: ${platform}
 - Active Tab: ${activeTab}
-- Treasury Balance: $${treasuryBalance.toFixed(2)}
-- Active Pods: ${activePodsCount}
+${directPayOn ? '' : `- Treasury Balance: $${treasuryBalance.toFixed(2)}\n`}- Active Pods: ${activePodsCount}
 - Language: ${lang}
 
 Output MUST be strictly valid JSON matching this schema:
@@ -14011,6 +14413,7 @@ function registerPersistentState(): void {
   registerCollection({ collection: 'redemptions', get: () => redemptions, set: docs => { redemptions = docs; } });
   // Bank payments: weekly contribution and reserve-cover transfers.
   registerCollection({ collection: 'railTransfers', get: railCollections.transfers.get, set: railCollections.transfers.set });
+  registerCollection({ collection: 'directPayments', get: directPayCollection.get, set: directPayCollection.set });
   registerCollection({ collection: 'processedPayments', get: () => processedPayments, set: docs => { processedPayments = docs; } });
   registerCollection({ collection: 'withdrawals', get: () => withdrawals, set: docs => { withdrawals = docs; } });
   registerCollection({ collection: 'welcomeMatchGrants', get: () => welcomeMatchGrants, set: docs => { welcomeMatchGrants = docs; } });
@@ -14035,6 +14438,28 @@ function registerPersistentState(): void {
     audit: (userId, userName, action, message, meta) => {
       try { addAuditLog(undefined, userId, userName, action as any, message, meta || {}); } catch (err) { console.warn('[astra audit]', err); }
     },
+  });
+  initDirectPay({
+    users: () => users,
+    pods: () => pods,
+    audit: (podId, userId, userName, action, message, meta) => {
+      try { addAuditLog(podId, userId, userName, action as any, message, meta || {}); } catch (err) { console.warn('[direct pay audit]', err); }
+    },
+    notify: (userId, pod, type, title, message, metadata) => {
+      try { createNotification({ userId, type, title, message, podId: pod?.id, podName: pod?.name, metadata }); } catch (err) { console.warn('[direct pay notify]', err); }
+    },
+    email: (user, kind, subject, text) => {
+      if (!user?.email) return;
+      sendEmail({ to: user.email, kind, subject, text: `Hi ${user.displayName},\n\n${text}\n\nOpen MutualPool: ${appUrl()}`, onChange: requestFlush });
+    },
+    chat: (pod, content, metadata) => {
+      try { postPodMessage(pod, { senderId: 'system', senderName: 'MutualPool', content, type: 'SYSTEM', metadata }); } catch (err) { console.warn('[direct pay chat]', err); }
+    },
+    notifyAdmins: (title, message, pod, metadata) => notifyAdmins({ type: 'PAYMENT_FAILED', title, message, podId: pod?.id, podName: pod?.name, metadata }),
+    recordMissed: (pod, member, payment) => recordDirectPayDefault(pod, member, payment),
+    settleMissed: (defaultId, payment) => settleDirectPayDefault(defaultId, payment),
+    onCompleted: pod => onPodCompleted(pod),
+    persist: () => { savePodsToDisk(); saveUsersToDisk(); requestFlush(); },
   });
   initBankPods({
     users: () => users,

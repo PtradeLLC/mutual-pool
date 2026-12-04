@@ -36,7 +36,12 @@ const regionKey = (a: { regionId?: string | null; name: string }) => (a.regionId
 
 // Best guess from the template; an admin can change any of it afterwards.
 export function suggestSetup(item: GearCatalogItem, template: FwTemplateDetail): Omit<FourthwallGearSetup, 'updatedAt' | 'updatedBy'> {
-  const areas = (template.customizableAreas || []).filter(a => a.available !== false && a.supportsBackendRendering !== false);
+  // Fourthwall can list one print area twice under different names (e.g.
+  // "Back" and "Back Large" are both back_large_dtf); keep the first.
+  const seen = new Set<string>();
+  const areas = (template.customizableAreas || [])
+    .filter(a => a.available !== false && a.supportsBackendRendering !== false)
+    .filter(a => (seen.has(regionKey(a)) ? false : (seen.add(regionKey(a)), true)));
   const used = new Set<string>();
   const zoneRegions: Partial<Record<GearPrintZone, string>> = {};
   for (const z of item.supportedZones) {
@@ -61,7 +66,7 @@ export function suggestSetup(item: GearCatalogItem, template: FwTemplateDetail):
     templateName: template.name,
     templateBrand: template.brand,
     minimumOrder: template.minimumOrdersNumber ?? undefined,
-    regions: areas.map(a => ({ region: regionKey(a), name: a.name })),
+    regions: areas.map(a => ({ region: regionKey(a), name: a.name, ...(a.productionMethod ? { method: a.productionMethod } : {}) })),
     templateColors: colors.map(c => c.color.name),
     zoneRegions,
     regionSizes,
@@ -108,6 +113,9 @@ export function productProblem(design: GearDesignOrder, item: GearCatalogItem | 
   if (zones.length === 0) return 'The design has no text in any print zone.';
   const missing = zones.filter(z => !setup.zoneRegions[z.zone]);
   if (missing.length) return `The Fourthwall product for "${item.name}" has no print area for: ${missing.map(z => z.label || z.zone).join(', ')}. Map it in Fourthwall setup or turn that zone off.`;
+  // Embroidery can't reproduce a scannable QR code.
+  const embroideredQr = zones.filter(z => z.qrCodeEnabled && /EMBROIDER/i.test(setup.regions.find(r => r.region === setup.zoneRegions[z.zone])?.method || ''));
+  if (embroideredQr.length) return `${embroideredQr.map(z => z.label || z.zone).join(', ')} has a QR code, but that print area on "${setup.templateName}" is embroidered. Turn the QR code off or choose a printed (DTG/DTF) product.`;
   return null;
 }
 
@@ -230,6 +238,15 @@ export async function placeOrderOnce(api: FourthwallApi, design: GearDesignOrder
     }
     return { ok: false, unclear: false, status: e.status >= 400 && e.status < 500 ? 400 : 502, message: e.message };
   }
+}
+
+// Fourthwall's validation errors, in words an admin can act on.
+export function explainOrderProblem(e: { code?: string; message?: string }): string {
+  if (e.code === 'INSUFFICIENT_BALANCE' || e.code === 'EXTERNAL_ORDER_NO_PAYMENT_METHOD' || /payment method/i.test(e.message || '')) {
+    return 'Fourthwall has no payment method for this shop. Add one in Fourthwall (Settings > Billing), then check the price again.';
+  }
+  if (e.code === 'EXTERNAL_ORDER_COUNTRY_NOT_SUPPORTED') return 'Fourthwall does not ship to that country.';
+  return e.message || e.code || 'Fourthwall would not accept this order.';
 }
 
 // ---------------------------------------------------------------------------

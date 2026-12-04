@@ -38,7 +38,8 @@ interface CreatePodModalProps {
   // balance cannot cover the first deposit. The form is saved as a draft first.
   onOpenAddFunds?: (amountUsd: number) => void;
   // Bank payments: pods are free to create; weekly debits start when full.
-  bankPayments?: { enabled: boolean; ready: boolean };
+  // mode 'DIRECT': members pay each other (src/server/directPay.ts); invite-only, nothing charged.
+  bankPayments?: { enabled: boolean; ready: boolean; mode?: 'DIRECT' };
   onOpenPaymentSetup?: () => void;
   // "Start a new round" of a completed pod: fields are prefilled and the server
   // links the pods and invites the previous members (renewedFromPodId).
@@ -124,6 +125,7 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
   const treasuryBalance = Number(currentUserState.treasury?.balanceUsd ?? 0);
   const hasSufficientBalance = treasuryBalance + 1e-9 >= totalChargedAmount;
   const bankMode = Boolean(bankPayments?.enabled);
+  const directMode = bankPayments?.mode === 'DIRECT';
   const shortfall = Math.max(0, Math.round((totalChargedAmount - treasuryBalance) * 100) / 100);
 
   // Contacts are held locally until the pod exists; the server validates them
@@ -566,9 +568,9 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
 
                   {/* OPENPODCARD*/}
                   <div
-                    onClick={() => canCreateOpenPod && setPodType('OPEN_POD')}
+                    onClick={() => canCreateOpenPod && !directMode && setPodType('OPEN_POD')}
                     className={`p-4 rounded-xl border transition-all space-y-2 relative ${
-                      !canCreateOpenPod
+                      !canCreateOpenPod || directMode
                         ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed opacity-75'
                         : podType === 'OPEN_POD'
                         ? 'bg-blue-50/70 border-[#005FB8] ring-2 ring-blue-500/20'
@@ -585,7 +587,11 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
                     <p className="text-[#374151] text-[11px] leading-relaxed">
                       {t('createPod.openPodDesc')}
                     </p>
-                    {!canCreateOpenPod && (
+                    {directMode ? (
+                      <span className="text-[10px] text-amber-700 font-medium block">
+                        MutualPool is invite-only for now: start a Trusted Circle with people you know.
+                      </span>
+                    ) : !canCreateOpenPod && (
                       <span className="text-[10px] text-amber-700 font-medium block">
                         {t('createPod.openPodRequirement')}
                       </span>
@@ -868,8 +874,8 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
               <div className="bg-[#F8FAFC] p-4 rounded-xl border border-[#E2E8F0] space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
                   <div>
-                    <span className="text-[#111827] font-bold block">{bankMode ? 'Weekly contribution' : t('createPod.initialDepositLabel', { name: user.displayName })}</span>
-                    <span className="text-[11px] text-gray-500">{bankMode ? 'Debited from your bank each Thursday once the pod is full' : t('createPod.initialDepositDesc')}</span>
+                    <span className="text-[#111827] font-bold block">{directMode ? 'Weekly payment' : bankMode ? 'Weekly contribution' : t('createPod.initialDepositLabel', { name: user.displayName })}</span>
+                    <span className="text-[11px] text-gray-500">{directMode ? "Once the pod is full, you send it each week straight to that week's recipient (Cash App, Venmo, PayPal or Zelle), except in your own payout week" : bankMode ? 'Debited from your bank each Thursday once the pod is full' : t('createPod.initialDepositDesc')}</span>
                   </div>
                   <div className="text-right">
                     <span className="text-sm font-bold text-[#111827] font-mono">
@@ -878,7 +884,7 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between text-xs">
+                {!directMode && <div className="flex items-center justify-between text-xs">
                   <div>
                     <span className="text-[#005FB8] font-bold block">{bankMode ? '5% reserve fee' : t('createPod.platformFeeLabel')}</span>
                     <span className="text-[11px] text-gray-500">{bankMode ? 'Non-refundable; keeps pods going if someone misses a week' : t('createPod.platformFeeDesc')}</span>
@@ -888,9 +894,9 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
                       +${platformFee.toFixed(2)}
                     </span>
                   </div>
-                </div>
+                </div>}
 
-                <div className="pt-2 border-t border-gray-200 flex items-center justify-between bg-blue-50/60 p-2.5 rounded-lg border border-blue-100">
+                {!directMode && <div className="pt-2 border-t border-gray-200 flex items-center justify-between bg-blue-50/60 p-2.5 rounded-lg border border-blue-100">
                   <div>
                     <span className="text-[#111827] font-bold block text-xs">{bankMode ? 'Weekly debit' : t('createPod.totalInitialPaymentLabel')}</span>
                     <span className="text-[10.5px] text-[#005FB8]">{bankMode ? 'Except in your payout week' : t('createPod.totalInitialPaymentDesc')}</span>
@@ -900,7 +906,7 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
                       ${totalChargedAmount.toFixed(2)}
                     </span>
                   </div>
-                </div>
+                </div>}
 
                 <div className="pt-2 border-t border-gray-200 flex items-center justify-between">
                   <div>
@@ -924,7 +930,9 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
               <div className={`p-3 rounded-lg border text-[11.5px] flex items-start gap-2 leading-relaxed ${bankPayments?.ready ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-300 text-amber-900'}`}>
                 <Wallet className={`w-4 h-4 shrink-0 mt-0.5 ${bankPayments?.ready ? 'text-emerald-600' : 'text-amber-600'}`} />
                 <span>
-                  {bankPayments?.ready
+                  {directMode
+                    ? "Free to create: MutualPool never charges or holds your pod's money. Before the pod starts, every member adds how they get paid (Cash App, Venmo, PayPal or Zelle)."
+                    : bankPayments?.ready
                     ? `Free to create: nothing is charged now. Once your pod is full, $${totalChargedAmount.toFixed(2)} ($${baseDepositAmount.toFixed(2)} + $${platformFee.toFixed(2)} reserve fee) is debited from your bank each Thursday, except in your payout week.`
                     : 'Set up bank payments (verify your details and link your bank) to create a pod. Nothing is charged until the pod is full.'}
                 </span>
@@ -983,7 +991,7 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
                       : loading
                         ? t('createPod.creatingPod')
                         : bankMode
-                          ? (bankPayments?.ready ? `Create ${podType === 'TRUSTED_CIRCLE' ? t('createPod.typeTrustedCircle') : t('createPod.typeOpenPod')} Pod (free)` : 'Set up bank payments to create')
+                          ? (directMode ? `Create ${t('createPod.typeTrustedCircle')} Pod (free)` : bankPayments?.ready ? `Create ${podType === 'TRUSTED_CIRCLE' ? t('createPod.typeTrustedCircle') : t('createPod.typeOpenPod')} Pod (free)` : 'Set up bank payments to create')
                           : t('createPod.payAndCreateBtn', { amount: totalChargedAmount.toFixed(2), type: podType === 'TRUSTED_CIRCLE' ? t('createPod.typeTrustedCircle') : t('createPod.typeOpenPod') })}
                   </span>
                 </button>

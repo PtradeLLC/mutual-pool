@@ -16,6 +16,7 @@ import { useTranslation } from '../i18n';
 import { useToast } from '../context/ToastContext';
 import { TREASURY_PROGRAM_ENABLED, stripTreasuryClaims } from '../lib/treasuryClaims';
 import { isCreatorPoolsQuestion, creatorPoolsAnswer } from '../lib/creatorPoolsKnowledge';
+import { isDirectPayQuestion, directPayAnswer } from '../lib/directPayKnowledge';
 
 export interface VoiceAgentProps {
   currentUser: User | null;
@@ -32,6 +33,8 @@ export interface VoiceAgentProps {
   onOpenFaq?: (category?: string) => void;
   onOpenCreators?: () => void;
   onOpenCreatorDashboard?: () => void;
+  // Direct Pay is on: members pay each other (src/lib/directPayKnowledge.ts).
+  directPay?: boolean;
 }
 
 interface Message {
@@ -91,6 +94,7 @@ export const VoiceAgent: React.FC<VoiceAgentProps> = ({
   onOpenFaq,
   onOpenCreators,
   onOpenCreatorDashboard,
+  directPay = false,
 }) => {
   const { t, language } = useTranslation();
   const toast = useToast();
@@ -384,6 +388,8 @@ export const VoiceAgent: React.FC<VoiceAgentProps> = ({
 
       if (isCreatorPoolsQuestion(q)) {
         data = creatorPoolsAnswer(language);
+      } else if (directPay && isDirectPayQuestion(q)) {
+        data = directPayAnswer(q, language);
       } else if (
         q.includes('rosca') || q.includes('tanda') || q.includes('susu') || q.includes('pardna') || 
         q.includes('arisan') || q.includes('chit fund') || q.includes('mutualpool') || 

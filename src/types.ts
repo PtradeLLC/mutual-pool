@@ -127,6 +127,9 @@ export interface User {
   // pods are blocked until an admin clears it.
   riskHold?: { reason: string; at: string; amountUsd?: number; stripeRef?: string };
   debitMandate?: DebitMandate;
+  // Direct Pay: where this member is paid in their payout week (src/server/directPay.ts).
+  // Shown only to their own pod's members while a payment to them is open.
+  payoutMethods?: PayoutMethod[];
   accountRestriction?: AccountRestriction;
   // Bank account in the member's name at Column (see src/server/custody.ts).
   custody?: MemberCustody;
@@ -334,7 +337,13 @@ export interface Pod {
    * member's bank is debited for that week's recipient through the bank-payments
    * provider (src/server/bankPods.ts). Unset = the MutualPool ledger.
    */
-  paymentRail?: 'LEDGER' | 'BANK';
+  paymentRail?: 'LEDGER' | 'BANK' | 'DIRECT';
+  /**
+   * Direct Pay pods (paymentRail 'DIRECT'): members pay each week's recipient
+   * directly (Cash App, Venmo, PayPal, Zelle); MutualPool never holds the money.
+   * The open week and when its payments are due (src/server/directPay.ts).
+   */
+  directWeek?: { cycleWeek: number; openedAt: string; dueAt: string };
   stewardshipMode?: 'CREATOR_MANAGED' | 'AUTONOMOUS_AI';
   managedBy?: 'CREATOR' | 'SYSTEM_AI';
   stewardName?: string;
@@ -503,8 +512,66 @@ export interface PayoutHold {
 // A missed weekly deposit, and what the member still owes because of it.
 // Reported to admins, who may recover it by ACH debit under the member's mandate.
 export type DepositDefaultStatus = 'OPEN' | 'COLLECTING' | 'RECOVERED' | 'WRITTEN_OFF';
-export type DepositDefaultTrigger = 'THURSDAY_SWEEP' | 'ADMIN_COVER_GAP' | 'ADMIN_REMOVE' | 'AUTO_REMOVE';
-export type DefaultRecoverySource = 'MEMBER_BALANCE' | 'MEMBER_DEPOSIT' | 'ACH_DEBIT' | 'WRITE_OFF';
+export type DepositDefaultTrigger = 'THURSDAY_SWEEP' | 'ADMIN_COVER_GAP' | 'ADMIN_REMOVE' | 'AUTO_REMOVE' | 'DIRECT_PAY_MISSED';
+export type DefaultRecoverySource = 'MEMBER_BALANCE' | 'MEMBER_DEPOSIT' | 'ACH_DEBIT' | 'WRITE_OFF' | 'DIRECT_PAYMENT';
+
+// ---------------------------------------------------------------------------
+// Direct Pay (tracking-only): members pay each other; MutualPool keeps the record.
+// ---------------------------------------------------------------------------
+export type PayoutMethodType = 'CASHAPP' | 'VENMO' | 'PAYPAL' | 'ZELLE';
+
+export interface PayoutMethod {
+  type: PayoutMethodType;
+  // $cashtag (without $), Venmo username (without @), paypal.me name, or a
+  // Zelle email / US phone number.
+  handle: string;
+  // The name this account shows to people paying it; the member confirmed it is theirs.
+  accountName: string;
+  confirmedAt: string;
+}
+
+// DUE: not marked paid yet. SENT: the payer says they paid (not proof).
+// CONFIRMED: the recipient (or an admin) confirmed it arrived. DISPUTED: the
+// recipient says it did not arrive. Nothing is ever confirmed automatically.
+export type DirectPaymentStatus = 'DUE' | 'SENT' | 'CONFIRMED' | 'DISPUTED';
+
+export interface DirectPayment {
+  id: string;
+  podId: string;
+  podName: string;
+  cycleWeek: number;
+  payerUserId: string;
+  payerName: string;
+  recipientUserId: string;
+  recipientName: string;
+  amountUsd: number;
+  currency: 'USD';
+  // Short code put in the payment note so the recipient can match it.
+  reference: string;
+  status: DirectPaymentStatus;
+  dueAt: string;
+  createdAt: string;
+  updatedAt: string;
+  // Not marked paid by the deadline (stays true once set, for the record).
+  late?: boolean;
+  lateAt?: string;
+  // The missed-payment default recorded when the deadline passed unpaid.
+  defaultId?: string;
+  // Opening a payment app is logged, never treated as proof of payment.
+  appOpens?: Array<{ method: PayoutMethodType; at: string }>;
+  sentAt?: string;
+  sentMethod?: PayoutMethodType;
+  // Optional transaction ID or note from the payer.
+  payerNote?: string;
+  confirmedAt?: string;
+  confirmedBy?: 'RECIPIENT' | 'ADMIN';
+  disputes?: Array<{ at: string; note?: string }>;
+  // Waiting too long for the recipient, or disputed: in the admin review queue.
+  escalatedAt?: string;
+  resolution?: { outcome: 'PAID' | 'NOT_PAID'; at: string; byUserId: string; byName: string; note?: string };
+  reminders?: string[];
+  nudges?: Array<{ byUserId: string; at: string }>;
+}
 
 export interface DepositDefault {
   id: string;
@@ -768,7 +835,7 @@ export interface AchCollection {
   settledAt?: string;
 }
 
-export type PodDetailTab = 'rotation' | 'circle' | 'deposits' | 'reprioritize' | 'audit' | 'hardship' | 'activity';
+export type PodDetailTab = 'rotation' | 'circle' | 'deposits' | 'reprioritize' | 'audit' | 'hardship' | 'activity' | 'payments';
 
 export type HardshipRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID_OFF';
 
@@ -1525,7 +1592,7 @@ export interface FourthwallGearSetup {
   templateName: string;
   templateBrand?: string;
   minimumOrder?: number;
-  regions: { region: string; name: string }[];
+  regions: { region: string; name: string; method?: string }[];
   templateColors: string[];
   zoneRegions: Partial<Record<GearPrintZone, string>>;
   regionSizes: Record<string, { width: number; height: number }>;
