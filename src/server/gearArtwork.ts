@@ -6,7 +6,9 @@
 // (see Dockerfile). Without any font the text would render empty.
 import sharp from 'sharp';
 import QRCode from 'qrcode';
-import type { GearDesignZoneConfig } from '../types';
+import type { GearColor, GearDesignZoneConfig } from '../types';
+import { sanitizeArtSpec } from '../lib/gearArtSpec';
+import { renderDesignPng } from './gearDesigner';
 
 const FONT = "'DejaVu Sans', 'Helvetica Neue', Arial, sans-serif";
 const MAX_SIDE = 6000;
@@ -154,7 +156,13 @@ export function zoneArtworkSvg(zone: GearDesignZoneConfig, widthPx: number, heig
 
 // Returns the PNG and its final size (very large print areas are scaled down;
 // Fourthwall scales the artwork to fit the area either way).
-export async function renderZoneArtwork(zone: GearDesignZoneConfig, widthPx: number, heightPx: number): Promise<{ png: Buffer; width: number; height: number }> {
+export async function renderZoneArtwork(zone: GearDesignZoneConfig, widthPx: number, heightPx: number, garment?: GearColor): Promise<{ png: Buffer; width: number; height: number }> {
+  // A design chosen with the AI art director is drawn from its spec.
+  const spec = zone.artDirection && garment ? sanitizeArtSpec(zone.artDirection, zone, garment) : null;
+  if (spec && garment) {
+    const r = await renderDesignPng(zone, spec, widthPx, heightPx, { garment, maxSide: MAX_SIDE });
+    return { png: r.png, width: r.width, height: r.height };
+  }
   let w = Math.max(64, Math.round(widthPx));
   let h = Math.max(64, Math.round(heightPx));
   const shrink = Math.min(1, MAX_SIDE / Math.max(w, h));

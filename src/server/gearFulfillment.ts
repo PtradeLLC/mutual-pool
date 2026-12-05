@@ -125,7 +125,7 @@ export async function createProductForDesign(api: FourthwallApi, design: GearDes
     const region = setup.zoneRegions[zone.zone]!;
     const catalogZone = item.supportedZones.find(z => z.zone === zone.zone);
     const px = setup.regionSizes[region] || catalogZonePixels(catalogZone?.dimensions) || { width: 1800, height: 1800 };
-    const art = await renderZoneArtwork(zone, px.width, px.height);
+    const art = await renderZoneArtwork(zone, px.width, px.height, design.baseColor);
     const imageId = await api.uploadImage(art.png, `${design.id}_${zone.zone.toLowerCase()}.png`, art.width, art.height);
     regions.push({ region, imageId, placementStrategy: 'AUTO' });
   }

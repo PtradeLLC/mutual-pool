@@ -113,3 +113,41 @@ test('once gear is set up, sponsors can only design gear and colors that can be 
   assert.equal(orange.status, 400);
   assert.equal(orange.body.error, 'COLOR_NOT_AVAILABLE');
 });
+
+test('the AI designer returns three designs, previews them, and the chosen one is saved and printed', async () => {
+  const zones = {
+    FRONT_CHEST: { zone: 'FRONT_CHEST', label: 'Front', sponsorMessage: 'TestBrand', subMessage: 'Fast local delivery', fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: true },
+    BACK_FULL: { zone: 'BACK_FULL', label: 'Back', sponsorMessage: 'Courier Safety Network', subMessage: 'Ride smart. Get home safe.', fontSize: 'xl', textColor: '#ffffff', badgeStyle: 'NONE', active: true },
+  };
+  assert.equal((await api('/api/ai/gear-design', { 'content-type': 'application/json' }, { gearType: 'HOODIE', baseColor: 'BLACK', sponsorBrand: 'TestBrand', zones })).status, 401);
+  const designed = await api('/api/ai/gear-design', sponsor, { gearType: 'HOODIE', baseColor: 'BLACK', sponsorBrand: 'TestBrand', notes: 'bold and friendly', zones });
+  assert.equal(designed.status, 200, JSON.stringify(designed.body));
+  assert.equal(designed.body.provider, 'presets');
+  assert.equal(designed.body.variants.length, 3);
+  const pick = designed.body.variants[1];
+  assert.match(pick.previews.BACK_FULL, /^data:image\/jpeg;base64,/);
+
+  const preview = await api('/api/gear/artwork-preview', sponsor, { gearType: 'HOODIE', baseColor: 'BLACK', transparent: true, zone: { ...zones.BACK_FULL, artDirection: pick.specs.BACK_FULL } });
+  assert.equal(preview.status, 200);
+  assert.match(preview.body.image, /^data:image\/png;base64,/);
+  assert.ok(preview.body.metrics.headlineCapIn > 1);
+
+  // Saved with the chosen design; a tampered spec is cleaned by the server.
+  const saved = await api('/api/fourthwall/designs', sponsor, {
+    sponsorBrand: 'TestBrand', gearType: 'HOODIE', baseColor: 'BLACK', quantity: 5,
+    zones: {
+      FRONT_CHEST: { ...zones.FRONT_CHEST, artDirection: { ...pick.specs.FRONT_CHEST, template: 'NOT_A_TEMPLATE', colors: { ink: '#121316', accent: '#121316', panel: '#121316' } } },
+      BACK_FULL: { ...zones.BACK_FULL, artDirection: { ...pick.specs.BACK_FULL, lines: ['Totally', 'Different Words'] } },
+    },
+  });
+  assert.equal(saved.status, 201, JSON.stringify(saved.body));
+  const design = saved.body.design;
+  assert.equal(design.zones.FRONT_CHEST.artDirection.template, 'BOLD_STACK');
+  assert.notEqual(design.zones.FRONT_CHEST.artDirection.colors.ink, '#121316', 'unreadable ink on black is replaced');
+  assert.equal(design.zones.BACK_FULL.artDirection.lines, undefined, 'changed wording is never stored');
+
+  const img = await fetch(`${BASE_URL}/api/fourthwall/designs/${design.id}/zones/BACK_FULL/preview`, { headers: sponsor });
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get('content-type'), 'image/jpeg');
+  assert.equal((await fetch(`${BASE_URL}/api/fourthwall/designs/${design.id}/zones/BACK_FULL/preview`, { headers: user(`usr_gear_other_${stamp}`) })).status, 404);
+});

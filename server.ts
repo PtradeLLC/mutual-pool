@@ -93,6 +93,12 @@ import { suggestSetup, applySetupOverrides, productProblem, explainOrderProblem,
 import { GearDesignOrder, FourthwallGearSetup, PhotoSpotCheck, CampaignShiftLog, MIN_POD_SIZE, MAX_POD_SIZE, isValidPodSize, capFormingPodSize } from './src/types';
 import type { CreatorProfile, CreatorPool, CreatorWaitlistEntry, CreatorTaxForm, CreatorPoolCloseReason, SocialPlatform, TaxClassification, DebitAuthorizationEvidence } from './src/types';
 import { SOCIAL_PLATFORMS } from './src/types';
+import type { GearColor, GearPrintZone, GearDesignZoneConfig } from './src/types';
+import sharp from 'sharp';
+import { sanitizeArtSpec, GARMENT_HEX } from './src/lib/gearArtSpec';
+import { designVariants } from './src/server/gearArtDirector';
+import { renderDesignPng } from './src/server/gearDesigner';
+import { renderZoneArtwork, catalogZonePixels } from './src/server/gearArtwork';
 import {
   CREATOR_POD_SIZE, CREATOR_MIN_FOLLOWERS, CREATOR_FIRST_POOL_DEPOSITS, CREATOR_LATER_POOL_DEPOSITS, CREATOR_POOL_FOLLOWER_CAP,
   CREATOR_TERMS_VERSION, CREATOR_POOL_AGREEMENT_VERSION, CREATOR_ENROLLMENT_DAYS, FIRST_PAYOUT_HOLD_BUSINESS_DAYS,
@@ -13137,6 +13143,13 @@ app.post(['/api/fourthwall/designs', '/fourthwall/designs'], (req: Request, res:
       createdAt: existing?.createdAt || nowIso,
       updatedAt: nowIso,
     };
+    // AI art direction is re-checked here: only known templates, fonts, icons
+    // and readable colors are stored, whatever the browser sent.
+    for (const z of Object.values(design.zones || {})) {
+      if (!z || typeof z !== 'object' || !z.artDirection) continue;
+      const spec = sanitizeArtSpec(z.artDirection, z, design.baseColor);
+      if (spec) z.artDirection = spec; else delete z.artDirection;
+    }
 
     if (existing) {
       Object.assign(existing, design);
@@ -13496,6 +13509,134 @@ app.get(['/api/fourthwall/designs/:id', '/fourthwall/designs/:id'], (req: Reques
     return res.status(404).json({ error: 'Gear design not found' });
   }
   res.json({ design: toDesignView(design) });
+});
+
+// ---- AI art direction for sponsor apparel (src/server/gearArtDirector.ts) ----
+
+const GEAR_COLORS: GearColor[] = ['BLACK', 'NAVY', 'NEON_LIME', 'STEALTH_CHARCOAL', 'SAFETY_ORANGE', 'WHITE'];
+
+// The print area size for a zone: the Fourthwall template's, else the catalog's.
+function gearZonePixels(gearType: string, zone: string): { width: number; height: number } {
+  const item = FOURTHWALL_GEAR_CATALOG.find(c => c.type === gearType);
+  const setup = fourthwallSetups.find(s => s.id === gearType);
+  const region = setup?.zoneRegions?.[zone as GearPrintZone];
+  const fromSetup = region ? setup?.regionSizes?.[region] : undefined;
+  return fromSetup || catalogZonePixels(item?.supportedZones.find(z => z.zone === zone)?.dimensions) || { width: 1800, height: 1800 };
+}
+
+// Only the fields the artwork uses, cleaned.
+function cleanGearZone(raw: any, label: string): GearDesignZoneConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const text = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+  const sponsorMessage = text(raw.sponsorMessage, 120);
+  if (!sponsorMessage) return null;
+  return {
+    zone: raw.zone,
+    label,
+    sponsorMessage,
+    subMessage: text(raw.subMessage, 160),
+    fontSize: ['sm', 'md', 'lg', 'xl'].includes(raw.fontSize) ? raw.fontSize : 'md',
+    textColor: typeof raw.textColor === 'string' ? raw.textColor.slice(0, 9) : '#000000',
+    badgeStyle: ['NONE', 'OUTLINED', 'HIGH_VIS_BOX', 'REFLECTIVE_SHIELD'].includes(raw.badgeStyle) ? raw.badgeStyle : 'NONE',
+    active: true,
+    qrCodeEnabled: raw.qrCodeEnabled === true,
+    qrCodeUrl: typeof raw.qrCodeUrl === 'string' ? raw.qrCodeUrl.slice(0, 500) : undefined,
+    qrCodePosition: ['NEXT_TO_TEXT', 'ABOVE_TEXT', 'BELOW_TEXT'].includes(raw.qrCodePosition) ? raw.qrCodePosition : 'NEXT_TO_TEXT',
+    ...(raw.artDirection ? { artDirection: raw.artDirection } : {}),
+  };
+}
+
+// The AI art director: up to three scored design variants for the advertiser's
+// exact words, plus optional wording suggestions. Under /api/ai/ so the AI rate
+// limit applies.
+app.post('/api/ai/gear-design', async (req: Request, res: Response) => {
+  const user = getCurrentUser(req);
+  if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+  const b = req.body || {};
+  const item = FOURTHWALL_GEAR_CATALOG.find(c => c.type === b.gearType);
+  if (!item) return res.status(400).json({ error: 'UNKNOWN_GEAR', message: 'Choose a gear type.' });
+  const baseColor: GearColor = GEAR_COLORS.includes(b.baseColor) ? b.baseColor : 'BLACK';
+  const sponsorBrand = String(b.sponsorBrand || '').trim().slice(0, 80);
+  if (!sponsorBrand) return res.status(400).json({ error: 'BRAND_REQUIRED', message: 'Enter your brand name first.' });
+  const zones = [];
+  for (const z of item.supportedZones) {
+    const raw = b.zones && typeof b.zones === 'object' ? b.zones[z.zone] : null;
+    if (!raw || raw.active === false) continue;
+    const zone = cleanGearZone({ ...raw, zone: z.zone }, z.label);
+    if (!zone) continue;
+    const px = gearZonePixels(item.type, z.zone);
+    zones.push({ zone, widthPx: px.width, heightPx: px.height, maxCharacters: z.maxCharacters });
+  }
+  if (!zones.length) return res.status(400).json({ error: 'NO_TEXT', message: 'Add a headline to at least one print area first.' });
+  try {
+    const result = await designVariants({
+      gearName: item.name,
+      baseColor,
+      sponsorBrand,
+      campaignTitle: typeof b.campaignTitle === 'string' ? b.campaignTitle.slice(0, 120) : undefined,
+      notes: typeof b.notes === 'string' ? b.notes.slice(0, 600) : undefined,
+      zones,
+    });
+    res.json(result);
+  } catch (err) {
+    console.error('[gear art] failed:', err);
+    res.status(502).json({ error: 'DESIGN_FAILED', message: 'The designer could not finish. Please try again.' });
+  }
+});
+
+// Live preview of one zone (on the garment color) while editing in Gear Studio.
+app.post('/api/gear/artwork-preview', async (req: Request, res: Response) => {
+  const user = getCurrentUser(req);
+  if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+  const b = req.body || {};
+  const item = FOURTHWALL_GEAR_CATALOG.find(c => c.type === b.gearType);
+  const zoneInfo = item?.supportedZones.find(z => z.zone === b.zone?.zone);
+  if (!item || !zoneInfo) return res.status(400).json({ error: 'UNKNOWN_ZONE', message: 'Unknown print area.' });
+  const baseColor: GearColor = GEAR_COLORS.includes(b.baseColor) ? b.baseColor : 'BLACK';
+  const zone = cleanGearZone(b.zone, zoneInfo.label);
+  if (!zone) return res.status(400).json({ error: 'NO_TEXT', message: 'Add a headline first.' });
+  const spec = zone.artDirection ? sanitizeArtSpec(zone.artDirection, zone, baseColor) : null;
+  const px = gearZonePixels(item.type, zoneInfo.zone);
+  try {
+    // transparent: a PNG of just the artwork (to lay over the garment mockup).
+    const transparent = b.transparent === true;
+    let png: Buffer;
+    let metrics: unknown = null;
+    if (spec) {
+      const r = await renderDesignPng(zone, spec, px.width, px.height, { garment: baseColor, background: !transparent, maxSide: 720 });
+      png = r.png;
+      metrics = r.metrics;
+    } else {
+      const art = await renderZoneArtwork(zone, px.width, px.height);
+      png = await sharp(art.png).resize({ width: 720, height: 720, fit: 'inside' }).png().toBuffer();
+      if (!transparent) png = await sharp(png).flatten({ background: GARMENT_HEX[baseColor] }).png().toBuffer();
+    }
+    const image = transparent
+      ? `data:image/png;base64,${png.toString('base64')}`
+      : `data:image/jpeg;base64,${(await sharp(png).jpeg({ quality: 88 }).toBuffer()).toString('base64')}`;
+    res.json({ image, metrics });
+  } catch (err) {
+    console.error('[gear preview] failed:', err);
+    res.status(500).json({ error: 'PREVIEW_FAILED', message: 'Could not draw the preview.' });
+  }
+});
+
+// A saved design's zone as it will print (on the garment color), for the owner and admins.
+app.get('/api/fourthwall/designs/:id/zones/:zone/preview', async (req: Request, res: Response) => {
+  const design = gearDesigns.find(d => d.id === req.params.id);
+  if (!design || !canViewDesign(req, design)) return res.status(404).json({ error: 'Gear design not found' });
+  const zone = design.zones?.[req.params.zone];
+  if (!zone || !String(zone.sponsorMessage || '').trim()) return res.status(404).json({ error: 'Zone not found' });
+  try {
+    const px = gearZonePixels(design.gearType, zone.zone);
+    const art = await renderZoneArtwork(zone, px.width, px.height, design.baseColor);
+    const jpg = await sharp(art.png).resize({ width: 900, height: 900, fit: 'inside' }).flatten({ background: GARMENT_HEX[design.baseColor] || '#121316' }).jpeg({ quality: 88 }).toBuffer();
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.type('jpeg').send(jpg);
+  } catch (err) {
+    console.error('[gear preview] failed:', err);
+    res.status(500).json({ error: 'PREVIEW_FAILED' });
+  }
 });
 
 // 8. Fourthwall Webhook Receiver: HMAC-SHA256 (base64) of the raw body, signed

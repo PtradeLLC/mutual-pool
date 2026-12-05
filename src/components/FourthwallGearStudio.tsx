@@ -36,6 +36,8 @@ import QRCode from 'qrcode';
 import { SleeveQRGenerator } from './SleeveQRGenerator';
 import { SleeveQRScannerModal } from './SleeveQRScannerModal';
 import { getSleeveQrUrl } from '../utils/siteUrl';
+import { GearAiDesigner } from './GearAiDesigner';
+import type { ZoneArtSpec } from '../lib/gearArtSpec';
 
 interface FourthwallGearStudioProps {
   sponsorBrand?: string;
@@ -89,6 +91,8 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
   const [fontFamilyMode, setFontFamilyMode] = useState<'HEAVY' | 'CONDENSED' | 'MINIMAL'>('HEAVY');
   const [showProofModal, setShowProofModal] = useState<boolean>(false);
   const [showScannerModal, setShowScannerModal] = useState<boolean>(false);
+  // AI designer: transparent print artwork per zone, laid over the mockup.
+  const [aiPreviews, setAiPreviews] = useState<Record<string, string>>({});
 
   // Sleeve QR Code URL and live data URL
   const defaultSleeveUrl = getSleeveQrUrl();
@@ -231,14 +235,48 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
   };
 
   const updateActiveZoneField = (field: keyof GearDesignZoneConfig, value: any) => {
-    setZoneConfigs(prev => ({
-      ...prev,
-      [activeZone]: {
-        ...prev[activeZone],
-        [field]: value,
-      },
-    }));
+    setZoneConfigs(prev => {
+      const current = prev[activeZone];
+      const art = current?.artDirection;
+      // New words: the AI's line breaks no longer apply; the design re-flows.
+      const artDirection = art && field === 'sponsorMessage' ? { ...art, lines: undefined, accentLine: undefined } : art;
+      return { ...prev, [activeZone]: { ...current, [field]: value, ...(art ? { artDirection } : {}) } };
+    });
   };
+
+  // AI designer actions.
+  const applyAiDesign = (specs: Record<string, ZoneArtSpec>) => {
+    setZoneConfigs(prev => {
+      const next = { ...prev };
+      for (const [zone, spec] of Object.entries(specs)) if (next[zone]) next[zone] = { ...next[zone], artDirection: spec };
+      return next;
+    });
+  };
+  const applyAiWording = (zone: string, headline?: string, sub?: string) => {
+    setZoneConfigs(prev => {
+      const z = prev[zone];
+      if (!z) return prev;
+      const art = z.artDirection;
+      return {
+        ...prev,
+        [zone]: {
+          ...z,
+          ...(headline ? { sponsorMessage: headline } : {}),
+          ...(sub !== undefined ? { subMessage: sub } : {}),
+          ...(art && headline ? { artDirection: { ...art, lines: undefined, accentLine: undefined } } : {}),
+        },
+      };
+    });
+  };
+  const clearAiDesign = () => {
+    setZoneConfigs(prev => {
+      const next = { ...prev };
+      for (const k of Object.keys(next)) if (next[k]?.artDirection) { const { artDirection, ...rest } = next[k]; next[k] = rest as GearDesignZoneConfig; }
+      return next;
+    });
+  };
+  // The chosen AI artwork for a zone on the mockup, if any.
+  const aiArt = (zone: string) => (zoneConfigs[zone]?.artDirection && aiPreviews[zone]) || null;
 
   // Pricing & Metrics Calculations
   const unitCost = currentCatalogItem.baseUnitCostUsd;
@@ -763,6 +801,9 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                           : 'hover:ring-1 hover:ring-amber-300 rounded-lg'
                       }`}
                     >
+                      {aiArt('FRONT_CHEST') ? (
+                        <img src={aiArt('FRONT_CHEST')!} alt="Front chest artwork" className="w-full h-auto max-h-28 object-contain" />
+                      ) : (
                       <div className="flex flex-col items-center justify-center text-center">
                         <span 
                           style={{ color: zoneConfigs['FRONT_CHEST'].textColor }}
@@ -791,6 +832,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                           </span>
                         )}
                       </div>
+                      )}
                     </div>
                   )}
 
@@ -807,13 +849,17 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                           : 'hover:ring-1 hover:ring-amber-300 rounded-lg'
                       }`}
                     >
+                      {aiArt('FRONT_FLAP') ? (
+                        <img src={aiArt('FRONT_FLAP')!} alt="Bag flap artwork" className="w-full h-auto max-h-32 object-contain" />
+                      ) : (
                       <span 
                         style={{ color: zoneConfigs['FRONT_FLAP'].textColor }}
                         className="font-black text-xs uppercase tracking-wider block bg-black/40 px-3 py-1.5 rounded border border-white/20 shadow"
                       >
                         {zoneConfigs['FRONT_FLAP'].sponsorMessage || brandName}
                       </span>
-                      {zoneConfigs['FRONT_FLAP'].subMessage && (
+                      )}
+                      {!aiArt('FRONT_FLAP') && zoneConfigs['FRONT_FLAP'].subMessage && (
                         <span 
                           style={{ color: zoneConfigs['FRONT_FLAP'].textColor }}
                           className="text-[9px] font-bold block mt-1"
@@ -837,12 +883,16 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                           : 'hover:ring-1 hover:ring-amber-300 rounded'
                       }`}
                     >
+                      {aiArt('CROWN') ? (
+                        <img src={aiArt('CROWN')!} alt="Cap artwork" className="w-full h-auto max-h-16 object-contain" />
+                      ) : (
                       <span 
                         style={{ color: zoneConfigs['CROWN'].textColor }}
                         className="font-black text-[11px] uppercase tracking-wide block bg-black/50 px-2 py-0.5 rounded border border-white/20"
                       >
                         {zoneConfigs['CROWN'].sponsorMessage || brandName}
                       </span>
+                      )}
                     </div>
                   )}
                 </div>
@@ -863,6 +913,9 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                           : 'hover:ring-1 hover:ring-amber-300 rounded-lg'
                       }`}
                     >
+                      {aiArt('BACK_FULL') ? (
+                        <img src={aiArt('BACK_FULL')!} alt="Back artwork" className="w-full h-auto max-h-64 object-contain" />
+                      ) : (
                       <div className="flex flex-col items-center justify-center">
                         <span 
                           style={{ color: zoneConfigs['BACK_FULL'].textColor }}
@@ -886,6 +939,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                           </span>
                         )}
                       </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1140,6 +1194,19 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                 </div>
               )}
 
+              {/* AI designer: finished artwork in three styles */}
+              <GearAiDesigner
+                gearType={selectedGearType}
+                baseColor={selectedColor}
+                brandName={brandName}
+                campaignTitle={campaignTitle}
+                zones={zoneConfigs}
+                onApply={applyAiDesign}
+                onApplyWording={applyAiWording}
+                onClear={clearAiDesign}
+                onPreviews={setAiPreviews}
+              />
+
               {/* Live Zone Editor Box */}
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3.5">
                 <div className="flex items-center justify-between pb-1 border-b border-slate-200">
@@ -1180,8 +1247,14 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                   />
                 </div>
 
+                {currentZoneConfig.artDirection && (
+                  <p className="text-[11px] text-violet-800 bg-violet-50 border border-violet-200 rounded-md p-2">
+                    This area uses the AI design. Editing the words re-flows it; text scale, badge and ink color below don't apply until you remove the AI design.
+                  </p>
+                )}
+
                 {/* Typography Scale & Badge Style */}
-                <div className="grid grid-cols-2 gap-2">
+                <div className={`grid grid-cols-2 gap-2 ${currentZoneConfig.artDirection ? 'opacity-40 pointer-events-none' : ''}`}>
                   <div>
                     <label className="text-[10.5px] font-bold text-slate-600 block mb-1">Text Scale</label>
                     <select
