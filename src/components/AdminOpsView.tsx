@@ -10,6 +10,8 @@ import { CLIENT_DEMO_MODE } from '../lib/demoMode';
 import { HardshipReviewQueue } from './HardshipReviewQueue';
 import { LanguageStatsCard } from './LanguageStatsCard';
 import { DepositDefaultsPanel } from './DepositDefaultsPanel';
+import { DirectPayReviewPanel } from './DirectPayReviewPanel';
+import { DirectPayFeesAdminPanel } from './DirectPayFeesAdminPanel';
 import { CustodyOpsPanel } from './CustodyOpsPanel';
 import { PartnerInquiriesPanel } from './PartnerInquiriesPanel';
 import { CreatorAdminPanel } from './CreatorAdminPanel';
@@ -652,6 +654,8 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
       <ReviewQueuePanel currentUser={currentUser} onChanged={onRefreshData} />
 
       {/* Deposit defaults & ACH collections */}
+      <DirectPayReviewPanel />
+      <DirectPayFeesAdminPanel />
       <DepositDefaultsPanel currentUser={currentUser} onChanged={onRefreshData} />
       <CustodyOpsPanel />
       <CreatorAdminPanel />

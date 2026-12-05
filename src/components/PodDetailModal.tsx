@@ -7,6 +7,7 @@ import { TrustedCircleInviter } from './TrustedCircleInviter';
 import { CampaignAdAgreementModal } from './CampaignAdAgreementModal';
 import { PodMilestoneProgress } from './PodMilestoneProgress';
 import { PlatformScheduleBanner } from './PlatformScheduleBanner';
+import { DirectPayPanel } from './DirectPayPanel';
 import { ActivityFeed } from './ActivityFeed';
 import { subscribeToAuditLogs } from '../lib/firestoreService';
 import { useChat } from '../context/ChatContext';
@@ -61,8 +62,22 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
   const { t, language } = useTranslation();
   const { openPodChat, startDirectChat } = useChat();
   const toast = useToast();
-  const [activeTab, setActiveTab] = useState<PodDetailTab>(initialTab);
+  // Direct Pay pods: members pay each other; "This week" replaces the ledger and hardship tabs.
+  const isDirectPay = pod.paymentRail === 'DIRECT';
+  const [activeTab, setActiveTab] = useState<PodDetailTab>(() =>
+    isDirectPay && (initialTab === 'deposits' || initialTab === 'hardship' || (initialTab === 'rotation' && pod.status !== 'FORMING')) ? 'payments' : initialTab);
   const [podLogs, setPodLogs] = useState<AuditLogEntry[]>([]);
+  // Direct Pay: each member's payment record ("Paid on time 8 of 9"), shown on their card.
+  const [directRecords, setDirectRecords] = useState<Record<string, { onTime: number; total: number; late: number }>>({});
+  useEffect(() => {
+    if (!isDirectPay || pod.status === 'FORMING') return;
+    let cancelled = false;
+    fetch(`/api/pods/${pod.id}/direct-pay`, { headers: { Accept: 'application/json' } })
+      .then(r => (r.ok ? r.json() : null))
+      .then(v => { if (!cancelled && v?.memberRecords) setDirectRecords(v.memberRecords); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isDirectPay, pod.id, pod.status, pod.currentCycleWeek]);
   const [depositing, setDepositing] = useState(false);
   const [processingPayout, setProcessingPayout] = useState(false);
   const [reasonInput, setReasonInput] = useState('');
@@ -863,6 +878,19 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
 
         {/* Fixed Sub-Navigation Tabs Bar */}
         <div className="px-4 sm:px-5 py-2.5 bg-gray-50 border-b border-gray-200 shrink-0 flex items-center gap-2 overflow-x-auto scrollbar-none">
+          {isDirectPay && (
+            <button
+              onClick={() => setActiveTab('payments')}
+              className={`px-3 py-1.5 rounded-lg font-bold text-xs flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
+                activeTab === 'payments'
+                  ? 'bg-slate-200 ring-1 ring-inset ring-slate-300 text-slate-900 shadow-xs'
+                  : 'text-[#4B5563] hover:bg-gray-200/60'
+              }`}
+            >
+              <DollarSign className="w-3.5 h-3.5" />
+              <span>This week</span>
+            </button>
+          )}
           <button
             onClick={() => setActiveTab('rotation')}
             className={`px-3 py-1.5 rounded-lg font-bold text-xs flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
@@ -889,7 +917,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
             </button>
           )}
 
-          <button
+          {!isDirectPay && <button
             onClick={() => setActiveTab('deposits')}
             className={`px-3 py-1.5 rounded-lg font-bold text-xs flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
               activeTab === 'deposits'
@@ -899,7 +927,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
           >
             <DollarSign className="w-3.5 h-3.5" />
             <span>Deposit & Payout Ledger</span>
-          </button>
+          </button>}
 
           <button
             onClick={() => setActiveTab('activity')}
@@ -932,7 +960,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
             <span>Emergency Swaps & Votes</span>
           </button>
 
-          <button
+          {!isDirectPay && <button
             onClick={() => setActiveTab('hardship')}
             className={`px-3 py-1.5 rounded-lg font-bold text-xs flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
               activeTab === 'hardship'
@@ -947,7 +975,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
                 {hardshipRequests.filter(r => r.podId === pod.id && r.status === 'PENDING').length}
               </span>
             )}
-          </button>
+          </button>}
         </div>
 
         {/* Scrollable Body Container */}
@@ -1363,6 +1391,10 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
             </p>
           </div>
 
+          {activeTab === 'payments' && isDirectPay && (
+            <DirectPayPanel pod={pod} currentUser={currentUser} />
+          )}
+
           {/* TAB 1: FIXED ROTATION LIST */}
           {activeTab === 'rotation' && (
             <div className="space-y-3">
@@ -1379,7 +1411,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
                   </span>
                 </div>
               </div>
-              {pod.status === 'ACTIVE' && isMember && (
+              {pod.status === 'ACTIVE' && isMember && !isDirectPay && (
                 <button
                   type="button"
                   onClick={handleDeposit}
@@ -1433,7 +1465,21 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
                             {t('podCreator.lastBadge' as any)}
                           </span>
                         )}
-                        {isPodCreator && (
+                        {isDirectPay && directRecords[member.userId] && directRecords[member.userId].total > 0 && (
+                          <span
+                            title="Direct Pay payments confirmed on time, across all their pods"
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${directRecords[member.userId].late > 0 ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}`}
+                          >
+                            On time {directRecords[member.userId].onTime}/{directRecords[member.userId].total}
+                          </span>
+                        )}
+                        {isPodCreator && isDirectPay && (
+                          <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-bold border border-purple-200 flex items-center gap-1">
+                            <ShieldCheck className="w-3 h-3 text-purple-700" />
+                            <span>POD CREATOR</span>
+                          </span>
+                        )}
+                        {isPodCreator && !isDirectPay && (
                           <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-bold border border-purple-200 flex items-center gap-1">
                             <ShieldCheck className="w-3 h-3 text-purple-700" />
                             <span>
@@ -1444,7 +1490,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
                             </span>
                           </span>
                         )}
-                        {isTransferredBeneficiary && (
+                        {isTransferredBeneficiary && !isDirectPay && (
                           <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold border border-emerald-300 flex items-center gap-1">
                             <Sparkles className="w-3 h-3 text-emerald-600" />
                             <span>

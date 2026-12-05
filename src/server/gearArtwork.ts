@@ -125,21 +125,28 @@ export function zoneArtworkSvg(zone: GearDesignZoneConfig, widthPx: number, heig
   }
 
   if (main && boxW > 0 && boxH > 0) {
-    const layout = layoutText(main, sub, boxW, boxH, SIZE_SCALE[zone.fontSize] ?? 0.66);
+    // On tall, narrow areas (sleeves) the text runs along the length, reading
+    // bottom to top; across a 3-inch strip it would be too small to read.
+    const sideways = boxH > boxW * 1.6;
+    const [lw, lh] = sideways ? [boxH, boxW] : [boxW, boxH];
+    const layout = layoutText(main, sub, lw, lh, SIZE_SCALE[zone.fontSize] ?? 0.66);
     if (layout) {
       const cx = boxX + boxW / 2;
-      let y = boxY + (boxH - layout.height) / 2;
+      const cy = boxY + boxH / 2;
+      const lines: string[] = [];
+      let y = -layout.height / 2;
       for (const line of layout.main) {
         y += layout.mainSize;
-        parts.push(`<text x="${cx}" y="${y.toFixed(1)}" font-family="${FONT}" font-weight="700" font-size="${layout.mainSize}" fill="${textColor}" text-anchor="middle">${escapeXml(line)}</text>`);
+        lines.push(`<text x="0" y="${y.toFixed(1)}" font-family="${FONT}" font-weight="700" font-size="${layout.mainSize}" fill="${textColor}" text-anchor="middle">${escapeXml(line)}</text>`);
         y += layout.mainSize * 0.1;
       }
       if (layout.sub.length) y += layout.mainSize * 0.25;
       for (const line of layout.sub) {
         y += layout.subSize;
-        parts.push(`<text x="${cx}" y="${y.toFixed(1)}" font-family="${FONT}" font-weight="400" font-size="${layout.subSize.toFixed(1)}" fill="${textColor}" text-anchor="middle">${escapeXml(line)}</text>`);
+        lines.push(`<text x="0" y="${y.toFixed(1)}" font-family="${FONT}" font-weight="400" font-size="${layout.subSize.toFixed(1)}" fill="${textColor}" text-anchor="middle">${escapeXml(line)}</text>`);
         y += layout.subSize * 0.2;
       }
+      parts.push(`<g transform="translate(${cx.toFixed(1)} ${cy.toFixed(1)})${sideways ? ' rotate(-90)' : ''}">${lines.join('')}</g>`);
     }
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${parts.join('')}</svg>`;

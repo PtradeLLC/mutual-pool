@@ -66,12 +66,16 @@ How to read it:
   - Unclear Stripe responses retry safely with the same idempotency key; anything still unclear after 20 hours, or refused 8 times, goes to the admin queue.
   - [ ] **Before real couriers:** keep enough money in the Stripe balance to cover funded campaigns, and turn on Stripe 1099 reporting (section 2).
 - [x] **Premium perks** (2026-12-02, `src/server/premium.ts`): unlock with 4 on-time weekly deposits in a row in an active pod; locked while behind or on a hardship hold. The Perks page shows progress.
-- [ ] **Gear Studio (Fourthwall).** Rewritten 2026-12-02 for Fourthwall's Open API (`src/server/fourthwallClient.ts`, `gearFulfillment.ts`, `gearArtwork.ts`). Approving a design renders its artwork and creates a hidden Fourthwall product (free); an admin then enters sizes and a shipping address, checks Fourthwall's price and places the order, which Fourthwall charges to the shop. Orders can't be placed twice (the design id is the order id). Tested against an offline stand-in only.
+- [ ] **Gear Studio (Fourthwall).** Rewritten 2026-12-02 for Fourthwall's Open API (`src/server/fourthwallClient.ts`, `gearFulfillment.ts`, `gearArtwork.ts`). Approving a design renders its artwork and creates a hidden Fourthwall product (free); an admin then enters sizes and a shipping address, checks Fourthwall's price and places the order, which Fourthwall charges to the shop. Orders can't be placed twice (the design id is the order id).
+  - [x] **Real API test (2026-12-02):** credentials work; a hidden test product ("MutualPool TEST" hoodie) was created with correct artwork and mockups; Fourthwall priced 2 hoodies shipped at $89.97 and refused only because the shop has no payment method.
+  - Through the API, Fourthwall can't make a delivery bag (no backpack supports it) or hi-vis colors on these products; the windbreaker is embroidery-only (no QR code). The studio offers sponsors only gear and colors that have been set up.
+  - Suggested products: hoodie = Cotton Heritage Unisex Premium Hoodie (DTF), polo = SOL'S Premium Pique Polo (DTF), cap = Otto Cap Mid-Profile (DTF).
   - [ ] Set `FOURTHWALL_API_USERNAME`, `FOURTHWALL_API_PASSWORD` and `FOURTHWALL_WEBHOOK_SECRET` as Fly secrets. Remove the unused `FOURTHWALL_API_URL` and `FOURTHWALL_SHOP_ID`.
   - [ ] Add a payment method in Fourthwall (orders are refused without one).
   - [ ] In Admin → Fourthwall setup, choose the Fourthwall product for each gear item and check its print areas and colors.
   - [ ] First real test: approve one design and check the product and mockups in Fourthwall before ordering anything.
-  - [ ] Deploy the new Dockerfile (it installs a font; without it the artwork text is blank).
+  - [x] Deploy the new Dockerfile (it installs a font; without it the artwork text is blank). Deployed 2026-12-02.
+  - [ ] Deploy the follow-up fixes from the real test (sleeve text, duplicate print areas, embroidered QR check, studio availability).
 - [x] **Profile photos** (2026-12-02): uploaded to the server, resized to 256px WebP, stored in Postgres and served from `/api/avatars/…`.
 - [x] **Phone invites** (2026-12-02): a "Text invite" button opens the member's own messages app with the invite filled in. MutualPool sends no texts.
 - [ ] **Bank payments with Astra** (if chosen): MutualPool's fees aren't collected yet, reserve cover isn't available, and the hardship fund and welcome match are paused for bank-paid pods.

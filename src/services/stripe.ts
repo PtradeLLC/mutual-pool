@@ -508,15 +508,79 @@ export async function createDebitMandateCheckoutSession(params: {
 
 // The SetupIntent (with payment method and mandate) behind a completed
 // setup-mode Checkout session; null if the session has none yet.
-export async function retrieveSetupIntentForSession(sessionId: string): Promise<Stripe.SetupIntent | null> {
+export async function retrieveSetupIntentForSession(sessionId: string, kind: 'debit_mandate' | 'fee_billing' = 'debit_mandate'): Promise<Stripe.SetupIntent | null> {
   const stripe = getStripe();
   const session = await stripe.checkout.sessions.retrieve(sessionId, {
     expand: ['setup_intent', 'setup_intent.payment_method', 'setup_intent.mandate'],
   });
   const si = session.setup_intent;
   if (!si || typeof si === 'string') return null;
-  if (session.metadata?.kind !== 'debit_mandate') return null;
+  if (session.metadata?.kind !== kind) return null;
   return si;
+}
+
+// Direct Pay: the card or bank MutualPool bills its own fees to. Members pay
+// each other directly; this payment method is only ever charged MutualPool's
+// fees (src/server/directPayFees.ts).
+export async function createFeeBillingCheckoutSession(params: {
+  userId: string;
+  customerId: string;
+}): Promise<{ id: string; url: string }> {
+  const stripe = getStripe();
+  const baseUrl = getServerBaseUrl();
+  const session = await stripe.checkout.sessions.create({
+    mode: 'setup',
+    currency: 'usd',
+    customer: params.customerId,
+    allowed_payment_method_types: ['card', 'us_bank_account'],
+    payment_method_options: {
+      us_bank_account: {
+        financial_connections: { permissions: ['payment_method'] },
+        verification_method: 'automatic',
+      },
+    },
+    metadata: { userId: params.userId, kind: 'fee_billing' },
+    setup_intent_data: {
+      description: 'MutualPool fees (5% of payments you make, 10% of payouts you receive)',
+      metadata: { userId: params.userId, kind: 'fee_billing' },
+    },
+    success_url: `${baseUrl}/?fees=success&session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${baseUrl}/?fees=cancelled`,
+  });
+  if (!session.url) throw new Error('Stripe did not return a Checkout URL');
+  return { id: session.id, url: session.url };
+}
+
+// Off-session charge of MutualPool's own fees. Cards usually settle at once;
+// bank debits settle by webhook (metadata.kind = 'direct_pay_fees').
+export async function createFeeCharge(params: {
+  customerId: string;
+  paymentMethodId: string;
+  kind: 'CARD' | 'BANK';
+  mandateId?: string;
+  amountUsd: number;
+  idempotencyKey: string;
+  description: string;
+  metadata: Record<string, string>;
+}): Promise<{ id: string; status: string }> {
+  const stripe = getStripe();
+  const intent = await stripe.paymentIntents.create(
+    {
+      amount: Math.round(params.amountUsd * 100),
+      currency: 'usd',
+      customer: params.customerId,
+      payment_method: params.paymentMethodId,
+      allowed_payment_method_types: [params.kind === 'BANK' ? 'us_bank_account' : 'card'],
+      confirm: true,
+      off_session: true,
+      ...(params.kind === 'BANK' && params.mandateId ? { mandate: params.mandateId } : {}),
+      description: params.description,
+      statement_descriptor_suffix: 'FEES',
+      metadata: params.metadata,
+    },
+    { idempotencyKey: params.idempotencyKey }
+  );
+  return { id: intent.id, status: intent.status };
 }
 
 export async function retrieveSetupIntent(setupIntentId: string): Promise<Stripe.SetupIntent> {

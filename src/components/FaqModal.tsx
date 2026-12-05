@@ -11,6 +11,7 @@ import {
   getFaqItems, 
   LocalizedFaqItem 
 } from '../data/faqContent';
+import { useDirectPayMode, directPayModeNow } from '../lib/directPayMode';
 
 interface FaqModalProps {
   isOpen: boolean;
@@ -34,11 +35,12 @@ export const FaqModal: React.FC<FaqModalProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<FaqCategory>(
     (initialCategory as FaqCategory) || 'ALL'
   );
-  const [expandedId, setExpandedId] = useState<string | null>('faq_rosca_basics');
+  const [expandedId, setExpandedId] = useState<string | null>(() => (directPayModeNow() ? 'faq_dp_basics' : 'faq_rosca_basics'));
 
   const ui = FAQ_UI_TEXT[language] || FAQ_UI_TEXT.en;
   const categories = FAQ_CATEGORIES[language] || FAQ_CATEGORIES.en;
-  const faqList = useMemo<LocalizedFaqItem[]>(() => getFaqItems(language), [language]);
+  const directPay = useDirectPayMode();
+  const faqList = useMemo<LocalizedFaqItem[]>(() => getFaqItems(language, directPay), [language, directPay]);
 
   // Filter FAQ items based on selected category & search query
   const filteredFaqs = useMemo(() => {

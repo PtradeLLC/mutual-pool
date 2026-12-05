@@ -32,6 +32,8 @@ export interface LegalContext {
   governingLawState?: string;
   // Only true once member funds are held in Stripe Treasury accounts.
   treasuryEnabled?: boolean;
+  // Direct Pay: members pay each other directly; MutualPool holds no member money.
+  directPay?: boolean;
 }
 
 export type InlineToken =
@@ -180,7 +182,7 @@ export function getTermsOfService(ctx: LegalContext): LegalDocument {
   const balance = ctx.treasuryEnabled
     ? '**Balances are held with Stripe Treasury.** Your Treasury balance is held in a Stripe Treasury financial account in your name, provided by Stripe\'s partner bank.'
     : '**Balances are a record, not a bank deposit.** Your Treasury balance is our record of funds we hold for you in MutualPool\'s account with Stripe. It is not a deposit account in your name and it is not FDIC insured.';
-  return {
+  const doc: LegalDocument = {
     slug: 'terms',
     title: 'Terms of Service',
     heading: 'MutualPool Terms of Service',
@@ -352,5 +354,102 @@ export function getTermsOfService(ctx: LegalContext): LegalDocument {
       },
     ],
     contact: `Questions: ${email} · ${ctx.entity}`,
+  };
+  return ctx.directPay ? withDirectPay(doc) : doc;
+}
+
+// Direct Pay (src/server/directPay.ts): members pay each other directly with
+// their own payment apps, and MutualPool bills only its own fees. These
+// sections replace the ones about balances, debits and the contingency buffer.
+function withDirectPay(doc: LegalDocument): LegalDocument {
+  const replace: Record<string, LegalSection | null> = {
+    'What MutualPool is, and what it is not': {
+      title: 'What MutualPool is, and what it is not',
+      paragraphs: [
+        'MutualPool is software that lets groups of gig workers run a rotating savings pod: every week each member pays that week\'s recipient the same amount directly, in a fixed order, until everyone has had a turn. MutualPool organizes the pod, sends reminders, records each payment and enforces the pod\'s rules.',
+      ],
+      bullets: [
+        '**We never hold your pod money.** Members pay each other directly from their own Cash App, Venmo, PayPal, Zelle or bank accounts. MutualPool doesn\'t receive, hold, transmit or guarantee those payments, and nothing is FDIC insured through MutualPool.',
+        '**Not a bank, lender or investment.** Pods pay no interest and are not investments. We don\'t lend you money.',
+        '**Not an employer.** Taking part in brand campaigns is as an independent contractor.',
+        '**Members rely on each other.** We don\'t guarantee that any member will pay. If a member doesn\'t, the recipient receives less; MutualPool does not cover missed payments. "Missed payments and what we may do" explains what happens.',
+      ],
+    },
+    'Your Treasury balance, deposits and withdrawals': {
+      title: 'Paying and getting paid',
+      bullets: [
+        'You add at least one account where you can be paid (Cash App, Venmo, PayPal or Zelle) and confirm it is yours and shows your name. Your pod\'s members see it only while a payment to you is open.',
+        'Each week\'s payment opens on Friday and is due by the end of Thursday, Eastern Time. You make it yourself, from your own account, to that week\'s recipient. You are responsible for sending the right amount to the right account: MutualPool can\'t reverse, refund or trace a payment made in another app.',
+        'Tapping a payment button only opens that app. A payment counts as made when the recipient confirms they received it, or when MutualPool confirms it after a review. Marking a payment as sent is not proof of payment.',
+        'Recipients must confirm or dispute payments honestly and promptly. Falsely marking a payment as sent, or falsely denying that one arrived, breaks these terms.',
+        'Your use of Cash App, Venmo, PayPal, Zelle and your bank is governed by their own terms; MutualPool isn\'t a party to those payments. Any fees those services charge (for example for card-funded payments) are between you and them.',
+        '**Fee payment method.** Before your pod starts you add a card or bank account through Stripe and authorize MutualPool to charge it for MutualPool\'s fees under these terms. It is never charged to pay another member.',
+      ],
+    },
+    'Fees': {
+      title: 'Fees',
+      paragraphs: ['MutualPool charges only these fees. They are never taken out of payments between members:'],
+      bullets: [
+        `**Payment fee: ${pct(FEES.depositFeeRate)}** of each weekly payment you make, owed once the recipient confirms it.`,
+        `**Payout fee: ${pct(FEES.payoutFeeRate)}** of each payment you receive, owed once you confirm it.`,
+        'Fees are charged to your fee payment method, normally each Friday for the payments confirmed that week. Small card amounts may be grouped into one charge (up to four weeks). Creating or joining a pod is free, and there is no membership fee or interest.',
+        'If a charge fails we will tell you and try again. If it fails again, your account is restricted (you can\'t create, join or start pods) until the fees are paid. You can always keep paying and confirming payments in your current pods.',
+        'Hardship advances, the welcome match and the host reward are not offered in Direct Pay pods.',
+      ],
+      after: 'We may change fees with at least 30 days\' notice in the app; changes apply to pods that start after the notice period.',
+    },
+    'Missed deposits, defaults and what we may do': {
+      title: 'Missed payments and what we may do',
+      bullets: [
+        'A payment not marked as sent by the deadline is late. You and the rest of the pod are told.',
+        'If it is still unpaid 48 hours after the deadline, you are removed from the pod and your account is restricted until you pay the member you owe and they (or MutualPool, after a review) confirm it.',
+        'A member who received their payout and then stops paying is in default of this agreement. We may suspend their account, share the default with the other members of the pod, and keep it on their payment record.',
+        'MutualPool doesn\'t collect money owed between members and isn\'t obliged to cover any shortfall.',
+        'If a recipient says a payment didn\'t arrive, MutualPool may ask both members for evidence (such as the transaction ID) and decide, for the pod\'s records, whether it was paid. That decision updates the record only; it doesn\'t move or refund any money.',
+      ],
+    },
+    'Hardship advances and the welcome match': null,
+  };
+  const sections: LegalSection[] = [];
+  for (const s of doc.sections) {
+    if (s.title in replace) {
+      const r = replace[s.title];
+      if (r) sections.push(r);
+      continue;
+    }
+    if (s.title === 'Pods') {
+      sections.push({
+        ...s,
+        bullets: (s.bullets || []).map(b => b
+          .replace('making the weekly deposit for the full length of the cycle', 'making the weekly payment for the full length of the cycle')
+          .replace('A pod where you missed a deposit does not count, and an unresolved missed deposit', 'A pod where you missed a payment does not count, and an unresolved missed payment')
+          .replace('The pod creator takes the final payout slot and receives the host reward for doing so; if they trade that slot, the reward goes with it.', 'The pod creator takes the final payout slot.')),
+      });
+      continue;
+    }
+    if (s.title === 'Things you must not do') {
+      sections.push({
+        ...s,
+        bullets: [...(s.bullets || []), 'Falsely mark a payment as sent, or falsely deny receiving one.'],
+        after: 'If you break these rules we may remove you from pods, correct the pod\'s records, and close your account.',
+      });
+      continue;
+    }
+    if (s.title === 'Suspension and closing your account') {
+      sections.push({
+        ...s,
+        bullets: [
+          'We may suspend your account while we investigate suspected fraud, a false payment report, a chargeback on a fee, or a legal request. We will tell you unless the law prevents it.',
+          'You can close your account by emailing support once you are not in an active pod and owe nothing. Your obligations to pods you were in, and amounts you owe, survive closure.',
+        ],
+      });
+      continue;
+    }
+    sections.push(s);
+  }
+  return {
+    ...doc,
+    intro: doc.intro.replace('and what happens if a member stops paying.', 'what happens if a member stops paying, and that MutualPool never holds your pod money: members pay each other directly.'),
+    sections,
   };
 }

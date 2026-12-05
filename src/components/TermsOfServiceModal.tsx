@@ -5,6 +5,7 @@ import { useCountry } from '../context/CountryContext';
 import { useTranslation } from '../i18n';
 import { TREASURY_PROGRAM_ENABLED } from '../lib/treasuryClaims';
 import { getTermsOfService } from '../content/legalDocuments';
+import { useDirectPayMode } from '../lib/directPayMode';
 import { LegalDocumentView } from './LegalDocumentView';
 
 interface TermsOfServiceModalProps {
@@ -20,11 +21,13 @@ interface TermsOfServiceModalProps {
 export const TermsOfServiceModal: React.FC<TermsOfServiceModalProps> = ({ isOpen, onClose, onOpenPrivacy }) => {
   const { t } = useTranslation();
   const { country } = useCountry();
+  const directPay = useDirectPayMode();
   if (!isOpen) return null;
 
   const doc = getTermsOfService({
     entity: country.regulations.legalEntityName,
     treasuryEnabled: TREASURY_PROGRAM_ENABLED,
+    directPay,
   });
 
   // The intro links to the Privacy Policy; open it in-app when a handler is provided.

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useDirectPayMode } from '../lib/directPayMode';
 import { FEES } from '../lib/legal';
 import { Pod, User, Perk, isDemoPod, POD_SIZE_SUGGESTIONS, MIN_POD_SIZE, MAX_POD_SIZE } from '../types';
 import { savePerkToFirestore } from '../lib/firestoreService';
@@ -13,7 +14,7 @@ import { AppStoreModal } from './AppStoreModal';
 import { CampaignHowItWorksModal } from './CampaignHowItWorksModal';
 import { LanguageSelector } from './LanguageSelector';
 import { CountrySelector } from './CountrySelector';
-import { PartnerLogoStrip } from './PartnerLogoStrip';
+import { PaymentAppsStrip } from './PaymentAppsStrip';
 import { ROSCA_TRADITIONS, FEATURED_TRADITION_IDS } from '../data/roscaTraditions';
 import { useTranslation } from '../i18n';
 import { useCountry } from '../context/CountryContext';
@@ -250,7 +251,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     setShowAppStoreModal(true);
   };
 
-  const totalPoolPayout = calcMembers * calcDeposit;
+  // Direct Pay: the recipient doesn't pay themselves, so a week brings in
+  // (members - 1) payments; MutualPool's fees are billed separately.
+  const directPay = useDirectPayMode();
+  const payingMembers = directPay ? Math.max(1, calcMembers - 1) : calcMembers;
+  const totalPoolPayout = payingMembers * calcDeposit;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#111827] flex flex-col font-sans selection:bg-[#005FB8] selection:text-white">
@@ -274,9 +279,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <Logo size="md" />
             <div className="hidden sm:block">
               <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-[#005FB8] border border-blue-200">
-                  Treasury
-                </span>
+                {!directPay && (
+                  <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-[#005FB8] border border-blue-200">
+                    Treasury
+                  </span>
+                )}
                 {currentUser && (
                   <span className="text-[10px] font-semibold text-[#005FB8] bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-300 px-2 py-0.5 rounded-full flex items-center gap-1 transition-colors">
                     <LayoutDashboard className="w-3 h-3 text-[#005FB8]" />
@@ -739,8 +746,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     );
   })()}
 
-      {/* 2b. GIG PLATFORMS OUR MEMBERS WORK FOR */}
-      <PartnerLogoStrip />
+      {/* 2b. THE PAYMENT APPS MEMBERS PAY EACH OTHER WITH */}
+      <PaymentAppsStrip />
 
       {/* 3. INTERACTIVE ROSCA CALCULATOR SIMULATOR */}
       <section className="py-12 px-4 sm:px-6 max-w-7xl mx-auto w-full">
@@ -822,8 +829,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 * {t('calculator.disclaimer', {
                   deposit: calcDeposit.toString(),
                   totalDeposit: (calcDeposit * (1 + FEES.depositFeeRate)).toFixed(2),
-                  weeks: calcMembers.toString(),
-                  netPayout: ((calcMembers * calcDeposit) * 0.90).toLocaleString()
+                  weeks: (directPay ? payingMembers : calcMembers).toString(),
+                  netPayout: (totalPoolPayout * 0.90).toLocaleString(),
+                  fee: (calcDeposit * FEES.depositFeeRate).toFixed(2),
+                  gross: totalPoolPayout.toLocaleString('en-US'),
+                  payoutFee: (totalPoolPayout * FEES.payoutFeeRate).toFixed(2),
                 })}
               </p>
             </div>
@@ -852,12 +862,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
 
                 <div className="flex justify-between text-blue-100">
-                  <span className="font-sans">{t('calculator.youPutInLabel' as any, { weeks: calcMembers })}</span>
-                  <span className="font-bold">${(calcDeposit * calcMembers).toLocaleString('en-US')}.00</span>
+                  <span className="font-sans">{t('calculator.youPutInLabel' as any, { weeks: payingMembers })}</span>
+                  <span className="font-bold">${(calcDeposit * payingMembers).toLocaleString('en-US')}.00</span>
                 </div>
 
                 <div className="flex justify-between text-blue-100">
-                  <span className="font-sans">{t('calculator.grossPoolLabel', { members: calcMembers.toString() })}</span>
+                  <span className="font-sans">{t('calculator.grossPoolLabel', { members: payingMembers.toString() })}</span>
                   <span className="font-bold">${totalPoolPayout}.00</span>
                 </div>
 

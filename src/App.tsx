@@ -9,6 +9,7 @@ import { PodCard } from './components/PodCard';
 import { SwipeablePodContainer } from './components/SwipeablePodContainer';
 import { WeeklySavingsChart } from './components/WeeklySavingsChart';
 import { UpcomingPayments } from './components/UpcomingPayments';
+import { DirectPayOverview } from './components/DirectPayOverview';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
 import { HardshipRequestModal } from './components/HardshipRequestModal';
 import { VoiceAgent } from './components/VoiceAgent';
@@ -37,6 +38,7 @@ import type { FinancialProfileView } from './lib/financialAwareness';
 import { DEFAULT_POD_SIZE } from './types';
 import { CampaignsPage } from './components/CampaignsPage';
 const EditProfileModal = lazyWithReload(() => import('./components/EditProfileModal').then((module) => ({ default: module.EditProfileModal })));
+const PayoutMethodsModal = lazyWithReload(() => import('./components/PayoutMethodsModal').then((module) => ({ default: module.PayoutMethodsModal })));
 const AboutUsModal = lazyWithReload(() => import('./components/InfoModals').then((module) => ({ default: module.AboutUsModal })));
 const HowItWorksModal = lazyWithReload(() => import('./components/InfoModals').then((module) => ({ default: module.HowItWorksModal })));
 const ContactUsModal = lazyWithReload(() => import('./components/InfoModals').then((module) => ({ default: module.ContactUsModal })));
@@ -92,6 +94,13 @@ interface BankPaymentsStatus {
   bankName?: string | null;
   bankMask?: string | null;
   needsReconnect?: boolean;
+  // Direct Pay (src/server/directPay.ts): members pay each other; nothing to link.
+  mode?: 'DIRECT';
+  payoutMethods?: Array<{ type: string; label: string; handle: string }>;
+  // Direct Pay fees (src/server/directPayFees.ts): billed to a card or bank.
+  feesEnabled?: boolean;
+  feeBilling?: { kind: 'CARD' | 'BANK'; brand: string | null; bankName: string | null; last4: string | null } | null;
+  feesOverdue?: { amountUsd: number; restricted?: boolean } | null;
 }
 import { useTranslation } from './i18n';
 import { fetchWithExponentialBackoff } from './utils/apiRetry';
@@ -254,6 +263,7 @@ export default function App() {
   // money moves bank -> recipient; Add Funds/Treasury hide. Off until a
   // provider is connected (src/server/bankRail.ts).
   const [bankPayments, setBankPayments] = useState<BankPaymentsStatus | null>(null);
+  const [showPayoutMethodsModal, setShowPayoutMethodsModal] = useState(false);
   const [showHardshipModal, setShowHardshipModal] = useState(false);
   const [hardshipModalTab, setHardshipModalTab] = useState<'hardship' | 'trade'>('hardship');
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
@@ -478,6 +488,11 @@ export default function App() {
   // Setup happens on Astra's own pages (phone code, identity check, bank
   // connection); Astra sends the member back to /?payments=<outcome>.
   const openPaymentSetup = async () => {
+    // Direct Pay: "setup" is just adding how you get paid.
+    if (bankPayments?.mode === 'DIRECT') {
+      setShowPayoutMethodsModal(true);
+      return;
+    }
     try {
       const res = await fetch('/api/payments/astra/connect', { method: 'POST', headers: { Accept: 'application/json' } });
       const data = await res.json().catch(() => ({}));
@@ -508,6 +523,20 @@ export default function App() {
   }, [currentUser?.id]);
   const bankPaymentsOn = Boolean(bankPayments?.enabled);
   const bankPaymentsReady = Boolean(bankPayments?.enabled && bankPayments.ready);
+  // Direct Pay: members pay each other; invite-only at launch.
+  const directPayOn = bankPayments?.mode === 'DIRECT';
+  const payoutMethodsShort = (bankPayments?.payoutMethods || []).map(m => m.label).join(', ');
+  // Direct Pay setup: how you get paid, plus a card or bank for MutualPool's fees.
+  const feeMethodMissing = Boolean(directPayOn && bankPayments?.feesEnabled && !bankPayments?.feeBilling);
+  const feesOverdue = Boolean(directPayOn && bankPayments?.feesOverdue);
+  const directPayLabel = !payoutMethodsShort
+    ? 'Add how you get paid'
+    : feesOverdue
+      ? 'Fees overdue: pay now'
+      : feeMethodMissing
+        ? 'Add a card for fees'
+        : `Get paid by ${payoutMethodsShort}`;
+  const directPayNeedsAction = !payoutMethodsShort || feeMethodMissing || feesOverdue;
 
   // Returning from Stripe-hosted pages: refresh Connect status / wait for the top-up webhook.
   useEffect(() => {
@@ -517,7 +546,8 @@ export default function App() {
     const topupReturn = params.get('topup');
     const mandateReturn = params.get('mandate');
     const mandateSessionId = params.get('session_id');
-    if (!stripeReturn && !topupReturn && !mandateReturn) return;
+    const feesReturn = params.get('fees');
+    if (!stripeReturn && !topupReturn && !mandateReturn && !feesReturn) return;
 
     const cleanUrl = () => window.history.replaceState({}, '', window.location.pathname);
     (async () => {
@@ -561,6 +591,21 @@ export default function App() {
         }
       } else if (mandateReturn === 'cancelled') {
         toast.error('Bank authorization cancelled. You need it before creating or joining a pod.');
+      } else if (feesReturn === 'success') {
+        // Direct Pay: a card or bank was added for MutualPool's fees.
+        const res = await fetch('/api/direct-pay/fees/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId: mandateSessionId }),
+        }).catch(() => null);
+        const data = res?.ok ? await res.json().catch(() => null) : null;
+        if (data?.fees?.billing?.status === 'ACTIVE') toast.success('Payment method added for MutualPool fees.');
+        else toast.info('Your payment method is being confirmed. Bank accounts can take a little longer.');
+        void refreshBankPayments();
+        setShowPayoutMethodsModal(true);
+      } else if (feesReturn === 'cancelled') {
+        toast.error('No payment method added. You need one for MutualPool fees before your pod can start.');
+        setShowPayoutMethodsModal(true);
       }
       cleanUrl();
     })();
@@ -1446,6 +1491,7 @@ export default function App() {
           />
 
           <VoiceAgent
+            directPay={directPayOn}
             onOpenCreators={handleOpenCreators}
             onOpenCreatorDashboard={handleOpenCreatorHub}
             currentUser={currentUser}
@@ -1465,7 +1511,7 @@ export default function App() {
             }}
             onOpenBank={() => {
               setViewMode('DASHBOARD');
-              setShowBankModal(true);
+              if (directPayOn) setShowPayoutMethodsModal(true); else setShowBankModal(true);
             }}
             onOpenHardship={() => {
               setViewMode('DASHBOARD');
@@ -1574,6 +1620,7 @@ export default function App() {
           />
 
           <VoiceAgent
+            directPay={directPayOn}
             onOpenCreators={handleOpenCreators}
             onOpenCreatorDashboard={handleOpenCreatorHub}
             currentUser={currentUser}
@@ -1593,7 +1640,7 @@ export default function App() {
             }}
             onOpenBank={() => {
               setViewMode('DASHBOARD');
-              setShowBankModal(true);
+              if (directPayOn) setShowPayoutMethodsModal(true); else setShowBankModal(true);
             }}
             onOpenHardship={() => {
               setViewMode('DASHBOARD');
@@ -1950,7 +1997,9 @@ export default function App() {
                 </h2>
                 <div className="flex flex-wrap items-center gap-2 mt-1">
                   <p className="text-xs text-[#6B7280]">
-                    {bankPaymentsOn
+                    {directPayOn
+                      ? <>Members of your pods pay each other directly. MutualPool keeps the record.</>
+                      : bankPaymentsOn
                       ? <>Weekly contributions are paid from your linked bank.</>
                       : <>{t('dash.fdicBalance')} <strong className="text-emerald-700 font-mono">${activeUser.treasury.balanceUsd.toLocaleString('en-US', { minimumFractionDigits: 2 })}</strong></>}
                   </p>
@@ -1965,7 +2014,20 @@ export default function App() {
 
               {/* Quick Action Controls */}
               <div className="flex flex-wrap items-center gap-2.5">
-                {bankPaymentsOn ? (
+                {directPayOn ? (
+                  // Direct Pay: no top-ups, Treasury or Hardship Fund; members add how they get paid.
+                  <button
+                    type="button"
+                    onClick={() => setShowPayoutMethodsModal(true)}
+                    className={!directPayNeedsAction
+                      ? 'px-3.5 py-2 rounded-lg bg-white hover:bg-gray-50 text-[#111827] border border-[#DDE1E6] font-semibold text-xs transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer'
+                      : `px-3.5 py-2 rounded-lg ${feesOverdue ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'} text-white font-bold text-xs transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95`}
+                    title="Where pod members pay you, and the card or bank for MutualPool's fees"
+                  >
+                    <Wallet className={`w-4 h-4 ${!directPayNeedsAction ? 'text-[#005FB8]' : 'text-white'}`} />
+                    <span>{directPayLabel}</span>
+                  </button>
+                ) : bankPaymentsOn ? (
                   // Bank payments: no top-ups or Treasury; the Hardship Fund is paused.
                   bankPaymentsReady ? (
                     <button
@@ -2017,7 +2079,7 @@ export default function App() {
                   </>
                 )}
 
-                <button
+                {!directPayOn && <button
                   type="button"
                   onClick={() => setShowJoinPodModal(true)}
                   className="px-4 py-2 rounded-lg bg-white hover:bg-blue-50 text-[#005FB8] border border-[#005FB8] font-bold text-xs transition-colors flex items-center gap-2 shadow-xs cursor-pointer"
@@ -2025,7 +2087,7 @@ export default function App() {
                 >
                   <Users className="w-4 h-4" />
                   <span>{t('fa.joinPod')}</span>
-                </button>
+                </button>}
 
                 <button
                   onClick={() => setShowCreatePodModal(true)}
@@ -2095,8 +2157,16 @@ export default function App() {
               </div>
 
               <div>
-                <span className="text-[#6B7280] text-[10px] block font-medium">{bankPaymentsOn ? 'Bank payments' : t('dash.stripeTreasuryAccount')}</span>
-                {bankPaymentsOn ? (
+                <span className="text-[#6B7280] text-[10px] block font-medium">{directPayOn ? 'Get paid by' : bankPaymentsOn ? 'Bank payments' : t('dash.stripeTreasuryAccount')}</span>
+                {directPayOn ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowPayoutMethodsModal(true)}
+                    className={`font-mono text-xs hover:underline inline-flex items-center gap-1 max-w-full ${payoutMethodsShort ? 'text-[#111827]' : 'text-amber-700 font-bold'}`}
+                  >
+                    <span className="truncate">{payoutMethodsShort || 'Add'}</span>
+                  </button>
+                ) : bankPaymentsOn ? (
                   <button
                     type="button"
                     onClick={openPaymentSetup}
@@ -2118,8 +2188,10 @@ export default function App() {
               </div>
 
               <div>
-                <span className="text-[#6B7280] text-[10px] block font-medium">{bankPaymentsOn ? 'Missed-week cover' : t('dash.contingencyMatch')}</span>
-                {bankPaymentsOn ? (
+                <span className="text-[#6B7280] text-[10px] block font-medium">{directPayOn ? 'Payments' : bankPaymentsOn ? 'Missed-week cover' : t('dash.contingencyMatch')}</span>
+                {directPayOn ? (
+                  <span className="font-semibold text-emerald-700 font-mono text-xs" title="A payment counts once the member receiving it confirms it arrived">Confirmed by recipient</span>
+                ) : bankPaymentsOn ? (
                   <span className="font-semibold text-emerald-700 font-mono text-xs" title="If a member's debit fails, MutualPool's reserve pays the recipient">MutualPool reserve</span>
                 ) : hasWelcomeMatch ? (
                   <span className="font-extrabold text-emerald-700 font-mono text-xs inline-flex items-center gap-1">
@@ -2164,14 +2236,25 @@ export default function App() {
           />
         )}
 
+        {/* Direct Pay: members pay each other. No balances, debits or sweeps to show. */}
+        {!isAdvertiser && directPayOn && (
+          <DirectPayOverview
+            refreshKey={myPods}
+            onOpenPod={(podId) => {
+              const pod = myPods.find(p => p.id === podId);
+              if (pod) setSelectedPodDetail(pod);
+            }}
+          />
+        )}
+
         {/* FDIC Disclosure Notice Banner (Couriers & Admin only) */}
-        {!isAdvertiser && <FDICNoticeBanner />}
+        {!isAdvertiser && !directPayOn && <FDICNoticeBanner />}
 
         {/* Synchronized Platform Settlement Heartbeat (Couriers & Admin only) */}
-        {!isAdvertiser && <PlatformScheduleBanner onRefreshData={fetchAppData} currentUser={activeUser} />}
+        {!isAdvertiser && !directPayOn && <PlatformScheduleBanner onRefreshData={fetchAppData} currentUser={activeUser} />}
 
         {/* Member-Specific Upcoming Automated Payments (Couriers & Admin only) */}
-        {!isAdvertiser && (
+        {!isAdvertiser && !directPayOn && (
           <UpcomingPayments
             currentUser={activeUser}
             myPods={myPods}
@@ -2454,7 +2537,7 @@ export default function App() {
             onClose={() => { setShowCreatePodModal(false); setCreatePodPrefill(null); clearPendingPodDraft(); }}
             onUserUpdated={handleUserUpdated}
             onOpenAddFunds={(amountUsd) => { setAddFundsForPod(amountUsd); setShowAddFundsModal(true); }}
-            bankPayments={bankPaymentsOn ? { enabled: true, ready: bankPaymentsReady } : undefined}
+            bankPayments={bankPaymentsOn ? { enabled: true, ready: bankPaymentsReady, ...(directPayOn ? { mode: 'DIRECT' as const } : {}) } : undefined}
             onOpenPaymentSetup={openPaymentSetup}
             onDebitMandateRequired={(message) => {
               setShowCreatePodModal(false);
@@ -2599,6 +2682,18 @@ export default function App() {
         />
       )}
 
+      {currentUser && showPayoutMethodsModal && (
+        <Suspense fallback={null}>
+          <PayoutMethodsModal
+            isOpen={showPayoutMethodsModal}
+            onClose={() => setShowPayoutMethodsModal(false)}
+            defaultName={currentUser.name || currentUser.displayName}
+            onSaved={() => { void refreshBankPayments(); }}
+            onFeesChanged={() => { void refreshBankPayments(); }}
+          />
+        </Suspense>
+      )}
+
       {currentUser && (
         <Suspense fallback={null}>
           <EditProfileModal
@@ -2717,6 +2812,7 @@ export default function App() {
 
       {/* Voice AI Real-Time Assistant Agent */}
       <VoiceAgent
+        directPay={directPayOn}
         onOpenCreators={handleOpenCreators}
         onOpenCreatorDashboard={handleOpenCreatorHub}
         currentUser={currentUser}
@@ -2727,7 +2823,7 @@ export default function App() {
         }}
         onOpenCreatePod={() => setShowCreatePodModal(true)}
         onOpenKyc={() => setShowKycModal(true)}
-        onOpenBank={() => setShowBankModal(true)}
+        onOpenBank={() => (directPayOn ? setShowPayoutMethodsModal(true) : setShowBankModal(true))}
         onOpenHardship={() => setShowHardshipModal(true)}
         onOpenAbout={() => setShowAboutModal(true)}
         onOpenHowItWorks={() => setShowHowItWorksModal(true)}

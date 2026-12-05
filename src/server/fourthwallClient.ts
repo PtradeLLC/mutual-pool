@@ -65,6 +65,8 @@ export interface FwCustomizableArea {
   name: string;
   type?: string;
   available: boolean;
+  // DTG, DTFX, EMBROIDERY, SUBLIMATION, ...
+  productionMethod?: string;
   supportsBackendRendering?: boolean | null;
   dimensions?: { dpi: number; pixelsWidth: number; pixelsHeight: number; inchesWidth: number; inchesHeight: number } | null;
 }

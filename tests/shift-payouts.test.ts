@@ -125,7 +125,8 @@ test('admin says it was NOT paid: resent with a NEW key', async () => {
   await payShift(s, t.deps);
   assert.equal(s.payoutStatus, 'NEEDS_REVIEW');
   fail = false;
-  assert.equal(resolveShiftPayout(s, 'NOT_PAID_RETRY', { adminId: 'adm' }), null);
+  // Use the test's clock: the real one would schedule the retry in this clock's future.
+  assert.equal(resolveShiftPayout(s, 'NOT_PAID_RETRY', { adminId: 'adm', now: t.deps.now!() }), null);
   assert.equal(await payShift(s, t.deps), 'PAID');
   assert.equal(t.sent.at(-1)!.idempotencyKey, 'shiftpay_shift_1_2');
 });

@@ -112,6 +112,18 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
   // Active gear catalog configuration
   const currentCatalogItem = FOURTHWALL_GEAR_CATALOG.find(c => c.type === selectedGearType) || FOURTHWALL_GEAR_CATALOG[0];
 
+  // Gear types and colors that can be made on Fourthwall (set up by an admin).
+  // null until loaded, or when nothing is set up yet: everything is shown.
+  const [availability, setAvailability] = useState<Partial<Record<GearProductType, GearColor[]>> | null>(null);
+  useEffect(() => {
+    fetch('/api/fourthwall/catalog')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => { if (data?.availability) setAvailability(data.availability); })
+      .catch(() => {});
+  }, []);
+  const offeredCatalog = availability ? FOURTHWALL_GEAR_CATALOG.filter(i => availability[i.type]?.length) : FOURTHWALL_GEAR_CATALOG;
+  const offeredColors = availability ? currentCatalogItem.availableColors.filter(c => availability[selectedGearType]?.includes(c)) : currentCatalogItem.availableColors;
+
   // Initialize zone configuration for the current gear
   const [zoneConfigs, setZoneConfigs] = useState<Record<string, GearDesignZoneConfig>>(() => {
     const initial: Record<string, GearDesignZoneConfig> = {};
@@ -195,6 +207,17 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
       return updated;
     });
   };
+
+  // Keep the selection on gear and a color that can actually be made.
+  useEffect(() => {
+    if (!availability) return;
+    if (!offeredCatalog.some(i => i.type === selectedGearType)) {
+      if (offeredCatalog[0]) setSelectedGearType(offeredCatalog[0].type);
+      return;
+    }
+    if (offeredColors.length && !offeredColors.includes(selectedColor)) handleColorChange(offeredColors[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [availability, selectedGearType, selectedColor]);
 
   const currentZoneConfig = zoneConfigs[activeZone] || {
     zone: activeZone,
@@ -398,7 +421,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 pb-1">
             {/* Gear Selector Buttons */}
             <div className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-1">
-              {FOURTHWALL_GEAR_CATALOG.map((item) => (
+              {offeredCatalog.map((item) => (
                 <button
                   key={item.type}
                   type="button"
@@ -892,7 +915,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              {currentCatalogItem.availableColors.map((color) => {
+              {offeredColors.map((color) => {
                 const conf = COLOR_MAP[color];
                 const isSelected = selectedColor === color;
                 return (
@@ -953,7 +976,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
               </div>
 
               <div className="space-y-2.5">
-                {FOURTHWALL_GEAR_CATALOG.map((item) => (
+                {offeredCatalog.map((item) => (
                   <button
                     key={item.type}
                     type="button"
