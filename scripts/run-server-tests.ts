@@ -40,6 +40,8 @@ const serverEnv: NodeJS.ProcessEnv = {
   ALERT_WEBHOOK_URL: '',
   // Hero campaigns use fixed offline AI output in tests (src/server/heroAi.ts).
   HERO_AI_PROVIDER: 'stub',
+  // Gear Studio's AI designer uses its built-in presets in tests (src/server/gearArtDirector.ts).
+  GEAR_AI_PROVIDER: 'presets',
   RESEND_API_KEY: '',
   // Server tests run on the ledger: never call Astra (tests/astra.test.ts uses a fake).
   ASTRA_API_KEY: '',
