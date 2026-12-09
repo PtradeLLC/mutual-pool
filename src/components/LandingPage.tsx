@@ -842,35 +842,35 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
 
             {/* Live Result Display */}
-            <div className="bg-[#005FB8] text-white rounded-xl p-8 space-y-6 shadow-sm relative overflow-hidden">
+            <div className="bg-gradient-to-br from-[#4B5563] via-[#1F2937] to-black text-white rounded-xl p-8 space-y-6 shadow-sm relative overflow-hidden">
               <div>
-                <span className="text-xs uppercase font-mono font-bold tracking-wider text-blue-200 block mb-1">
+                <span className="text-xs uppercase font-mono font-bold tracking-wider text-gray-300 block mb-1">
                   {t('calculator.netPayoutTitle')}
                 </span>
                 <div className="text-4xl sm:text-5xl font-extrabold font-mono tracking-tight">
                   ${(totalPoolPayout * 0.90).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  <span className="text-base font-normal text-blue-200 ml-2">{t('calculator.usdNet')}</span>
+                  <span className="text-base font-normal text-gray-300 ml-2">{t('calculator.usdNet')}</span>
                 </div>
               </div>
 
-              <div className="space-y-3 text-xs border-t border-blue-400/40 pt-4 font-mono">
+              <div className="space-y-3 text-xs border-t border-white/20 pt-4 font-mono">
                 <div className="flex justify-between">
-                  <span className="text-blue-100 font-sans">{t('calculator.baseWeeklyLabel')}</span>
+                  <span className="text-gray-100 font-sans">{t('calculator.baseWeeklyLabel')}</span>
                   <span className="font-bold">${calcDeposit}.00 / {t('calculator.weekAbbr')}</span>
                 </div>
 
-                <div className="flex justify-between text-blue-200">
+                <div className="flex justify-between text-gray-300">
                   <span className="font-sans">{t('calculator.depositFeeLabel', { weeks: payingMembers, feeTotal: (calcDeposit * FEES.depositFeeRate * payingMembers).toFixed(2) })}</span>
                   {/* Direct Pay bills the 5% safety-net fee weekly, on each payment. */}
                   <span>+${(calcDeposit * FEES.depositFeeRate).toFixed(2)}{directPay ? ` / ${t('calculator.weekAbbr')}` : ''}</span>
                 </div>
 
-                <div className="flex justify-between text-blue-100">
+                <div className="flex justify-between text-gray-100">
                   <span className="font-sans">{t('calculator.youPutInLabel' as any, { weeks: payingMembers })}</span>
                   <span className="font-bold">${(calcDeposit * payingMembers).toLocaleString('en-US')}.00</span>
                 </div>
 
-                <div className="flex justify-between text-blue-100">
+                <div className="flex justify-between text-gray-100">
                   <span className="font-sans">{t('calculator.grossPoolLabel', { members: payingMembers.toString() })}</span>
                   <span className="font-bold">${totalPoolPayout}.00</span>
                 </div>
@@ -880,18 +880,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <span className="font-sans">{t('calculator.payoutFeeLabel')}</span>
                     <span>-${(totalPoolPayout * FEES.payoutFeeRate).toFixed(2)}</span>
                   </div>
-                  <div className="text-[10px] text-blue-200/90 font-sans space-y-0.5 pl-1.5 border-l border-blue-400/50">
+                  <div className="text-[10px] text-gray-300/90 font-sans space-y-0.5 pl-1.5 border-l border-white/25">
                     <div className="text-emerald-300 font-semibold">
                       {t('calculator.payoutFeeSplitActive', { reward: (totalPoolPayout * FEES.hostRewardRate).toFixed(2) })}
                     </div>
-                    <div className="text-blue-300/80">
+                    <div className="text-gray-400">
                       {t('calculator.payoutFeeSplitAutonomous')}
                     </div>
                   </div>
                 </div>
 
                 {/* Host Incentive Highlight Badge */}
-                <div className="p-2.5 rounded-lg bg-blue-900/60 border border-blue-400/40 text-[11px] font-sans text-blue-100 leading-relaxed">
+                <div className="p-2.5 rounded-lg bg-white/10 border border-white/20 text-[11px] font-sans text-gray-100 leading-relaxed">
                   {t('calculator.creatorIncentivePerk', {
                     reward: (totalPoolPayout * FEES.hostRewardRate).toFixed(2),
                     // Direct Pay: the creator earns on every payout week but their own (N-1 weeks).
@@ -900,8 +900,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   })}
                 </div>
 
-                <div className="flex justify-between border-t border-blue-400/40 pt-2">
-                  <span className="text-blue-100 font-sans">{t('calculator.fdicStatusLabel')}</span>
+                <div className="flex justify-between border-t border-white/20 pt-2">
+                  <span className="text-gray-100 font-sans">{t('calculator.fdicStatusLabel')}</span>
                   <span className="font-bold text-emerald-300 font-sans flex items-center gap-1">
                     <ShieldCheck className="w-3.5 h-3.5" />
                     {t('calculator.fdicEligible')}
@@ -911,7 +911,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
               <button
                 onClick={() => handleActionOrAuth('REGISTER', 'explore-pods')}
-                className="w-full py-3 rounded-lg bg-white hover:bg-blue-50 text-[#005FB8] font-bold text-xs transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-3 rounded-lg bg-white hover:bg-gray-100 text-gray-900 font-bold text-xs transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span>{isAuthUser ? t('calculator.goToDashboardCircle', { members: calcMembers.toString() }) : t('calculator.joinCircle', { members: calcMembers.toString() })}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -924,9 +924,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* 3.5 GUEST COURIER / GIG DRIVER CTA ADVERTISEMENT BANNER */}
       <section className="py-8 px-4 sm:px-6 max-w-7xl mx-auto w-full">
-        <div className="bg-gradient-to-br from-[#0F172A] via-[#1E293B] to-[#0F172A] text-white rounded-3xl overflow-hidden border border-slate-700/60 shadow-xl relative">
+        <div className="bg-gradient-to-br from-[#4B5563] via-[#1F2937] to-black text-white rounded-3xl overflow-hidden border border-slate-700/60 shadow-xl relative">
           {/* Subtle Ambient Decorative Glows */}
-          <div className="absolute top-0 right-0 w-96 h-96 bg-[#005FB8]/20 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />
+          <div className="absolute top-0 right-0 w-96 h-96 bg-white/5 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />
           <div className="absolute bottom-0 left-0 w-80 h-80 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none -ml-20 -mb-20" />
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center p-6 sm:p-10 lg:p-12 relative z-10">

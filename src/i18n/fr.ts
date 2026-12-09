@@ -2,7 +2,7 @@ import { TranslationKey } from './en';
 
 export const fr: Record<TranslationKey, string> = {
   // Navigation & Header
-  'nav.logoTagline': 'Nous mutualisons. Nous progressons. Nous livrons.',
+  'nav.logoTagline': 'Nous mutualisons. Nous épargnons. Nous grandissons.',
   'nav.about': 'À propos',
   'nav.rules': 'Règles',
   'nav.faq': 'FAQ',
