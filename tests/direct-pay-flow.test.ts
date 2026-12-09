@@ -369,3 +369,22 @@ test('Direct Pay: a member removed before their payout leaves a seat; the creato
   assert.equal((await take({ signatureName: 'Mo Example', agreementAccepted: true })).status, 409, 'the seat is filled');
   assert.equal((await viewOf(creator)).vacancies.seats.length, 0);
 });
+
+test('Direct Pay: Creator Pools are coming soon; creators on the waitlist are told they will be notified', async () => {
+  const creator = makeUser('Nia');
+  const follower = makeUser('Oz');
+  const open = await api('/api/creator/pools', { method: 'POST', headers: headers(creator), body: JSON.stringify({ depositTier: 20 }) });
+  assert.equal(open.status, 409);
+  assert.equal(open.body.error, 'CREATOR_POOLS_COMING_SOON');
+  const seat = await api('/api/c/anyone/join', { method: 'POST', headers: headers(follower), body: JSON.stringify({ signatureName: 'Oz Example' }) });
+  assert.equal(seat.body.error, 'CREATOR_POOLS_COMING_SOON');
+  assert.equal((await api('/api/creator/me', { headers: headers(creator) })).body.comingSoon, true);
+  const waitlist = await api('/api/creators/interest', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Nia Example', email: 'nia@example.test', handle: '@nia_example', platforms: ['instagram'], followers: 5000, inUS: true }),
+  });
+  assert.equal(waitlist.status, 200, JSON.stringify(waitlist.body));
+  assert.equal(waitlist.body.comingSoon, true);
+  const lainie = await api('/api/ai/voice-guide', { method: 'POST', headers: headers(creator), body: JSON.stringify({ query: 'How do creator pools work for my followers?' }) });
+  assert.match(lainie.body.displayText, /coming soon/i);
+});

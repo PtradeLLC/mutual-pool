@@ -125,7 +125,7 @@ import {
 } from './src/lib/financialAwareness';
 import type { FinancialProfile, SavingsRange, ExpenseRecord, SavingsPurposeId } from './src/lib/financialAwareness';
 import { taxIdKey, encryptTaxId, decryptTaxId, normalizeTaxId, csvCell } from './src/server/taxIdCrypto';
-import { isCreatorPoolsQuestion, creatorPoolsAnswer, CREATOR_POOLS_BRIEF } from './src/lib/creatorPoolsKnowledge';
+import { isCreatorPoolsQuestion, creatorPoolsAnswer, CREATOR_POOLS_BRIEF, CREATOR_POOLS_COMING_SOON_BRIEF } from './src/lib/creatorPoolsKnowledge';
 import { isDirectPayQuestion, directPayAnswer, DIRECT_PAY_RULES } from './src/lib/directPayKnowledge';
 import {
   cleanText as cleanTelemetryText, pathTemplate, simplifyUserAgent, errorFingerprint, recordError, markStep, mergeJourneys, computeFunnel, symbolicateStack,
@@ -140,6 +140,7 @@ import { payShift, payDueShifts, resolveShiftPayout, payoutAccountReady, campaig
 import { initBankPods, isBankPod, membersNotReady, startWeekContributions, finishWeek, handleFailedContribution } from './src/server/bankPods';
 import { setRailProvider, RailError } from './src/server/bankRail';
 import { initDirectPayFees, directPayFeesEnabled, directPayFeeCollection, directPayFeeChargeCollection, accrueFees, billingTick as directPayBillingTick, settleFeeCharge, isFeeCharge, payNow as payDirectPayFeesNow, resolveCharge as resolveDirectPayFeeCharge, setFeeBilling, feeMandateRevoked, feeSummary as directPayFeeSummary, adminFeeView as directPayAdminFeeView, membersWithoutFeeBilling, feesRestricted, hasFeeBilling, FeeError } from './src/server/directPayFees';
+import { initHostRewards, hostRewardCollection, hostRewardPayoutCollection, payoutFeesPaid as hostRewardFeesPaid, payoutFeesReturned as hostRewardFeesReturned, hostRewardTick, adminPayoutAction as hostRewardPayoutAction, memberView as hostRewardMemberView, podView as hostRewardPodView, adminView as hostRewardAdminView, HostRewardError } from './src/server/hostRewards';
 import { initPodVacancy, vacancyOpened, decideVacancy, vacancyTick, seatTerms, fillSeat, openSeat, vacancyView, VacancyError } from './src/server/podVacancy';
 import { initSafetyNet, safetyNetChargeCollection, safetyNetPayoutCollection, safetyNetLedgerCollection, safetyNetSettingsCollection, usesSafetyNet, safetyNetFeesPaid, safetyNetFeesReturned, memberRemoved as safetyNetMemberRemoved, settleCharge as settleSafetyNetCharge, isSafetyNetCharge, chargeReversed as safetyNetChargeReversed, resolveCharge as resolveSafetyNetCharge, chargeRepayment as chargeSafetyNetRepayment, safetyNetTick, addMoney as addSafetyNetMoney, setLowBalanceAlert as setSafetyNetLowBalanceAlert, adminPayoutAction as safetyNetPayoutAction, memberView as safetyNetMemberView, podView as safetyNetPodView, adminView as safetyNetAdminView, SafetyNetError } from './src/server/safetyNet';
 import { initDirectPay, DIRECT_PAY_AGREEMENT_VERSION, directPayEnabled, isDirectPod, directPayCollection, openWeek as openDirectPayWeek, directPayTick, membersWithoutPayoutMethod, validatePayoutMethods, podView as directPayPodView, memberOverview as directPayMemberOverview, canViewPod as canViewDirectPayPod, logAppOpened, markSent as markDirectPaymentSent, confirmReceived as confirmDirectPayment, reportNotReceived as reportDirectPaymentNotReceived, nudge as nudgeDirectPayment, resolvePayment as resolveDirectPayment, reviewQueue as directPayReviewQueue, recipientRemoved as directPayRecipientRemoved, DirectPayError, DIRECT_PAY_GRACE_MS, PAYOUT_METHOD_LABELS, displayHandle } from './src/server/directPay';
@@ -1727,6 +1728,12 @@ async function runDelinquencyTick(now: Date = new Date()): Promise<{ removed: nu
   } catch (err) {
     console.error('[Safety net] tick failed:', err);
   }
+  // Host Rewards: pay hosts monthly and when a pod ends.
+  try {
+    await hostRewardTick(now);
+  } catch (err) {
+    console.error('[Host rewards] tick failed:', err);
+  }
   // Open seats: list undecided ones publicly after 48h, close ones too late to fill.
   try {
     vacancyTick(pods, now);
@@ -3174,7 +3181,7 @@ app.use(['/api/campaigns/advertiser-inquiry'], publicFormRateLimiter);
 app.use(limitWhen(MONEY_PATH, moneyRateLimiter));
 
 // Members must have accepted the current Terms before moving money.
-const TERMS_PATH = /^\/(api\/)?(pods(\/[^/]+\/(join|deposit))?|users\/treasury\/checkout-session|treasury\/payouts\/withdraw|hardship\/request|campaigns\/shifts\/start)$/;
+const TERMS_PATH = /^\/(api\/)?(pods(\/[^/]+\/(join|deposit|direct-pay\/seat))?|users\/treasury\/checkout-session|treasury\/payouts\/withdraw|hardship\/request|campaigns\/shifts\/start)$/;
 app.use((req, res, next) => {
   if (req.method !== 'POST' || !TERMS_PATH.test(req.path)) return next();
   const user = getCurrentUser(req);
@@ -9431,7 +9438,7 @@ MutualPool`,
     const isAdmin = checkIsAdmin(req);
     const me = users.find(u => u && u.id === user.id) || user;
     if (!canViewDirectPayPod(pod, me, isAdmin)) return res.status(403).json({ error: 'NOT_MEMBER', message: 'Only members of this pod can see its payments.' });
-    res.json({ ...directPayPodView(pod, me, isAdmin), safetyNet: safetyNetPodView(pod, me), vacancies: vacancyView(pod, me, pod.members.some(m => m && m.userId === me.id) || isAdmin) });
+    res.json({ ...directPayPodView(pod, me, isAdmin), safetyNet: safetyNetPodView(pod, me), hostReward: hostRewardPodView(pod, me), vacancies: vacancyView(pod, me, pod.members.some(m => m && m.userId === me.id) || isAdmin) });
   });
 
   // ---- Open seats (src/server/podVacancy.ts, SAFETY_NET_SPEC.md section 10) ----
@@ -9537,7 +9544,7 @@ MutualPool`,
     const user = getCurrentUser(req);
     if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
     const me = users.find(u => u && u.id === user.id) || user;
-    res.json({ ...directPayFeeSummary(me), safetyNet: safetyNetMemberView(me) });
+    res.json({ ...directPayFeeSummary(me), safetyNet: safetyNetMemberView(me), hostRewards: hostRewardMemberView(me) });
   });
 
   // Start adding a card or bank for fees: returns a Stripe Checkout (setup) URL.
@@ -9636,6 +9643,25 @@ MutualPool`,
     const me = users.find(u => u && u.id === user.id) || user;
     if (!checkIsAdmin(req) && !canViewDirectPayPod(pod, me, false)) return res.status(403).json({ error: 'NOT_MEMBER', message: 'Only members of this pod can see this.' });
     res.json(safetyNetPodView(pod, me));
+  });
+
+  // Host Rewards (src/server/hostRewards.ts): what hosts earned, and payments needing a hand.
+  app.get('/api/admin/direct-pay/host-rewards', (req: Request, res: Response) => {
+    if (!checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN', message: 'Administrator role required.' });
+    res.json(hostRewardAdminView());
+  });
+  app.post('/api/admin/direct-pay/host-rewards/payouts/:id', (req: Request, res: Response) => {
+    if (!checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN', message: 'Administrator role required.' });
+    const admin = getCurrentUser(req);
+    if (!admin) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    try {
+      const payout = hostRewardPayoutAction(admin, req.params.id, req.body?.action, { transferId: req.body?.transferId });
+      res.json({ success: true, payout, hostRewards: hostRewardAdminView() });
+    } catch (err) {
+      if (err instanceof HostRewardError) return res.status(err.status).json({ error: err.code, message: err.message });
+      console.error('[host rewards admin]', err);
+      res.status(500).json({ error: 'FAILED', message: 'Something went wrong.' });
+    }
   });
 
   app.get('/api/admin/direct-pay/safety-net', (req: Request, res: Response) => {
@@ -12468,8 +12494,17 @@ function upsertCreatorAccount(profile: CreatorProfile, input: { platform: Social
 
 // --- Public pool page and joining -------------------------------------------------
 
+// Creator Pools need MutualPool to hold and move members' money (the wallet).
+// While members pay each other directly (Direct Pay), they're off until a bank
+// integration: creators can still sign up and are told when they can open a pool.
+const creatorPoolsComingSoon = () => directPayEnabled();
+const CREATOR_POOLS_SOON_MESSAGE = "Creator Pools are coming soon. They open once our banking integration is live, and we'll email you as soon as they're available.";
+function creatorPoolsSoonResponse(res: Response) {
+  return res.status(409).json({ error: 'CREATOR_POOLS_COMING_SOON', message: CREATOR_POOLS_SOON_MESSAGE });
+}
+
 function publicCreatorView(profile: CreatorProfile, viewer: User | null, req: Request) {
-  const pool = openPoolOf(profile.userId);
+  const pool = creatorPoolsComingSoon() ? undefined : openPoolOf(profile.userId);
   const now = new Date();
   const open = pool && !poolClosedReason(pool, now) ? pool : undefined;
   const owner = userById(profile.userId);
@@ -12537,6 +12572,7 @@ app.get('/api/c/:handle', (req: Request, res: Response) => {
 });
 
 app.post('/api/c/:handle/join', (req: Request, res: Response) => {
+  if (creatorPoolsComingSoon()) return creatorPoolsSoonResponse(res);
   const user = getCurrentUser(req);
   if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Sign in to take your seat.' });
   const profile = creatorProfileByHandle(normalizeHandle(req.params.handle));
@@ -12668,7 +12704,7 @@ app.get('/api/creator/me', (req: Request, res: Response) => {
   const fresh = userById(user.id) || user;
   const profile = creatorProfileOf(user.id);
   if (profile) refreshCreatorApproval(profile, fresh);
-  res.json(creatorSelfView(fresh));
+  res.json({ ...creatorSelfView(fresh), comingSoon: creatorPoolsComingSoon() });
 });
 
 app.post('/api/creator/profile', (req: Request, res: Response) => {
@@ -12760,6 +12796,7 @@ app.post('/api/creator/connect/:platform/demo', (req: Request, res: Response) =>
 });
 
 app.post('/api/creator/pools', (req: Request, res: Response) => {
+  if (creatorPoolsComingSoon()) return creatorPoolsSoonResponse(res);
   const ctx = requireCreatorUser(req, res);
   if (!ctx) return;
   const { user, profile } = ctx;
@@ -13179,9 +13216,20 @@ app.post('/api/creators/interest', publicFormRateLimiter, (req: Request, res: Re
       language: getHeaderValue(req, 'x-app-language') || 'en',
       submittedAt: new Date().toISOString(),
       status: 'NEW',
+      // Creator Pools are off until the bank integration: email them when they open.
+      ...(creatorPoolsComingSoon() ? { notifyWhenLive: true } : {}),
     };
     creatorInterests.unshift(interest);
     requestFlush();
+    if (creatorPoolsComingSoon()) {
+      sendEmail({
+        to: interest.email,
+        kind: 'creator_waitlist_confirmation',
+        subject: "You're on the Creator Pools waitlist",
+        text: `Hi ${interest.name},\n\nThanks for your interest in hosting a Creator Pool on MutualPool.\n\nCreator Pools are coming soon. They open once our banking integration is live. You don't need to do anything else: we'll email you at this address as soon as you can open your first pool.\n\nIn the meantime you can sign in and start your creator profile (choose your link and connect your accounts) from the Creators page.\n\nThe MutualPool team\n${appUrl()}/creators`,
+        onChange: requestFlush,
+      });
+    }
     notifyAdmins({
       type: 'STATUS_CHANGE',
       title: '🎥 New creator early-access request',
@@ -13189,7 +13237,7 @@ app.post('/api/creators/interest', publicFormRateLimiter, (req: Request, res: Re
       metadata: { creatorInterestId: interest.id },
     });
     console.log(`[Creator Interest] ${interest.id} ${interest.handle}`);
-    res.json({ success: true, interest: { id: interest.id, submittedAt: interest.submittedAt } });
+    res.json({ success: true, interest: { id: interest.id, submittedAt: interest.submittedAt }, comingSoon: creatorPoolsComingSoon() });
   } catch (err: any) {
     console.error('Error submitting creator interest:', err);
     res.status(500).json({ error: 'FAILED_TO_SUBMIT' });
@@ -13963,7 +14011,7 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
 
       // Creator Pools (content creators and their followers) come first, so
       // "what is a creator pool" doesn't get the generic answer.
-      if (isCreatorPoolsQuestion(q)) return creatorPoolsAnswer(language);
+      if (isCreatorPoolsQuestion(q)) return creatorPoolsAnswer(language, creatorPoolsComingSoon());
       // Direct Pay: members pay each other; the ledger answers below don't apply.
       if (directPayEnabled() && isDirectPayQuestion(q)) return directPayAnswer(q, language);
 
@@ -14670,7 +14718,7 @@ ${directPayOn ? '- Before a pod can start every member must (a) verify identity 
 2. CATEGORY: CREATOR HOST REWARDS & SKIN-IN-THE-GAME (ORDINARY PODS)
 - "Pod Creator" here means the member who creates an ordinary pod. Content creators hosting pools for their followers are covered in category 8 (Creator Pools).
 - Skin-in-the-Game: The Pod Creator takes the FINAL rotation slot. This prevents early cash-out fraud and aligns incentives.
-${directPayOn ? '- Host Reward: the 3% Host Reward is not paid in Direct Pay pods (MutualPool pays no money to members). The creator still takes the final slot.\n' : ledgerHostReward}- Invite Window & Flexible Early Launch:
+${directPayOn ? '- Host Reward (Direct Pay): the creator takes the final slot and earns 3% of each payment the other members receive, out of MutualPool\'s 10% platform fee (the recipient still pays 10%). Earned once that fee is collected; not on the creator\'s own payout week or on payments the safety net covered; none while the creator\'s account is restricted or after they leave. Paid monthly and when the pod ends, by Stripe to the creator\'s Stripe payout account (set up in "How you pay and get paid"). Taxable income.\n' : ledgerHostReward}- Invite Window & Flexible Early Launch:
 ${directPayOn ? '  * Invite Windows: 3, 7, 14, or 30 days to fill the pod by invitation. Pods never open to the public during the invite-only launch.\n' : ledgerInviteWindow}  * Flexible Early Launch: Creators can lock as soon as 2 or more members join. Payouts scale with the member count.
 
 ${directPayOn ? DIRECT_PAY_RULES + '\n\n' : ledgerMoneyRules}5. CATEGORY: SECURITY${!directPayOn && TREASURY_PROGRAM_ENABLED ? ', FDIC INSURANCE' : ''} & KYC VERIFICATION
@@ -14687,7 +14735,7 @@ ${directPayOn ? '- Custody: MutualPool never holds pod money; members pay each o
 7. CATEGORY: GIG PERKS MARKETPLACE
 - Everyday perks (not offered by the delivery platforms): discounted quick meals at food trucks, coffee refills with restroom access, flat-tire patches and mobile mechanics, car washes, fuel delivery and EV charging, phone data plans and screen repair, chair massages, gym day passes, laundry, downtown parking, e-bike tune-ups, rain gear, haircuts, drop-in childcare and dog walking.
 
-${CREATOR_POOLS_BRIEF}
+${creatorPoolsComingSoon() ? CREATOR_POOLS_COMING_SOON_BRIEF : CREATOR_POOLS_BRIEF}
 
 ====================================================
 RESPONSE GUIDELINES:
@@ -15004,6 +15052,8 @@ function registerPersistentState(): void {
   registerCollection({ collection: 'safetyNetPayouts', get: safetyNetPayoutCollection.get, set: safetyNetPayoutCollection.set });
   registerCollection({ collection: 'safetyNetLedger', get: safetyNetLedgerCollection.get, set: safetyNetLedgerCollection.set });
   registerCollection({ collection: 'safetyNetSettings', get: safetyNetSettingsCollection.get, set: safetyNetSettingsCollection.set });
+  registerCollection({ collection: 'hostRewards', get: hostRewardCollection.get, set: hostRewardCollection.set });
+  registerCollection({ collection: 'hostRewardPayouts', get: hostRewardPayoutCollection.get, set: hostRewardPayoutCollection.set });
   registerCollection({ collection: 'processedPayments', get: () => processedPayments, set: docs => { processedPayments = docs; } });
   registerCollection({ collection: 'withdrawals', get: () => withdrawals, set: docs => { withdrawals = docs; } });
   registerCollection({ collection: 'welcomeMatchGrants', get: () => welcomeMatchGrants, set: docs => { welcomeMatchGrants = docs; } });
@@ -15070,6 +15120,8 @@ function registerPersistentState(): void {
     charge: chargeFeePaymentMethod,
     onSafetyNetFeesPaid: (fees, now) => safetyNetFeesPaid(fees, now),
     onSafetyNetFeesReturned: (fees, now) => safetyNetFeesReturned(fees, now),
+    onPayoutFeesPaid: (fees, now) => hostRewardFeesPaid(fees, now),
+    onPayoutFeesReturned: (fees, now) => hostRewardFeesReturned(fees, now),
     persist: () => { saveUsersToDisk(); requestFlush(); },
     persistNow: () => persistNow(),
   });
@@ -15097,6 +15149,34 @@ function registerPersistentState(): void {
     addOwed: (defaultId, amountUsd, ref) => addSafetyNetOwed(defaultId, amountUsd, ref),
     applyRepayment: (userId, amountUsd, ref) => applySafetyNetRepayment(userId, amountUsd, ref),
     persist: () => { savePodsToDisk(); saveUsersToDisk(); requestFlush(); },
+    persistNow: () => persistNow(),
+  });
+  initHostRewards({
+    users: () => users,
+    pods: () => pods,
+    audit: (podId, userId, userName, action, message, meta) => {
+      try { addAuditLog(podId, userId, userName, action as any, message, meta || {}); } catch (err) { console.warn('[host reward audit]', err); }
+    },
+    notify: (userId, type, title, message, metadata) => {
+      try { createNotification({ userId, type, title, message, metadata }); } catch (err) { console.warn('[host reward notify]', err); }
+    },
+    email: (user, kind, subject, text) => {
+      if (!user?.email) return;
+      sendEmail({ to: user.email, kind, subject, text: `Hi ${user.displayName},\n\n${text}\n\nOpen MutualPool: ${appUrl()}`, onChange: requestFlush });
+    },
+    notifyAdmins: (title, message, metadata) => notifyAdmins({ type: 'PAYMENT_FAILED', title, message, metadata }),
+    incident: (code, message, meta) => reportIncident('error', code, message, meta || {}),
+    transfer: req => (DEMO_MODE ? Promise.resolve({ id: `tr_demo_${req.idempotencyKey}` }) : transferToConnectedAccount(req)),
+    payoutAccount: user => safetyNetPayoutAccount(user),
+    // No reward while the host's account is restricted, held or behind on fees, or their creator account isn't active.
+    ineligibleReason: (host, pod) => {
+      if (restrictionFor(host)) return 'The host\'s account was restricted (a missed payment)';
+      if (host.riskHold) return 'The host\'s account was on hold';
+      if (feesRestricted(host)) return 'The host had overdue MutualPool fees';
+      if (pod.creatorPoolId && creatorProfileOf(host.id)?.status !== 'APPROVED') return 'The creator account was not active';
+      return null;
+    },
+    persist: () => { requestFlush(); },
     persistNow: () => persistNow(),
   });
   initPodVacancy({

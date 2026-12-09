@@ -37,7 +37,7 @@ export function directPayEnabled(): boolean {
 }
 export const isDirectPod = (pod?: Pod | null): boolean => Boolean(pod && pod.paymentRail === 'DIRECT');
 /** The Pod Agreement members sign for Direct Pay pods (src/components/PodAgreementModal.tsx). */
-export const DIRECT_PAY_AGREEMENT_VERSION = 'direct-pay-v2-2026-12';
+export const DIRECT_PAY_AGREEMENT_VERSION = 'direct-pay-v3-2026-12';
 
 export const DIRECT_PAY_TIMEZONE = env.DIRECT_PAY_TIMEZONE || 'America/New_York';
 /** Time after the deadline before a member who never paid is removed (decided: 48h). */

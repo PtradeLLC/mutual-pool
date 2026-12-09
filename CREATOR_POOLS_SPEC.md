@@ -1,6 +1,12 @@
 # Creator Pools: Product and Engineering Spec
 
-Status: agreed design, not built yet. Written November 2026.
+Status: built November 2026 on the wallet system. **Switched off while Direct Pay is on** (2026-12-09, owner's decision): Creator Pools need MutualPool to hold and move members' money, which waits for a bank integration. Until then:
+- opening a pool and taking a seat are refused (`CREATOR_POOLS_COMING_SOON`);
+- creators can still sign up, build their profile and connect accounts;
+- the Creators page, join page, dashboard and Lainie say "coming soon";
+- waitlist sign-ups get a confirmation email and are flagged `notifyWhenLive` in `creatorInterests`. Email them when pools open.
+
+Switching Direct Pay off turns Creator Pools back on unchanged.
 
 Creator Pools let a social media creator invite their followers into savings pods with one permanent link. Followers are placed automatically into pods of 20, and a new pod is created whenever the current one fills. The creator hosts every pod and earns 3% of each weekly pot.
 

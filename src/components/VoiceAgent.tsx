@@ -387,7 +387,7 @@ export const VoiceAgent: React.FC<VoiceAgentProps> = ({
       const userName = currentUser?.displayName || 'Member';
 
       if (isCreatorPoolsQuestion(q)) {
-        data = creatorPoolsAnswer(language);
+        data = creatorPoolsAnswer(language, directPay); // off while Direct Pay is on: coming soon
       } else if (directPay && isDirectPayQuestion(q)) {
         data = directPayAnswer(q, language);
       } else if (

@@ -894,7 +894,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="p-2.5 rounded-lg bg-blue-900/60 border border-blue-400/40 text-[11px] font-sans text-blue-100 leading-relaxed">
                   {t('calculator.creatorIncentivePerk', {
                     reward: (totalPoolPayout * FEES.hostRewardRate).toFixed(2),
-                    total: (totalPoolPayout * FEES.hostRewardRate * calcMembers).toFixed(2),
+                    // Direct Pay: the creator earns on every payout week but their own (N-1 weeks).
+                    total: (totalPoolPayout * FEES.hostRewardRate * (directPay ? payingMembers : calcMembers)).toFixed(2),
                     weeks: calcMembers,
                   })}
                 </div>

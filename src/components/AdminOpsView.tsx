@@ -13,6 +13,7 @@ import { DepositDefaultsPanel } from './DepositDefaultsPanel';
 import { DirectPayReviewPanel } from './DirectPayReviewPanel';
 import { DirectPayFeesAdminPanel } from './DirectPayFeesAdminPanel';
 import { SafetyNetAdminPanel } from './SafetyNetAdminPanel';
+import { HostRewardsAdminPanel } from './HostRewardsAdminPanel';
 import { CustodyOpsPanel } from './CustodyOpsPanel';
 import { PartnerInquiriesPanel } from './PartnerInquiriesPanel';
 import { CreatorAdminPanel } from './CreatorAdminPanel';
@@ -658,6 +659,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
       <DirectPayReviewPanel />
       <DirectPayFeesAdminPanel />
       <SafetyNetAdminPanel />
+      <HostRewardsAdminPanel />
       <DepositDefaultsPanel currentUser={currentUser} onChanged={onRefreshData} />
       <CustodyOpsPanel />
       <CreatorAdminPanel />

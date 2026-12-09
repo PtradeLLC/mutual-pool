@@ -45,6 +45,7 @@ interface View {
   memberRecords: Record<string, { onTime: number; total: number; late: number }>;
   safetyNet?: SafetyNetView | null;
   vacancies?: VacanciesView;
+  hostReward?: { hostUserId: string; hostName: string; ratePct: number; mine?: { earnedUsd: number; paidUsd: number } } | null;
 }
 interface SafetyNetView {
   model: 'SAFETY_NET' | 'PER_PAYMENT' | null;
@@ -170,6 +171,14 @@ export const DirectPayPanel: React.FC<{ pod: Pod; currentUser: User }> = ({ pod,
       ))}
 
       {view.safetyNet?.model === 'SAFETY_NET' && <SafetyNetCard status={view.status} net={view.safetyNet} />}
+
+      {view.hostReward && (
+        <p className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[11.5px] text-emerald-900">
+          {view.hostReward.mine
+            ? <>You host this pod: you earn {view.hostReward.ratePct}% of each payment the other members receive, out of MutualPool&apos;s platform fee. So far: {money(view.hostReward.mine.earnedUsd)} earned, {money(view.hostReward.mine.paidUsd)} paid. See &quot;How you pay and get paid&quot;.</>
+            : <>{view.hostReward.hostName} hosts this pod and earns {view.hostReward.ratePct}% of each payout, paid by MutualPool out of its platform fee. It costs members nothing extra.</>}
+        </p>
+      )}
 
       {view.status === 'FORMING' && <p className="text-sm text-[#374151]">Payments start when the pod is full and everyone has added how they get paid.</p>}
       {view.status === 'COMPLETED' && <p className="text-sm font-semibold text-emerald-700">This pod is complete: every member has had their payout week. 🎉</p>}

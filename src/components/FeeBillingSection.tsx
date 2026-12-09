@@ -17,6 +17,17 @@ export interface SafetyNetMember {
   repayments: Array<{ id: string; amountUsd: number; status: string; createdAt: string; failureReason: string | null }>;
 }
 
+// Host Rewards: 3% of the payments the host's pod members receive (src/server/hostRewards.ts).
+export interface HostRewardsMember {
+  ratePct: number;
+  earnedUsd: number;
+  paidUsd: number;
+  waitingForAccountUsd: number;
+  processingUsd: number;
+  hasPayoutAccount: boolean;
+  recent: Array<{ id: string; podName: string; cycleWeek: number; amountUsd: number; kind: string; status: string; createdAt: string }>;
+}
+
 export interface FeeSummary {
   enabled: boolean;
   rates: { paymentPct: number; payoutPct: number; safetyNetPct?: number };
@@ -30,6 +41,7 @@ export interface FeeSummary {
   charges: Array<{ id: string; amountUsd: number; status: string; method: string; last4: string | null; createdAt: string; failureReason: string | null }>;
   recentFees?: Array<{ id: string; podName: string; cycleWeek: number; kind: string; amountUsd: number; label?: string; status: string; createdAt: string }>;
   safetyNet?: SafetyNetMember;
+  hostRewards?: HostRewardsMember | null;
 }
 
 const money = (n: number) => `$${n.toFixed(2)}`;
@@ -63,7 +75,7 @@ export const FeeBillingSection: React.FC<{ onChanged?: () => void }> = ({ onChan
         window.location.href = body.url; // Stripe Checkout; returns to /?fees=success
         return;
       }
-      if (body.fees) setFees(f => ({ ...body.fees, safetyNet: body.fees.safetyNet || f?.safetyNet }));
+      if (body.fees) setFees(f => ({ ...body.fees, safetyNet: body.fees.safetyNet || f?.safetyNet, hostRewards: body.fees.hostRewards ?? f?.hostRewards }));
       toast.success('Card added for MutualPool fees.');
       onChanged?.();
     } catch (err) {
@@ -79,7 +91,7 @@ export const FeeBillingSection: React.FC<{ onChanged?: () => void }> = ({ onChan
     try {
       const res = await fetch('/api/direct-pay/fees/pay-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       const body = await res.json().catch(() => ({}));
-      if (body.fees) setFees(f => ({ ...body.fees, safetyNet: body.fees.safetyNet || f?.safetyNet }));
+      if (body.fees) setFees(f => ({ ...body.fees, safetyNet: body.fees.safetyNet || f?.safetyNet, hostRewards: body.fees.hostRewards ?? f?.hostRewards }));
       if (!res.ok) throw new Error(body.message || 'Could not charge your fees.');
       if (body.charge?.status === 'SUCCEEDED') toast.success(`Paid ${money(body.charge.amountUsd)} in fees. Thank you!`);
       else if (body.charge?.status === 'PROCESSING') toast.info('Bank payment started. It usually settles within 4 business days.');
@@ -177,6 +189,31 @@ export const FeeBillingSection: React.FC<{ onChanged?: () => void }> = ({ onChan
               {busy === 'payout' && <Loader2 className="w-4 h-4 animate-spin" />} Set up payout account
             </button>
           )}
+        </div>
+      )}
+
+      {fees.hostRewards && (
+        <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-900 space-y-2">
+          <div>
+            <strong>Host Reward:</strong> you earn {fees.hostRewards.ratePct}% of each payment your pod members receive, out of MutualPool&apos;s platform fee. Paid monthly and when a pod ends.
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="p-2 rounded bg-white border border-emerald-100"><div className="text-[10px] uppercase text-emerald-700">Earned</div><div className="font-bold">{money(fees.hostRewards.earnedUsd)}</div></div>
+            <div className="p-2 rounded bg-white border border-emerald-100"><div className="text-[10px] uppercase text-emerald-700">On its way</div><div className="font-bold">{money(fees.hostRewards.waitingForAccountUsd + fees.hostRewards.processingUsd)}</div></div>
+            <div className="p-2 rounded bg-white border border-emerald-100"><div className="text-[10px] uppercase text-emerald-700">Paid</div><div className="font-bold">{money(fees.hostRewards.paidUsd)}</div></div>
+          </div>
+          {fees.hostRewards.waitingForAccountUsd > 0 && !fees.hostRewards.hasPayoutAccount && (
+            <>
+              <p>Set up a Stripe payout account to receive your {money(fees.hostRewards.waitingForAccountUsd)}: your name, date of birth and bank account, a few minutes. It&apos;s paid automatically once the account is ready.</p>
+              {!(sn && sn.waitingUsd > 0 && !sn.hasPayoutAccount) && (
+                <button type="button" disabled={busy !== null} onClick={setupPayout}
+                  className="w-full px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5">
+                  {busy === 'payout' && <Loader2 className="w-4 h-4 animate-spin" />} Set up payout account
+                </button>
+              )}
+            </>
+          )}
+          <p className="text-[10.5px] text-emerald-800/80">Host Rewards are taxable income.</p>
         </div>
       )}
 
