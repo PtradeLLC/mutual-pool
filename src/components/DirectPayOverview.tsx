@@ -97,7 +97,7 @@ export const DirectPayOverview: React.FC<{ onOpenPod: (podId: string) => void; r
         <div className="flex items-center gap-3">
           <CalendarClock className="w-6 h-6 shrink-0" />
           <div>
-            <h2 id="direct-pay-overview-title" className="text-base font-extrabold">Your pod week</h2>
+            <h2 id="direct-pay-overview-title" className="text-base font-extrabold text-white">Your pod week</h2>
             <p className="text-xs text-gray-200">Payments open Friday and are due by the end of Thursday (Eastern). Members pay each other directly.</p>
           </div>
         </div>
