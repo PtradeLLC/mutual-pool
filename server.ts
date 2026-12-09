@@ -140,6 +140,8 @@ import { payShift, payDueShifts, resolveShiftPayout, payoutAccountReady, campaig
 import { initBankPods, isBankPod, membersNotReady, startWeekContributions, finishWeek, handleFailedContribution } from './src/server/bankPods';
 import { setRailProvider, RailError } from './src/server/bankRail';
 import { initDirectPayFees, directPayFeesEnabled, directPayFeeCollection, directPayFeeChargeCollection, accrueFees, billingTick as directPayBillingTick, settleFeeCharge, isFeeCharge, payNow as payDirectPayFeesNow, resolveCharge as resolveDirectPayFeeCharge, setFeeBilling, feeMandateRevoked, feeSummary as directPayFeeSummary, adminFeeView as directPayAdminFeeView, membersWithoutFeeBilling, feesRestricted, hasFeeBilling, FeeError } from './src/server/directPayFees';
+import { initPodVacancy, vacancyOpened, decideVacancy, vacancyTick, seatTerms, fillSeat, openSeat, vacancyView, VacancyError } from './src/server/podVacancy';
+import { initSafetyNet, safetyNetChargeCollection, safetyNetPayoutCollection, safetyNetLedgerCollection, safetyNetSettingsCollection, usesSafetyNet, safetyNetFeesPaid, safetyNetFeesReturned, memberRemoved as safetyNetMemberRemoved, settleCharge as settleSafetyNetCharge, isSafetyNetCharge, chargeReversed as safetyNetChargeReversed, resolveCharge as resolveSafetyNetCharge, chargeRepayment as chargeSafetyNetRepayment, safetyNetTick, addMoney as addSafetyNetMoney, setLowBalanceAlert as setSafetyNetLowBalanceAlert, adminPayoutAction as safetyNetPayoutAction, memberView as safetyNetMemberView, podView as safetyNetPodView, adminView as safetyNetAdminView, SafetyNetError } from './src/server/safetyNet';
 import { initDirectPay, DIRECT_PAY_AGREEMENT_VERSION, directPayEnabled, isDirectPod, directPayCollection, openWeek as openDirectPayWeek, directPayTick, membersWithoutPayoutMethod, validatePayoutMethods, podView as directPayPodView, memberOverview as directPayMemberOverview, canViewPod as canViewDirectPayPod, logAppOpened, markSent as markDirectPaymentSent, confirmReceived as confirmDirectPayment, reportNotReceived as reportDirectPaymentNotReceived, nudge as nudgeDirectPayment, resolvePayment as resolveDirectPayment, reviewQueue as directPayReviewQueue, recipientRemoved as directPayRecipientRemoved, DirectPayError, DIRECT_PAY_GRACE_MS, PAYOUT_METHOD_LABELS, displayHandle } from './src/server/directPay';
 import { astraProvider, initAstra, connectUrl as astraConnectUrl, completeConnect as completeAstraConnect, refreshMember as refreshAstraMember, refreshAllTokens as refreshAstraTokens, handleWebhook as handleAstraWebhook, memberView as astraMemberView, asRailError as astraRailError } from './src/server/astraRail';
 import { verifyWebhookSignature as verifyAstraSignature } from './src/services/astra';
@@ -1719,6 +1721,18 @@ async function runDelinquencyTick(now: Date = new Date()): Promise<{ removed: nu
   } catch (err) {
     console.error('[Direct Pay] fee billing failed:', err);
   }
+  // Safety net: cover missed payments, pay recipients, collect from members who missed.
+  try {
+    await safetyNetTick(now);
+  } catch (err) {
+    console.error('[Safety net] tick failed:', err);
+  }
+  // Open seats: list undecided ones publicly after 48h, close ones too late to fill.
+  try {
+    vacancyTick(pods, now);
+  } catch (err) {
+    console.error('[Direct Pay] seat tick failed:', err);
+  }
   for (const d of [...depositDefaults]) {
     if (!removalDue(d, now)) continue;
     // Direct Pay: removal and restriction only. There is no bank collection.
@@ -1900,6 +1914,51 @@ function settleDirectPayDefault(defaultId: string, payment: DirectPayment): void
   saveUsersToDisk();
 }
 
+// Safety-net pods (src/server/safetyNet.ts): each payment the safety net covers
+// beyond the first missed week adds to the member's default, so the account
+// stays restricted until they repay MutualPool.
+function addSafetyNetOwed(defaultId: string, amountUsd: number, ref: string): void {
+  const d = depositDefaults.find(x => x.id === defaultId);
+  if (!d) return;
+  d.remainingObligationUsd = roundCents((d.remainingObligationUsd || 0) + amountUsd);
+  if (d.status === 'WRITTEN_OFF') return;
+  refreshDefaultStatus(d);
+  addAuditLog(d.podId, 'SYSTEM', 'MutualPool Safety Net', 'DEFAULT_OBLIGATION_ADDED' as any,
+    `The safety net covered another of ${d.userName}'s payments ($${amountUsd.toFixed(2)}). Now owed to MutualPool: $${defaultRemainingUsd(d).toFixed(2)}.`,
+    { defaultId: d.id, amountUsd, ref });
+  restrictAccount(users.find(u => u && u.id === d.userId), d);
+}
+
+// A member repaid the safety net: settle their removed-member defaults in
+// safety-net pods, oldest first. Paying everything restores the account.
+function applySafetyNetRepayment(userId: string, amountUsd: number, ref: string): void {
+  let left = roundCents(amountUsd);
+  const open = depositDefaults
+    .filter(d => d.userId === userId && d.trigger === 'DIRECT_PAY_MISSED' && d.memberRemoved && (d.status === 'OPEN' || d.status === 'COLLECTING') && usesSafetyNet(pods.find(p => p && p.id === d.podId)))
+    .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  const at = new Date().toISOString();
+  for (const d of open) {
+    if (left <= 0.005) break;
+    const applied = roundCents(Math.min(left, defaultRemainingUsd(d)));
+    if (applied <= 0) continue;
+    d.recoveredUsd = roundCents((d.recoveredUsd || 0) + applied);
+    d.recoveries.push({ at, amountUsd: applied, source: 'SAFETY_NET_REPAYMENT', ref });
+    refreshDefaultStatus(d);
+    left = roundCents(left - applied);
+    addAuditLog(d.podId, 'SYSTEM', 'MutualPool Safety Net', 'DEFAULT_RECOVERY_APPLIED',
+      `${d.userName} repaid $${applied.toFixed(2)} that the safety net covered (week ${d.cycleWeek} default). Remaining owed: $${defaultRemainingUsd(d).toFixed(2)}. Status: ${d.status}.`,
+      { defaultId: d.id, amountUsd: applied, source: 'SAFETY_NET_REPAYMENT', ref });
+  }
+  const user = users.find(u => u && u.id === userId);
+  const stillOpen = unsettledDefaultsFor(userId);
+  if (user && stillOpen.length) restrictAccount(user, stillOpen[0]);
+  if (left > 0.005) {
+    notifyAdmins({ type: 'PAYMENT_FAILED', title: 'Safety-net repayment larger than the default', message: `${user?.displayName || userId} repaid $${left.toFixed(2)} more than their open defaults (ref ${ref}). Check their defaults in Admin Ops.`, metadata: { userId, ref } });
+  }
+  savePodsToDisk();
+  saveUsersToDisk();
+}
+
 // Grace period over and still unpaid: out of the pod and restricted.
 function removeDirectPayDefaulter(d: DepositDefault, now: Date): void {
   const pod = pods.find(p => p && p.id === d.podId);
@@ -1909,22 +1968,27 @@ function removeDirectPayDefaulter(d: DepositDefault, now: Date): void {
   if (pod && pod.status === 'ACTIVE') {
     const member = pod.members.find(m => m && m.userId === d.userId);
     if (member) {
+      const safetyNet = usesSafetyNet(pod);
       // Already paid out: they still owe the weeks they would have paid others.
-      if (member.hasReceivedPayout) {
+      // (Safety-net pods add each week as the safety net covers it.)
+      if (member.hasReceivedPayout && !safetyNet) {
         const weeksLeft = Math.max(0, (pod.totalCycles || pod.members.length) - (pod.currentCycleWeek || 1));
         if (weeksLeft > 0) d.remainingObligationUsd = roundCents((d.remainingObligationUsd || 0) + weeksLeft * (Number(pod.depositTier) || 0));
       }
       d.memberRemoved = true;
       refreshDefaultStatus(d);
+      if (safetyNet) safetyNetMemberRemoved(pod, member, d.id, now);
       removeMemberFromRotation(pod, d.userId);
       directPayRecipientRemoved(pod, d.userId, now);
+      // Removed before their payout: their seat can be filled. The creator is asked first.
+      const seat = safetyNet && !member.hasReceivedPayout ? vacancyOpened(pod, member, now) : null;
       addAuditLog(pod.id, 'SYSTEM', 'MutualPool Default Monitor', 'MEMBER_AUTO_REMOVED',
         `${member.displayName} was removed from "${pod.name}": the week ${d.cycleWeek} payment was not made within ${hoursText} of the deadline (Direct Pay). Still owed: $${defaultRemainingUsd(d).toFixed(2)}.`,
         { defaultId: d.id, memberUserId: d.userId, remainingMembers: pod.memberCount });
       notifyPodMembers(pod, {
         type: 'STATUS_CHANGE',
         title: 'Member removed after missed payment',
-        message: `${member.displayName} was removed from "${pod.name}" after not paying week ${d.cycleWeek} within ${hoursText}. ${member.hasReceivedPayout ? 'They had already received their payout; MutualPool is following up on what they owe.' : 'Later payout weeks move up by one.'}`,
+        message: `${member.displayName} was removed from "${pod.name}" after not paying week ${d.cycleWeek} within ${hoursText}. ${safetyNet ? `MutualPool's safety net pays the recipient instead. ${member.hasReceivedPayout ? 'They had already received their payout, so the safety net also covers their share in each later week.' : `Later payout weeks move up by one.${seat ? ' Their seat can be filled: see the pod page.' : ''}`}` : (member.hasReceivedPayout ? 'They had already received their payout; MutualPool is following up on what they owe.' : 'Later payout weeks move up by one.')}`,
         excludeUserId: d.userId,
         metadata: { defaultId: d.id, memberUserId: d.userId },
       });
@@ -1944,7 +2008,9 @@ function removeDirectPayDefaulter(d: DepositDefault, now: Date): void {
       userId: user.id,
       type: 'STATUS_CHANGE',
       title: 'Removed from pod after missed payment',
-      message: `You were removed from "${d.podName}" because your week ${d.cycleWeek} payment wasn't made within ${hoursText} of the deadline. Your account is restricted until it's settled: pay the member you owe from the pod page.`,
+      message: usesSafetyNet(pod)
+        ? `You were removed from "${d.podName}" because your week ${d.cycleWeek} payment wasn't made within ${hoursText} of the deadline. MutualPool's safety net is paying the recipient, so you now owe that amount to MutualPool (not the recipient). We'll charge your card or bank on file; you can also pay it in "How you pay and get paid". Your account is restricted until it's repaid.`
+        : `You were removed from "${d.podName}" because your week ${d.cycleWeek} payment wasn't made within ${hoursText} of the deadline. Your account is restricted until it's settled: pay the member you owe from the pod page.`,
       podId: d.podId,
       podName: d.podName,
       metadata: { defaultId: d.id },
@@ -2304,6 +2370,7 @@ function toPodView(pod: Pod, viewer: User | null, viewerIsAdmin: boolean): Pod {
     inviteCode: '',
     invitedContacts: [],
     holdingFinAccountId: '',
+    ...(pod.directPayVacancies ? { directPayVacancies: pod.directPayVacancies.map(v => ({ id: v.id, status: v.status, decideBy: v.decideBy, removedAt: v.removedAt, removedInWeek: v.removedInWeek, firstShortWeek: v.firstShortWeek, removedUserId: '', removedName: '' })) } : {}),
     members: (pod.members || []).map(m => {
       const { email: _email, payoutStripeTransferId: _tr, ...publicMember } = m as any;
       return publicMember;
@@ -2463,6 +2530,38 @@ interface AvatarAsset {
 }
 let avatars: AvatarAsset[] = [];
 const AVATAR_PATH = /^\/api\/avatars\/(av_[a-z0-9_]+)$/;
+
+// Charges a member's fee payment method (Direct Pay fees and the safety net).
+// Demo/tests: pm_demo_decline* simulates a declined card; bank payments stay processing.
+async function chargeFeePaymentMethod({ user, billing, amountUsd, chargeId, description, metadata }: { user: User; billing: NonNullable<User['feeBilling']>; amountUsd: number; chargeId: string; description: string; metadata: Record<string, string> }): Promise<{ id: string; status: string }> {
+  if (DEMO_MODE) {
+    if (String(billing.paymentMethodId || '').startsWith('pm_demo_decline')) {
+      const err: any = new Error('Your card was declined.');
+      err.type = 'StripeCardError';
+      throw err;
+    }
+    return { id: `pi_demo_${chargeId}`, status: billing.kind === 'BANK' ? 'processing' : 'succeeded' };
+  }
+  return createFeeCharge({
+    customerId: billing.stripeCustomerId || user.stripeCustomerId!,
+    paymentMethodId: billing.paymentMethodId!,
+    kind: billing.kind,
+    mandateId: billing.mandateId,
+    amountUsd,
+    idempotencyKey: chargeId,
+    description,
+    metadata,
+  });
+}
+
+// Where the safety net pays a member: their Stripe Connect account, once it can
+// receive transfers (set up from "How you pay and get paid").
+function safetyNetPayoutAccount(user: User): string | null {
+  const id = String(user.treasury?.stripeAccountId || '');
+  if (!id.startsWith('acct_')) return null;
+  if (!DEMO_MODE && id.startsWith('acct_1xCustom_')) return null;
+  return user.treasury?.status === 'ACTIVE' ? id : null;
+}
 
 // Brand-campaign shift pay: Stripe transfers to the courier's connected account,
 // limited to each campaign's funded budget (src/server/shiftPayouts.ts).
@@ -3917,7 +4016,7 @@ app.get(['/api/health', '/health'], (req, res) => {
   });
 
   // 5. Create Pod (Enforces Tenure & Deposit Tier Guardrails)
-  app.post(['/api/pods', '/pods'], (req: Request, res: Response) => {
+  app.post(['/api/pods', '/pods'], async (req: Request, res: Response) => {
    try {
     const user = getCurrentUser(req);
     if (!user) {
@@ -4143,6 +4242,9 @@ app.get(['/api/health', '/health'], (req, res) => {
       ],
     };
 
+    // Direct Pay: new pods use the safety net (5% safety-net fee billed weekly; SAFETY_NET_SPEC.md).
+    if (onDirectPay) newPod.directPayFeeModel = 'SAFETY_NET';
+
     pods.unshift(newPod);
     linkRenewal(newPod, body.renewedFromPodId); // "start a new round" of a completed pod
     savePodsToDisk();
@@ -4159,7 +4261,7 @@ app.get(['/api/health', '/health'], (req, res) => {
       user.displayName,
       'POD_CREATED',
       onDirectPay
-        ? `Created new 🔒 Trusted Circle pod "${newPod.name}" (${newPod.sizeTier} members @ $${newPod.depositTier}/wk) on Direct Pay: members pay each week's recipient directly, and MutualPool charges and holds nothing. Activation Policy: ${policyLabel}. Invite Code: ${newPod.inviteCode}.`
+        ? `Created new 🔒 Trusted Circle pod "${newPod.name}" (${newPod.sizeTier} members @ $${newPod.depositTier}/wk) on Direct Pay: members pay each week's recipient directly and MutualPool holds none of it. Nothing charged now (the 5% safety-net fee is billed weekly once it runs). Activation Policy: ${policyLabel}. Invite Code: ${newPod.inviteCode}.`
         : onBankRail
         ? `Created new ${newPod.podType === 'TRUSTED_CIRCLE' ? '🔒 Trusted Circle' : '🌐 Open'} pod "${newPod.name}" (${newPod.sizeTier} members @ $${newPod.depositTier}/wk) on bank payments. Nothing charged now: weekly contributions ($${baseDepositAmount.toFixed(2)} + $${platformFee.toFixed(2)} reserve fee) start once the pod is full. Activation Policy: ${policyLabel}. Invite Code: ${newPod.inviteCode}.`
         : `Created new ${newPod.podType === 'TRUSTED_CIRCLE' ? '🔒 Trusted Circle' : '🌐 Open'} pod "${newPod.name}" (${newPod.sizeTier} members @ $${newPod.depositTier}/wk). Initial pool deposit charged: $${baseDepositAmount.toFixed(2)} deposit + $${platformFee.toFixed(2)} (5% platform fee) = $${totalChargedAmount.toFixed(2)} total. Activation Policy: ${policyLabel}. Invite Code: ${newPod.inviteCode}. Holding Account ${newPod.holdingFinAccountId} initialized.`,
@@ -4507,7 +4609,7 @@ app.get(['/api/health', '/health'], (req, res) => {
           user.displayName || 'Verified Member',
           joinOffLedger ? 'MEMBER_JOINED' as any : 'DEPOSIT_COMPLETED',
           joinOffLedger
-            ? `Joined pod "${pod.name}"${inviterDisplayName ? ` (Invited by ${inviterDisplayName})` : ''} on ${joinOnDirectPay ? 'Direct Pay' : 'bank payments'}. Nothing charged now: weekly ${joinOnDirectPay ? 'payments between members' : 'contributions'} start once the pod is full.`
+            ? `Joined pod "${pod.name}"${inviterDisplayName ? ` (Invited by ${inviterDisplayName})` : ''} on ${joinOnDirectPay ? 'Direct Pay' : 'bank payments'}. Nothing charged now. Weekly ${joinOnDirectPay ? 'payments between members' : 'contributions'} start once the pod starts.`
             : `Joined pod "${pod.name}"${inviterDisplayName ? ` (Invited by ${inviterDisplayName})` : ''} and deposited $${baseDepositAmount.toFixed(2)} into Treasury holding account ${pod.holdingFinAccountId} for Week ${pod.currentCycleWeek || 1} cycle ($${platformFee.toFixed(2)} 5% platform fee, $${totalChargedAmount.toFixed(2)} total charged).`,
           { baseDepositAmount, platformFee, totalChargedAmount, cycleWeek: pod.currentCycleWeek || 1 }
         );
@@ -8394,6 +8496,8 @@ Return ONLY a valid JSON object in this exact schema:
             applied = settleAchCollection(obj.id, 'SUCCEEDED');
           } else if (obj.metadata?.kind === 'direct_pay_fees') {
             applied = settleFeeCharge(obj.id, 'SUCCEEDED');
+          } else if (obj.metadata?.kind === 'safety_net') {
+            applied = settleSafetyNetCharge(obj.id, 'SUCCEEDED');
           }
           break;
         case 'payment_intent.payment_failed':
@@ -8402,11 +8506,16 @@ Return ONLY a valid JSON object in this exact schema:
             applied = settleAchCollection(obj.id, 'FAILED', obj.last_payment_error?.message || obj.cancellation_reason || event.type);
           } else if (obj.metadata?.kind === 'direct_pay_fees') {
             applied = settleFeeCharge(obj.id, 'FAILED', obj.last_payment_error?.message || obj.cancellation_reason || event.type);
+          } else if (obj.metadata?.kind === 'safety_net') {
+            applied = settleSafetyNetCharge(obj.id, 'FAILED', obj.last_payment_error?.message || obj.cancellation_reason || event.type);
           }
           break;
         case 'charge.dispute.created':
         case 'charge.refunded':
-          if (obj.payment_intent && isFeeCharge(String(obj.payment_intent))) {
+          if (obj.payment_intent && isSafetyNetCharge(String(obj.payment_intent))) {
+            // Our own refunds are already recorded; anything else goes to an admin.
+            applied = safetyNetChargeReversed(String(obj.payment_intent), event.type, Number(event.type === 'charge.refunded' ? obj.amount_refunded : obj.amount) / 100, obj.reason);
+          } else if (obj.payment_intent && isFeeCharge(String(obj.payment_intent))) {
             // A fee charge was refunded or disputed: the fees are owed again.
             applied = settleFeeCharge(String(obj.payment_intent), 'FAILED', obj.reason || event.type);
           } else if (obj.payment_intent && achCollections.some(c => c.stripePaymentIntentId === obj.payment_intent)) {
@@ -9322,7 +9431,81 @@ MutualPool`,
     const isAdmin = checkIsAdmin(req);
     const me = users.find(u => u && u.id === user.id) || user;
     if (!canViewDirectPayPod(pod, me, isAdmin)) return res.status(403).json({ error: 'NOT_MEMBER', message: 'Only members of this pod can see its payments.' });
-    res.json(directPayPodView(pod, me, isAdmin));
+    res.json({ ...directPayPodView(pod, me, isAdmin), safetyNet: safetyNetPodView(pod, me), vacancies: vacancyView(pod, me, pod.members.some(m => m && m.userId === me.id) || isAdmin) });
+  });
+
+  // ---- Open seats (src/server/podVacancy.ts, SAFETY_NET_SPEC.md section 10) ----
+  const vacancyFail = (res: Response, err: unknown) => {
+    if (err instanceof VacancyError) return res.status(err.status).json({ error: err.code, message: err.message });
+    console.error('[Direct Pay seat]', err);
+    return res.status(500).json({ error: 'SEAT_FAILED', message: 'Something went wrong. Please try again.' });
+  };
+  // The creator (or a member, if the creator left) decides: INVITE, PUBLIC or NO_REPLACEMENT.
+  app.post('/api/pods/:id/direct-pay/vacancies/:vacancyId', (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const pod = pods.find(p => p && p.id === req.params.id);
+    if (!pod || !isDirectPod(pod)) return res.status(404).json({ error: 'NOT_FOUND', message: 'Pod not found.' });
+    const me = users.find(u => u && u.id === user.id) || user;
+    try {
+      const vacancy = decideVacancy(pod, req.params.vacancyId, me, req.body?.choice);
+      savePodsToDisk();
+      requestFlush();
+      res.json({ success: true, vacancy, vacancies: vacancyView(pod, me, true) });
+    } catch (err) {
+      vacancyFail(res, err);
+    }
+  });
+  // What taking the open seat means (payout week, catch-up payments), before signing.
+  app.get('/api/pods/:id/direct-pay/seat', (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const pod = pods.find(p => p && p.id === req.params.id);
+    const terms = pod ? seatTerms(pod) : null;
+    if (!pod || !terms) return res.status(404).json({ error: 'NO_OPEN_SEAT', message: 'This pod has no open seat right now.' });
+    res.json({ podId: pod.id, podName: pod.name, ...terms });
+  });
+  // Take the open seat: the usual join checks, and the Pod Agreement signed in the same step.
+  app.post('/api/pods/:id/direct-pay/seat', moneyRateLimiter, async (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const joinKey = `${user.id}:${req.params.id}`;
+    if (activeJoins.has(joinKey)) return res.status(409).json({ error: 'JOIN_IN_PROGRESS', message: 'Your request is already being processed.' });
+    activeJoins.add(joinKey);
+    try {
+      const pod = pods.find(p => p && p.id === req.params.id);
+      if (!pod || !isDirectPod(pod)) return res.status(404).json({ error: 'NOT_FOUND', message: 'Pod not found.' });
+      const seat = openSeat(pod);
+      if (!seat) return res.status(409).json({ error: 'NO_OPEN_SEAT', message: 'This pod has no open seat right now.' });
+      const me = users.find(u => u && u.id === user.id) || user;
+      if (pod.members.some(m => m && m.userId === me.id)) return res.status(400).json({ error: 'ALREADY_MEMBER', message: 'You are already a member of this pod.' });
+      if (me.kycStatus !== 'VERIFIED') return res.status(403).json({ error: 'KYC_REQUIRED', message: 'Verify your identity before joining a pod.' });
+      if (me.isHardshipInactive) return res.status(403).json({ error: 'HARDSHIP_HOLD', message: 'Your account is on hold. Pay off your hardship balance to join pods again.' });
+      if (me.riskHold) return riskHoldResponse(res, me);
+      if (restrictionFor(me)) return accountRestrictedResponse(res, me);
+      if (feesRestricted(me)) return feesOverdueResponse(res);
+      const capProblem = potCapProblem(me, pod);
+      if (capProblem) return res.status(403).json(capProblem);
+      if (seat.status === 'INVITE') {
+        const email = (me.email || '').trim().toLowerCase();
+        const invited = (pod.invitedContacts || []).some(ic => ic && ((me.emailVerified && email && (ic.emailOrPhone || '').trim().toLowerCase() === email) || ic.memberUserId === me.id));
+        const code = String(req.body?.inviteCode || '').trim().toUpperCase();
+        const codeOk = Boolean(pod.inviteCode) && code === String(pod.inviteCode).trim().toUpperCase();
+        if (!invited && !codeOk) return res.status(403).json({ error: 'INVITE_REQUIRED', message: code ? `Invalid invite code "${code.slice(0, 20)}".` : 'This seat is for someone the pod invites. Enter the invite code you were given.' });
+      }
+      if (!hasFeeBilling(me)) return res.status(400).json({ error: 'FEE_METHOD_REQUIRED', message: 'Add a card or bank for MutualPool fees first (in "How you pay and get paid"): the 5% safety-net fee is billed weekly once you\'re in.' });
+      if (!(me.payoutMethods || []).length) return res.status(400).json({ error: 'PAYOUT_METHOD_REQUIRED', message: 'Add how you get paid (Cash App, Venmo, PayPal or Zelle) in "How you pay and get paid" first.' });
+      const signatureName = typeof req.body?.signatureName === 'string' ? req.body.signatureName.trim().slice(0, 120) : '';
+      if (req.body?.agreementAccepted !== true || !signatureName) return res.status(400).json({ error: 'AGREEMENT_REQUIRED', message: 'Sign the Pod Agreement to take the seat.' });
+      const { member, terms } = fillSeat(pod, me, signatureName);
+      savePodsToDisk();
+      requestFlush();
+      res.json({ success: true, pod, member, seat: terms });
+    } catch (err) {
+      vacancyFail(res, err);
+    } finally {
+      activeJoins.delete(joinKey);
+    }
   });
 
   const directPayAction = (fn: (id: string, me: User, body: Record<string, unknown>) => DirectPayment) => (req: Request, res: Response) => {
@@ -9354,7 +9537,7 @@ MutualPool`,
     const user = getCurrentUser(req);
     if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
     const me = users.find(u => u && u.id === user.id) || user;
-    res.json(directPayFeeSummary(me));
+    res.json({ ...directPayFeeSummary(me), safetyNet: safetyNetMemberView(me) });
   });
 
   // Start adding a card or bank for fees: returns a Stripe Checkout (setup) URL.
@@ -9425,6 +9608,60 @@ MutualPool`,
       feeFail(res, err);
     }
   });
+
+  // ---- Safety net (src/server/safetyNet.ts, SAFETY_NET_SPEC.md) ----
+  const safetyNetFail = (res: Response, err: unknown) => {
+    if (err instanceof SafetyNetError) return res.status(err.status).json({ error: err.code, message: err.message });
+    console.error('[safety net]', err);
+    return res.status(500).json({ error: 'SAFETY_NET_FAILED', message: 'Something went wrong. Please try again.' });
+  };
+  // The member repays what the safety net covered for their missed payments.
+  app.post('/api/direct-pay/safety-net/repay', moneyRateLimiter, async (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const me = users.find(u => u && u.id === user.id);
+    if (!me) return res.status(404).json({ error: 'USER_NOT_FOUND', message: 'Your account could not be found. Please sign in again.' });
+    try {
+      const charge = await chargeSafetyNetRepayment(me, 'MEMBER');
+      res.json({ success: Boolean(charge && charge.status !== 'FAILED'), charge, safetyNet: safetyNetMemberView(me) });
+    } catch (err) {
+      safetyNetFail(res, err);
+    }
+  });
+  app.get('/api/pods/:id/safety-net', (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const pod = pods.find(p => p && p.id === req.params.id);
+    if (!pod || !isDirectPod(pod)) return res.status(404).json({ error: 'NOT_FOUND', message: 'Pod not found.' });
+    const me = users.find(u => u && u.id === user.id) || user;
+    if (!checkIsAdmin(req) && !canViewDirectPayPod(pod, me, false)) return res.status(403).json({ error: 'NOT_MEMBER', message: 'Only members of this pod can see this.' });
+    res.json(safetyNetPodView(pod, me));
+  });
+
+  app.get('/api/admin/direct-pay/safety-net', (req: Request, res: Response) => {
+    if (!checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN', message: 'Administrator role required.' });
+    res.json(safetyNetAdminView());
+  });
+  const safetyNetAdmin = (fn: (admin: User, req: Request) => unknown) => (req: Request, res: Response) => {
+    if (!checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN', message: 'Administrator role required.' });
+    const admin = getCurrentUser(req);
+    if (!admin) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    try {
+      const result = fn(admin, req);
+      res.json({ success: true, result, safetyNet: safetyNetAdminView() });
+    } catch (err) {
+      safetyNetFail(res, err);
+    }
+  };
+  // Add MutualPool money (SEED) or correct the balance (ADJUSTMENT, with a reason).
+  app.post('/api/admin/direct-pay/safety-net/money', safetyNetAdmin((admin, req) => addSafetyNetMoney(admin, req.body?.kind, req.body?.amountUsd, req.body?.note)));
+  app.post('/api/admin/direct-pay/safety-net/settings', safetyNetAdmin((admin, req) => setSafetyNetLowBalanceAlert(admin, req.body?.lowBalanceAlertUsd)));
+  app.post('/api/admin/direct-pay/safety-net/payouts/:id', safetyNetAdmin((admin, req) => safetyNetPayoutAction(admin, req.params.id, req.body?.action, { reason: req.body?.reason, transferId: req.body?.transferId })));
+  app.post('/api/admin/direct-pay/safety-net/charges/:id/resolve', safetyNetAdmin((admin, req) => {
+    const charge = resolveSafetyNetCharge(req.params.id, req.body?.outcome);
+    addAuditLog(charge.podId, admin.id, admin.displayName, 'SAFETY_NET_CHARGE_RESOLVED' as any, `Resolved safety-net charge ${charge.id} for ${charge.userName} as ${charge.status}.`, { chargeId: charge.id });
+    return charge;
+  }));
 
   app.get('/api/admin/direct-pay/fees', (req: Request, res: Response) => {
     if (!checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN', message: 'Administrator role required.' });
@@ -14763,6 +15000,10 @@ function registerPersistentState(): void {
   registerCollection({ collection: 'directPayments', get: directPayCollection.get, set: directPayCollection.set });
   registerCollection({ collection: 'directPayFees', get: directPayFeeCollection.get, set: directPayFeeCollection.set });
   registerCollection({ collection: 'directPayFeeCharges', get: directPayFeeChargeCollection.get, set: directPayFeeChargeCollection.set });
+  registerCollection({ collection: 'safetyNetCharges', get: safetyNetChargeCollection.get, set: safetyNetChargeCollection.set });
+  registerCollection({ collection: 'safetyNetPayouts', get: safetyNetPayoutCollection.get, set: safetyNetPayoutCollection.set });
+  registerCollection({ collection: 'safetyNetLedger', get: safetyNetLedgerCollection.get, set: safetyNetLedgerCollection.set });
+  registerCollection({ collection: 'safetyNetSettings', get: safetyNetSettingsCollection.get, set: safetyNetSettingsCollection.set });
   registerCollection({ collection: 'processedPayments', get: () => processedPayments, set: docs => { processedPayments = docs; } });
   registerCollection({ collection: 'withdrawals', get: () => withdrawals, set: docs => { withdrawals = docs; } });
   registerCollection({ collection: 'welcomeMatchGrants', get: () => welcomeMatchGrants, set: docs => { welcomeMatchGrants = docs; } });
@@ -14826,29 +15067,54 @@ function registerPersistentState(): void {
     },
     notifyAdmins: (title, message, metadata) => notifyAdmins({ type: 'PAYMENT_FAILED', title, message, metadata }),
     incident: (code, message, meta) => reportIncident('error', code, message, meta || {}),
-    charge: async ({ user, billing, amountUsd, chargeId, description, metadata }) => {
-      if (DEMO_MODE) {
-        // Demo/tests: pm_demo_decline* simulates a declined card; bank debits stay processing.
-        if (String(billing.paymentMethodId || '').startsWith('pm_demo_decline')) {
-          const err: any = new Error('Your card was declined.');
-          err.type = 'StripeCardError';
-          throw err;
-        }
-        return { id: `pi_demo_${chargeId}`, status: billing.kind === 'BANK' ? 'processing' : 'succeeded' };
-      }
-      return createFeeCharge({
-        customerId: billing.stripeCustomerId || user.stripeCustomerId!,
-        paymentMethodId: billing.paymentMethodId!,
-        kind: billing.kind,
-        mandateId: billing.mandateId,
-        amountUsd,
-        idempotencyKey: chargeId,
-        description,
-        metadata,
-      });
-    },
+    charge: chargeFeePaymentMethod,
+    onSafetyNetFeesPaid: (fees, now) => safetyNetFeesPaid(fees, now),
+    onSafetyNetFeesReturned: (fees, now) => safetyNetFeesReturned(fees, now),
     persist: () => { saveUsersToDisk(); requestFlush(); },
     persistNow: () => persistNow(),
+  });
+  initSafetyNet({
+    users: () => users,
+    pods: () => pods,
+    audit: (podId, userId, userName, action, message, meta) => {
+      try { addAuditLog(podId, userId, userName, action as any, message, meta || {}); } catch (err) { console.warn('[safety net audit]', err); }
+    },
+    notify: (userId, pod, type, title, message, metadata) => {
+      try { createNotification({ userId, type, title, message, podId: pod?.id, podName: pod?.name, metadata }); } catch (err) { console.warn('[safety net notify]', err); }
+    },
+    email: (user, kind, subject, text) => {
+      if (!user?.email) return;
+      sendEmail({ to: user.email, kind, subject, text: `Hi ${user.displayName},\n\n${text}\n\nOpen MutualPool: ${appUrl()}`, onChange: requestFlush });
+    },
+    chat: (pod, content, metadata) => {
+      try { postPodMessage(pod, { senderId: 'system', senderName: 'MutualPool', content, type: 'SYSTEM', metadata }); } catch (err) { console.warn('[safety net chat]', err); }
+    },
+    notifyAdmins: (title, message, metadata) => notifyAdmins({ type: 'PAYMENT_FAILED', title, message, metadata }),
+    incident: (code, message, meta) => reportIncident('error', code, message, meta || {}),
+    charge: chargeFeePaymentMethod,
+    transfer: req => (DEMO_MODE ? Promise.resolve({ id: `tr_demo_${req.idempotencyKey}` }) : transferToConnectedAccount(req)),
+    payoutAccount: user => safetyNetPayoutAccount(user),
+    addOwed: (defaultId, amountUsd, ref) => addSafetyNetOwed(defaultId, amountUsd, ref),
+    applyRepayment: (userId, amountUsd, ref) => applySafetyNetRepayment(userId, amountUsd, ref),
+    persist: () => { savePodsToDisk(); saveUsersToDisk(); requestFlush(); },
+    persistNow: () => persistNow(),
+  });
+  initPodVacancy({
+    audit: (podId, userId, userName, action, message, meta) => {
+      try { addAuditLog(podId, userId, userName, action as any, message, meta || {}); } catch (err) { console.warn('[seat audit]', err); }
+    },
+    notify: (userId, pod, type, title, message, metadata) => {
+      try { createNotification({ userId, type, title, message, podId: pod.id, podName: pod.name, metadata }); } catch (err) { console.warn('[seat notify]', err); }
+    },
+    email: (userId, kind, subject, text) => {
+      const u = users.find(x => x && x.id === userId);
+      if (!u?.email) return;
+      sendEmail({ to: u.email, kind, subject, text: `Hi ${u.displayName},\n\n${text}\n\nOpen MutualPool: ${appUrl()}`, onChange: requestFlush });
+    },
+    chat: (pod, content, metadata) => {
+      try { postPodMessage(pod, { senderId: 'system', senderName: 'MutualPool', content, type: 'SYSTEM', metadata }); } catch (err) { console.warn('[seat chat]', err); }
+    },
+    persist: () => { savePodsToDisk(); requestFlush(); },
   });
   initBankPods({
     users: () => users,

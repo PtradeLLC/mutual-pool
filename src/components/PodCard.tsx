@@ -48,6 +48,8 @@ export const PodCard: React.FC<PodCardProps> = ({
   };
 
   const effectiveMembers = [...(pod.members || [])];
+  // A running Direct Pay pod whose removed member's seat can be taken (paid just before the creator).
+  const openSeat = pod.status === 'ACTIVE' && pod.paymentRail === 'DIRECT' && (pod.directPayVacancies || []).some(v => v.status === 'PUBLIC' || v.status === 'INVITE');
 
   const isHosted = pod.hostType === 'MUTUALPOOL';
   const displayCount = Math.max(
@@ -150,6 +152,13 @@ export const PodCard: React.FC<PodCardProps> = ({
                 </>
               )}
             </span>
+
+            {openSeat && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-amber-50 text-amber-800 border-amber-200 flex items-center gap-1">
+                <Sparkles className="w-3 h-3 text-amber-600" />
+                <span>Open seat · paid near the end</span>
+              </span>
+            )}
 
             {pod.isPrioritizedForReplacement && (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-rose-50 text-rose-800 border-rose-200 flex items-center gap-1 animate-pulse">
@@ -369,7 +378,7 @@ export const PodCard: React.FC<PodCardProps> = ({
               <span>{t('pod.leavePod')}</span>
             </button>
           ) : (
-            !isFull && pod.status !== 'COMPLETED' && (
+            (openSeat || (!isFull && pod.status !== 'COMPLETED')) && (
               <button
                 type="button"
                 onClick={handleJoinClick}
@@ -377,7 +386,7 @@ export const PodCard: React.FC<PodCardProps> = ({
                 aria-busy={joinDisabled}
                 className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-xs transition-colors flex items-center gap-1 shadow-xs cursor-pointer"
               >
-                <span>{joinDisabled ? 'Joining…' : t('pod.joinPod')}</span>
+                <span>{joinDisabled ? 'Joining…' : openSeat ? 'Take the open seat' : t('pod.joinPod')}</span>
               </button>
             )
           )}

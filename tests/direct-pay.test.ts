@@ -324,3 +324,16 @@ test('Lainie never says MutualPool holds, debits or insures pod money in Direct 
   assert.match(DIRECT_PAY_RULES, /NEVER holds/);
   assert.match(DIRECT_PAY_RULES, /Nothing is ever confirmed automatically/);
 });
+
+test('Lainie: open seats get their own answer, and the 5% is billed after each payment', () => {
+  for (const [q, lang] of [['How does someone fill an open seat?', 'en'], ['¿Cómo se ocupa un lugar libre?', 'es'], ['Comment reprendre une place libre ?', 'fr']] as const) {
+    assert.ok(isDirectPayQuestion(q), q);
+    const a = directPayAnswer(q, lang);
+    assert.match(a.displayText.split('\n')[0], /🪑/, q);
+    assert.match(a.displayText, /72/, `${q}: the catch-up deadline`);
+  }
+  assert.match(directPayAnswer('What are the fees?', 'en').displayText, /the Friday after you pay/);
+  assert.match(DIRECT_PAY_RULES, /billed weekly on the Friday right after that week's Thursday deadline/);
+  assert.match(DIRECT_PAY_RULES, /reminded every 3 days/);
+  assert.match(DIRECT_PAY_RULES, /Take the open seat/);
+});

@@ -57,7 +57,7 @@ export const TermsAcceptanceGate: React.FC<TermsAcceptanceGateProps> = ({ user, 
 
         <p className="text-xs text-[#374151] leading-relaxed">
           {directPay
-            ? 'The terms explain your commitment to each pod you join, how members pay each other directly (MutualPool never holds the money), MutualPool\'s fees (5% of payments you make, 10% of payments you receive, billed separately), what happens if a member stops paying, and how brand-campaign shifts are verified and paid.'
+            ? 'The terms explain your commitment to each pod you join, how members pay each other directly (MutualPool never holds the money), MutualPool\'s fees (a 5% safety-net fee on each payment you make, billed on the Friday after that week\'s deadline, and a 10% platform fee on your payout), how the safety net pays the recipient when a member misses a payment, how a removed member\'s seat can be filled, and how brand-campaign shifts are verified and paid.'
             : 'The terms explain your commitment to each pod you join, the fees (10% per payout) and the refundable 5% pod buffer, what happens if a member stops paying, and how brand-campaign shifts are verified and paid.'}
         </p>
 

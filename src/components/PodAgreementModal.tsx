@@ -5,27 +5,32 @@ import { TREASURY_PROGRAM_ENABLED } from '../lib/treasuryClaims';
 import { FEES } from '../lib/legal';
 
 // Direct Pay pods (src/server/directPay.ts): members pay each other directly.
-const DIRECT_PAY_AGREEMENT_VERSION = 'direct-pay-v1-2026-12';
+const DIRECT_PAY_AGREEMENT_VERSION = 'direct-pay-v2-2026-12';
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
 const DirectPayAgreementText: React.FC<{ pod: Pod }> = ({ pod }) => {
   const amount = Number(pod.depositTier) || 0;
   const members = pod.sizeTier || pod.members.length;
   const weekTotal = amount * Math.max(1, members - 1);
+  const payments = Math.max(1, members - 1);
+  const weeklySafetyNetFee = amount * FEES.depositFeeRate;
+  const safetyNetTotal = weeklySafetyNetFee * payments;
+  const snPct = Math.round(FEES.depositFeeRate * 100);
   const sections: Array<[string, React.ReactNode]> = [
     ['1. How this pod works', <>Every week each member pays that week&apos;s recipient {usd(amount)} directly. With {members} members, the recipient receives {usd(amount)} from each of the other {members - 1} ({usd(weekTotal)} in total). The rotation order is fixed when the creator starts the pod; the creator takes the last turn, and the first half of the rotation goes to the members with the longest track record. The pod runs for {pod.totalCycles || members} weeks, one turn each.</>],
-    ['2. You pay each other directly', <>Payments go from your own Cash App, Venmo, PayPal, Zelle or bank account straight to the recipient. <strong>MutualPool never receives, holds or moves this money, and does not guarantee it.</strong> MutualPool organizes the pod, reminds everyone, and keeps the record. Opening an app from MutualPool is not proof of payment: a payment counts once the recipient confirms it (or MutualPool confirms it after a review).</>],
+    ['2. You pay each other directly', <>Payments go from your own Cash App, Venmo, PayPal, Zelle or bank account straight to the recipient. <strong>MutualPool never receives, holds or moves this money.</strong> MutualPool organizes the pod, reminds everyone, and keeps the record. Opening an app from MutualPool is not proof of payment: a payment counts once the recipient confirms it (or MutualPool confirms it after a review).</>],
     ['3. Deadlines and your commitment', <>Each week opens on Friday and payment is due by the end of Thursday, Eastern Time. You commit to paying every week of the cycle, including after you have received your own payout.</>],
     ['4. Confirming honestly', <>When it&apos;s your payout week, check your app and tap Received for each payment that arrives, or Not received if it doesn&apos;t. Falsely marking a payment as sent, or falsely denying one arrived, breaks this agreement. In a dispute MutualPool may ask both members for evidence (such as the transaction ID) and decide for the pod&apos;s records; that doesn&apos;t move or refund any money.</>],
-    ['5. Missed payments', <>A payment not marked as sent by the deadline is late and the whole pod is told. If it is still unpaid 48 hours later, the member is removed from the pod and their account is restricted until they pay the member they owe and that payment is confirmed. <strong>MutualPool does not cover missed payments:</strong> the recipient receives what members actually send. A member who stops paying after receiving their payout is in default, and the default may be shared with the pod.</>],
-    ["6. MutualPool's fees", <>{Math.round(FEES.depositFeeRate * 100)}% of each payment you make ({usd(amount * FEES.depositFeeRate)} a week here) and {Math.round(FEES.payoutFeeRate * 100)}% of each payment you receive (about {usd(weekTotal * FEES.payoutFeeRate)} in your payout week), owed only once a payment is confirmed. They are charged to the card or bank you add for fees, normally on Fridays, and are never taken out of the money members send each other.</>],
-    ['7. Swaps and votes', <>Two members may swap payout weeks if both agree, and a member facing an emergency may ask the pod to vote them into the next slot (more than half must agree). Hardship advances are not available in Direct Pay pods.</>],
-    ['8. What members see', <>Pod members see your name, photo, each week&apos;s payment status and your payment record. Your payout accounts are shown only to your pod, and only while a payment to you is open.</>],
+    ['5. Missed payments and the safety net', <>A payment not marked as sent by the deadline is late and the whole pod is told. If it is still unpaid 48 hours later, it is missed and the member is removed from the pod. <strong>MutualPool&apos;s safety net then pays the recipient the missed amount automatically</strong> (less the {Math.round(FEES.payoutFeeRate * 100)}% platform fee). A recipient who needs a safety-net payment is asked to set up a Stripe payout account to receive it. The member who missed the payment owes that amount to MutualPool, not to the recipient, and their account is restricted until they repay it. If they had already received their payout, the safety net also pays each later recipient the payment they would have made, and they owe all of it to MutualPool. The default may be shared with the pod.</>],
+    ["6. Filling a removed member's seat", <>If a member is removed for a missed payment before they received their payout, and at least 2 weeks are left after the current one, the creator is told first and decides: invite a replacement, list the pod publicly so any verified MutualPool member can take the seat, or continue with one member fewer. If the creator doesn&apos;t decide within 48 hours, the seat is listed publicly automatically. If the creator is no longer in the pod, any member can decide. A new member takes the payout week just before the creator&apos;s, and the creator&apos;s payout week moves back one week, so the creator stays last. If the creator is no longer in the pod, the new member takes the last payout week. A new member signs this agreement. They pay each recipient who was short a payment since the removal (a catch-up payment, due at least 72 hours after joining), then pay every week like everyone else. A member removed after their payout leaves no seat: the safety net covers their remaining weeks.</>],
+    ["7. MutualPool's fees", <><strong>Safety-net fee:</strong> {snPct}% of each payment you make ({usd(weeklySafetyNetFee)} a week here), billed on MutualPool&apos;s Friday fee bill right after each week&apos;s Thursday deadline, so you are only billed for a week you were covered, never in advance. It is billed every week you make a payment, before and after your payout week alike. If you miss a payment, you still owe that week&apos;s safety-net fee. Over the pod you pay {usd(safetyNetTotal)} in total ({payments} payments × {usd(weeklySafetyNetFee)}), whichever week you are paid. Nothing is charged when you sign. It funds the safety net shared by all Direct Pay pods and is not refundable. <strong>Platform fee:</strong> {Math.round(FEES.payoutFeeRate * 100)}% of the payments you confirm in your payout week (about {usd(weekTotal * FEES.payoutFeeRate)} here), billed on the Friday after your payout week. Both are charged to the card or bank you add for fees in &quot;How you pay and get paid&quot;.</>],
+    ['8. Swaps and votes', <>Two members may swap payout weeks if both agree, and a member facing an emergency may ask the pod to vote them into the next slot (more than half must agree). Hardship advances are not available in Direct Pay pods.</>],
+    ['9. What members see', <>Pod members see your name, photo, each week&apos;s payment status and your payment record. Your payout accounts are shown only to your pod, and only while a payment to you is open.</>],
   ];
   return (
     <>
       <div className="p-3 bg-blue-50 border border-blue-200 rounded-md text-[#005FB8] font-medium">
-        <strong>PLAIN-LANGUAGE SUMMARY:</strong> You and the other members of &quot;{pod.name}&quot; agree to pay each other {usd(amount)} a week, directly, until everyone has had a turn. MutualPool keeps the record and reminds everyone; it never holds the money.
+        <strong>PLAIN-LANGUAGE SUMMARY:</strong> You and the other members of &quot;{pod.name}&quot; agree to pay each other {usd(amount)} a week, directly, until everyone has had a turn. MutualPool keeps the record and reminds everyone; it never holds the money. If someone misses a payment, MutualPool&apos;s safety net pays the recipient instead.
       </div>
       {sections.map(([title, body]) => (
         <section key={title}>
@@ -42,9 +47,11 @@ interface PodAgreementModalProps {
   user: User;
   onClose: () => void;
   onSigned: (updatedPod?: Pod) => void;
+  /** Taking an open seat in a running Direct Pay pod: signing joins the pod (src/server/podVacancy.ts). */
+  seat?: { inviteCode?: string };
 }
 
-export const PodAgreementModal: React.FC<PodAgreementModalProps> = ({ pod, user, onClose, onSigned }) => {
+export const PodAgreementModal: React.FC<PodAgreementModalProps> = ({ pod, user, onClose, onSigned, seat }) => {
   const isDirectPay = pod.paymentRail === 'DIRECT';
   const [signatureName, setSignatureName] = useState(user.displayName);
   const [acknowledged, setAcknowledged] = useState(false);
@@ -62,7 +69,7 @@ export const PodAgreementModal: React.FC<PodAgreementModalProps> = ({ pod, user,
     setError(null);
 
     try {
-      const res = await fetch(`/api/pods/${pod.id}/agreement/sign`, {
+      const res = await fetch(seat ? `/api/pods/${pod.id}/direct-pay/seat` : `/api/pods/${pod.id}/agreement/sign`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -70,9 +77,7 @@ export const PodAgreementModal: React.FC<PodAgreementModalProps> = ({ pod, user,
           'x-user-email': user.email || '',
           'x-user-name': user.displayName || '',
         },
-        body: JSON.stringify({
-          signatureName,
-        }),
+        body: JSON.stringify(seat ? { signatureName, agreementAccepted: true, inviteCode: seat.inviteCode } : { signatureName }),
       });
 
       const data = await res.json().catch(() => ({}));
@@ -232,7 +237,7 @@ export const PodAgreementModal: React.FC<PodAgreementModalProps> = ({ pod, user,
             />
             <span>
               {isDirectPay
-                ? "I have read and agree to the Pod Agreement (Direct Pay): I will pay each week's recipient directly and on time for the whole cycle, confirm payments to me honestly, and pay MutualPool's fees, which are billed separately."
+                ? "I have read and agree to the Pod Agreement (Direct Pay): I will pay each week's recipient directly and on time for the whole cycle, confirm payments to me honestly, pay MutualPool's fees (the weekly safety-net fee on each payment I make and the platform fee on my payout), take the payout week I am given (just before the creator's, or the last week if the creator has left) and make any catch-up payments if I am filling a removed member's seat, and repay MutualPool for any missed payment of mine that the safety net covers."
                 : 'I have read, understood, and agree to abide by all 7 clauses of the Pod Mutual Agreement v2.0-2026, including automated weekly deposit withdrawals and automated rotation payouts.'}
             </span>
           </label>
@@ -271,7 +276,7 @@ export const PodAgreementModal: React.FC<PodAgreementModalProps> = ({ pod, user,
                 ) : (
                   <>
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>e-Sign Pod Agreement</span>
+                    <span>{seat ? 'e-Sign and take the seat' : 'e-Sign Pod Agreement'}</span>
                   </>
                 )}
               </button>

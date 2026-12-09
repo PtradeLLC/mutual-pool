@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Copy, ExternalLink, AlertTriangle, BellRing, Loader2, Send, XCircle, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Clock, Copy, ExternalLink, AlertTriangle, BellRing, Loader2, Send, XCircle, ShieldAlert, LifeBuoy } from 'lucide-react';
 import type { Pod, User, PayoutMethodType } from '../types';
 import { useToast } from '../context/ToastContext';
 
@@ -7,7 +7,7 @@ import { useToast } from '../context/ToastContext';
 // directly. This panel is the week at a glance: what you owe and how to pay
 // it, what you need to confirm, and the recipient checklist every member sees.
 
-type Status = 'DUE' | 'SENT' | 'CONFIRMED' | 'DISPUTED';
+type Status = 'DUE' | 'SENT' | 'CONFIRMED' | 'DISPUTED' | 'COVERED';
 interface Row {
   id: string;
   cycleWeek: number;
@@ -22,6 +22,8 @@ interface Row {
   confirmedAt: string | null;
   sentMethod: PayoutMethodType | null;
   inReview: boolean;
+  coveredBySafetyNet?: boolean;
+  catchUp?: boolean;
   canNudge: boolean;
   reference?: string;
   payerNote?: string | null;
@@ -34,12 +36,31 @@ interface View {
     cycleWeek: number; totalCycles: number; dueAt: string; dueLabel: string; amountUsd: number;
     recipient: { userId: string; displayName: string; avatarUrl: string } | null;
     expectedCount: number; sentCount: number; confirmedCount: number; expectedUsd: number; confirmedUsd: number;
+    coveredCount?: number; coveredUsd?: number;
     payments: Row[];
   };
   myPayments: MyPayment[];
   toConfirm: Row[];
-  history: Array<{ cycleWeek: number; recipientName: string; expected: number; confirmed: number; late: number }>;
+  history: Array<{ cycleWeek: number; recipientName: string; expected: number; confirmed: number; covered?: number; late: number }>;
   memberRecords: Record<string, { onTime: number; total: number; late: number }>;
+  safetyNet?: SafetyNetView | null;
+  vacancies?: VacanciesView;
+}
+interface SafetyNetView {
+  model: 'SAFETY_NET' | 'PER_PAYMENT' | null;
+  ratePct?: number;
+  weeklyFeeUsd?: number;
+  totalPerMemberUsd?: number;
+  payments?: number;
+  feesEnabled?: boolean;
+  mine?: { paidUsd: number; dueUsd: number };
+  share?: { contributedUsd: number; usedUsd: number; recoveredUsd: number };
+  covered?: Array<{ id: string; cycleWeek: number; payerName: string; recipientName: string; grossUsd: number; netUsd: number; status: string }>;
+}
+// Seats left by members removed before their payout (src/server/podVacancy.ts).
+interface VacanciesView {
+  seats: Array<{ id: string; status: 'DECIDING' | 'INVITE' | 'PUBLIC'; decideBy: string; removedName?: string; decidedByName?: string | null; canDecide?: boolean }>;
+  seat: null | { payoutWeek: number; catchUps: Array<{ cycleWeek: number; recipientName: string }>; weeklyUsd: number };
 }
 
 const LABEL: Record<PayoutMethodType, string> = { CASHAPP: 'Cash App', VENMO: 'Venmo', PAYPAL: 'PayPal', ZELLE: 'Zelle' };
@@ -67,6 +88,7 @@ const ProgressRing: React.FC<{ done: number; total: number }> = ({ done, total }
 };
 
 const StatusChip: React.FC<{ row: Pick<Row, 'status' | 'late' | 'inReview'> }> = ({ row }) => {
+  if (row.status === 'COVERED') return <span className="inline-flex items-center gap-1 text-[11px] font-bold text-violet-700 bg-violet-50 border border-violet-200 px-2 py-0.5 rounded-full"><LifeBuoy className="w-3 h-3" />Covered by safety net</span>;
   if (row.status === 'CONFIRMED') return <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full"><CheckCircle2 className="w-3 h-3" />Received{row.late ? ' (late)' : ''}</span>;
   if (row.status === 'DISPUTED') return <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full"><XCircle className="w-3 h-3" />Not received</span>;
   if (row.status === 'SENT') return <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full"><Send className="w-3 h-3" />Sent{row.inReview ? ', in review' : ', awaiting confirmation'}</span>;
@@ -137,8 +159,17 @@ export const DirectPayPanel: React.FC<{ pod: Pod; currentUser: User }> = ({ pod,
         <p className="text-[11.5px] text-slate-200 mt-1 leading-relaxed">
           MutualPool never holds your money. Each week, everyone pays that week&apos;s recipient with Cash App, Venmo, PayPal or Zelle.
           A payment counts once the recipient confirms it arrived.
+          {view.safetyNet?.model === 'SAFETY_NET' && ' If someone misses a payment, MutualPool\'s safety net pays the recipient instead.'}
         </p>
       </div>
+
+      {(view.vacancies?.seats || []).map(v => (
+        <SeatCard key={v.id} seat={v} pod={pod} busy={busy}
+          onChoose={choice => run(`seat_${v.id}`, () => post(`/api/pods/${pod.id}/direct-pay/vacancies/${v.id}`, { choice }), choice === 'NO_REPLACEMENT' ? 'The pod continues without a replacement.' : choice === 'PUBLIC' ? 'The seat is listed publicly.' : 'Share the invite code with the person you have in mind.')}
+          onCopy={copy} />
+      ))}
+
+      {view.safetyNet?.model === 'SAFETY_NET' && <SafetyNetCard status={view.status} net={view.safetyNet} />}
 
       {view.status === 'FORMING' && <p className="text-sm text-[#374151]">Payments start when the pod is full and everyone has added how they get paid.</p>}
       {view.status === 'COMPLETED' && <p className="text-sm font-semibold text-emerald-700">This pod is complete: every member has had their payout week. 🎉</p>}
@@ -151,7 +182,7 @@ export const DirectPayPanel: React.FC<{ pod: Pod; currentUser: User }> = ({ pod,
           <div key={p.id} className={`p-4 rounded-xl border-2 ${p.late ? 'border-amber-400 bg-amber-50/50' : 'border-[#005FB8]/30 bg-blue-50/30'} space-y-3`}>
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wide text-[#6B7280]">Week {p.cycleWeek} · your payment</div>
+                <div className="text-[11px] font-bold uppercase tracking-wide text-[#6B7280]">Week {p.cycleWeek} · {p.catchUp ? 'catch-up payment (you took an open seat)' : 'your payment'}</div>
                 <div className="text-base font-extrabold text-[#111827]">Pay {p.recipientName} {money(p.amountUsd)}</div>
                 <div className="text-[11px] text-[#6B7280]">{p.late ? 'Past due: please pay now.' : `Due by ${week && week.cycleWeek === p.cycleWeek ? week.dueLabel : new Date(p.dueAt).toLocaleString()}`}</div>
               </div>
@@ -271,10 +302,10 @@ export const DirectPayPanel: React.FC<{ pod: Pod; currentUser: User }> = ({ pod,
             <div className="min-w-0">
               <div className="text-[11px] font-bold uppercase tracking-wide text-[#6B7280]">Week {week.cycleWeek} of {week.totalCycles}</div>
               <div className="text-base font-extrabold text-[#111827]">{iAmRecipient ? 'Your payout week' : `${week.recipient?.displayName || 'Recipient'}'s payout week`}</div>
-              <div className="text-[11.5px] text-[#374151]">{money(week.confirmedUsd)} of {money(week.expectedUsd)} confirmed · due {week.dueLabel}</div>
+              <div className="text-[11.5px] text-[#374151]">{money(week.confirmedUsd)} of {money(week.expectedUsd)} confirmed{week.coveredCount ? ` · ${money(week.coveredUsd || 0)} covered by the safety net` : ''} · due {week.dueLabel}</div>
             </div>
           </div>
-          {week.confirmedCount === week.expectedCount && week.expectedCount > 0 && (
+          {week.confirmedCount + (week.coveredCount || 0) === week.expectedCount && week.expectedCount > 0 && (
             <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-center">Every payment is in 🎉</div>
           )}
           <ul className="divide-y divide-gray-100">
@@ -311,11 +342,90 @@ export const DirectPayPanel: React.FC<{ pod: Pod; currentUser: User }> = ({ pod,
             {view.history.map(h => (
               <li key={h.cycleWeek} className="flex items-center justify-between">
                 <span>Week {h.cycleWeek} · {h.recipientName}</span>
-                <span className={`font-mono font-bold ${h.confirmed === h.expected ? 'text-emerald-700' : 'text-[#374151]'}`}>{h.confirmed}/{h.expected} confirmed{h.late ? ` · ${h.late} late` : ''}</span>
+                <span className={`font-mono font-bold ${h.confirmed + (h.covered || 0) === h.expected ? 'text-emerald-700' : 'text-[#374151]'}`}>{h.confirmed}/{h.expected} confirmed{h.covered ? ` · ${h.covered} covered` : ''}{h.late ? ` · ${h.late} late` : ''}</span>
               </li>
             ))}
           </ul>
         </div>
+      )}
+    </div>
+  );
+};
+
+// A seat left by a member removed before their payout. The creator (or any
+// member, if the creator left) chooses: invite someone, list it publicly, or
+// continue smaller. Undecided after 48 hours: listed publicly.
+const SeatCard: React.FC<{
+  seat: VacanciesView['seats'][number];
+  pod: Pod;
+  busy: string | null;
+  onChoose: (choice: 'INVITE' | 'PUBLIC' | 'NO_REPLACEMENT') => void;
+  onCopy: (text: string, what: string) => void;
+}> = ({ seat, pod, busy, onChoose, onCopy }) => {
+  const by = new Date(seat.decideBy).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const who = seat.removedName ? `${seat.removedName}'s seat` : 'A seat';
+  const btn = 'px-3 py-1.5 rounded-md font-bold disabled:opacity-50 cursor-pointer';
+  const pending = busy === `seat_${seat.id}`;
+  const link = pod.inviteCode ? `${window.location.origin}/?podId=${encodeURIComponent(pod.id)}&inviteCode=${encodeURIComponent(pod.inviteCode)}` : '';
+  return (
+    <div className="p-4 rounded-xl border-2 border-amber-300 bg-amber-50/50 space-y-2">
+      <div className="font-extrabold text-sm text-[#111827]">{who} is open</div>
+      <p className="text-[11.5px] text-[#374151] leading-relaxed">
+        {seat.status === 'DECIDING' && <>A new member can take it: they're paid near the end, just before the creator (who stays last), and first pay anyone who was short a payment. {seat.canDecide ? 'You decide' : `${pod.creatorName || 'The creator'} decides`} by {by}; if nobody does, it&apos;s listed publicly.</>}
+        {seat.status === 'INVITE' && <>{seat.decidedByName || 'The creator'} is finding a replacement. Know someone? Share the invite code. They&apos;re paid near the end, just before the creator.</>}
+        {seat.status === 'PUBLIC' && <>Listed publicly: any verified MutualPool member can take it. They&apos;re paid near the end, just before the creator.</>}
+      </p>
+      {seat.status === 'INVITE' && pod.inviteCode && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono font-bold text-[#111827] bg-white border border-gray-200 px-2 py-1 rounded">{pod.inviteCode}</span>
+          <button type="button" onClick={() => onCopy(link || pod.inviteCode, 'Invite link')} className={`${btn} border border-gray-300 bg-white flex items-center gap-1`}><Copy className="w-3.5 h-3.5" />Copy invite link</button>
+        </div>
+      )}
+      {seat.canDecide && (
+        <div className="flex flex-wrap gap-2">
+          {seat.status !== 'INVITE' && <button type="button" disabled={pending} onClick={() => onChoose('INVITE')} className={`${btn} bg-[#005FB8] text-white`}>Find a replacement</button>}
+          {seat.status !== 'PUBLIC' && <button type="button" disabled={pending} onClick={() => onChoose('PUBLIC')} className={`${btn} bg-amber-600 text-white`}>List publicly</button>}
+          <button type="button" disabled={pending} onClick={() => { if (window.confirm(`Continue with ${pod.members.length} members? The seat can't be filled after this.`)) onChoose('NO_REPLACEMENT'); }} className={`${btn} border border-gray-300 bg-white text-[#374151]`}>Continue with {pod.members.length} members</button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// The safety net on the pod page (SAFETY_NET_SPEC.md): the weekly fee, what
+// the member has paid, the pod's share and any covered payments.
+const SafetyNetCard: React.FC<{ status: string; net: SafetyNetView }> = ({ status, net }) => {
+  const forming = status === 'FORMING';
+  const covered = net.covered || [];
+  const mine = net.mine;
+  return (
+    <div className="p-4 rounded-xl border border-violet-200 bg-violet-50/40 space-y-2">
+      <div className="flex items-center gap-2 font-extrabold text-sm text-[#111827]"><LifeBuoy className="w-4 h-4 text-violet-700" />Safety net</div>
+      <p className="text-[11.5px] text-[#374151] leading-relaxed">
+        Each member pays a {net.ratePct ?? 5}% safety-net fee on each payment they make: <strong>{money(net.weeklyFeeUsd || 0)}</strong>, billed the Friday after the payment with MutualPool&apos;s other fees.
+        That&apos;s {money(net.totalPerMemberUsd || 0)} in all over your {net.payments} payments, whichever week you&apos;re paid.
+        {forming ? ' Nothing is charged until the pod starts.' : ''} If anyone misses a payment, MutualPool pays the recipient from the safety net.
+      </p>
+      {!forming && mine && (mine.paidUsd > 0 || mine.dueUsd > 0) && (
+        <p className="text-[11px] text-[#6B7280]">You&apos;ve paid {money(mine.paidUsd)} in safety-net fees for this pod{mine.dueUsd > 0 ? `; ${money(mine.dueUsd)} is on your next fee bill` : ''}.</p>
+      )}
+      {!forming && (
+        <>
+          <p className="text-[11.5px] text-[#374151]">
+            This pod&apos;s members put {money(net.share?.contributedUsd || 0)} into MutualPool&apos;s safety net{net.share?.usedUsd ? `, and it has paid out ${money(net.share.usedUsd)} for missed payments` : ''}.
+            If anyone misses a payment, the recipient is paid from the safety net.
+          </p>
+          {covered.length > 0 && (
+            <ul className="divide-y divide-violet-100">
+              {covered.map(c => (
+                <li key={c.id} className="py-1.5 flex items-center justify-between gap-2">
+                  <span>Week {c.cycleWeek}: {c.payerName}&apos;s payment to {c.recipientName}</span>
+                  <span className="font-mono font-bold text-violet-800">{money(c.netUsd)} {c.status === 'PAID' ? 'paid' : c.status === 'AWAITING_ACCOUNT' ? 'waiting for payout setup' : c.status === 'WITHHELD' ? 'on hold' : 'processing'}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </div>
   );

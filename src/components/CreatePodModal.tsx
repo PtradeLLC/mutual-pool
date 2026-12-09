@@ -38,7 +38,8 @@ interface CreatePodModalProps {
   // balance cannot cover the first deposit. The form is saved as a draft first.
   onOpenAddFunds?: (amountUsd: number) => void;
   // Bank payments: pods are free to create; weekly debits start when full.
-  // mode 'DIRECT': members pay each other (src/server/directPay.ts); invite-only, nothing charged.
+  // mode 'DIRECT': members pay each other (src/server/directPay.ts); invite-only. Nothing is charged
+  // to create: the 5% safety-net fee is billed weekly once the pod runs (src/server/safetyNet.ts).
   bankPayments?: { enabled: boolean; ready: boolean; mode?: 'DIRECT' };
   onOpenPaymentSetup?: () => void;
   // "Start a new round" of a completed pod: fields are prefilled and the server
@@ -126,6 +127,10 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
   const hasSufficientBalance = treasuryBalance + 1e-9 >= totalChargedAmount;
   const bankMode = Boolean(bankPayments?.enabled);
   const directMode = bankPayments?.mode === 'DIRECT';
+  // Direct Pay: the 5% safety-net fee on each payment, billed weekly; (members - 1) payments in all.
+  const safetyNetPayments = Math.max(1, Math.min(Number(sizeTier) || 2, 20) - 1);
+  const safetyNetWeekly = Math.round((Number(depositTier) || 0) * 0.05 * 100) / 100;
+  const safetyNetTotal = Math.round(safetyNetWeekly * safetyNetPayments * 100) / 100;
   const shortfall = Math.max(0, Math.round((totalChargedAmount - treasuryBalance) * 100) / 100);
 
   // Contacts are held locally until the pod exists; the server validates them
@@ -307,6 +312,9 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
           return;
         } else if (data.error === 'DEBIT_MANDATE_REQUIRED') {
           onDebitMandateRequired?.(message);
+        } else if (data.error === 'FEE_METHOD_REQUIRED') {
+          // Direct Pay: add (or fix) the card or bank MutualPool's fees go on.
+          onOpenPaymentSetup?.();
         } else if (res.status === 402 || data.error === 'INSUFFICIENT_FUNDS') {
           // The server's balance is lower than the one shown: top up the difference.
           requestAddFunds(Number(data.requiredUsd) || totalChargedAmount);
@@ -884,6 +892,18 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
                   </div>
                 </div>
 
+                {directMode && <div className="flex items-center justify-between text-xs">
+                  <div>
+                    <span className="text-[#005FB8] font-bold block">Safety-net fee, billed weekly</span>
+                    <span className="text-[11px] text-gray-500">5% of each payment you make (${safetyNetTotal.toFixed(2)} over your {safetyNetPayments} payments). Pays the recipient if anyone misses a week. Nothing is charged now</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-sm font-bold text-[#005FB8] font-mono">
+                      ${safetyNetWeekly.toFixed(2)}/wk
+                    </span>
+                  </div>
+                </div>}
+
                 {!directMode && <div className="flex items-center justify-between text-xs">
                   <div>
                     <span className="text-[#005FB8] font-bold block">{bankMode ? '5% reserve fee' : t('createPod.platformFeeLabel')}</span>
@@ -931,7 +951,7 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
                 <Wallet className={`w-4 h-4 shrink-0 mt-0.5 ${bankPayments?.ready ? 'text-emerald-600' : 'text-amber-600'}`} />
                 <span>
                   {directMode
-                    ? "Free to create: MutualPool never charges or holds your pod's money. Before the pod starts, every member adds how they get paid (Cash App, Venmo, PayPal or Zelle)."
+                    ? `Free to create: MutualPool never charges or holds your pod's money. Once the pod runs, MutualPool's fees (the 5% safety-net fee each week, and 10% of your payout) are billed to the card or bank you add for fees. Before the pod starts, every member adds how they get paid (Cash App, Venmo, PayPal or Zelle).`
                     : bankPayments?.ready
                     ? `Free to create: nothing is charged now. Once your pod is full, $${totalChargedAmount.toFixed(2)} ($${baseDepositAmount.toFixed(2)} + $${platformFee.toFixed(2)} reserve fee) is debited from your bank each Thursday, except in your payout week.`
                     : 'Set up bank payments (verify your details and link your bank) to create a pod. Nothing is charged until the pod is full.'}

@@ -37,7 +37,7 @@ export function directPayEnabled(): boolean {
 }
 export const isDirectPod = (pod?: Pod | null): boolean => Boolean(pod && pod.paymentRail === 'DIRECT');
 /** The Pod Agreement members sign for Direct Pay pods (src/components/PodAgreementModal.tsx). */
-export const DIRECT_PAY_AGREEMENT_VERSION = 'direct-pay-v1-2026-12';
+export const DIRECT_PAY_AGREEMENT_VERSION = 'direct-pay-v2-2026-12';
 
 export const DIRECT_PAY_TIMEZONE = env.DIRECT_PAY_TIMEZONE || 'America/New_York';
 /** Time after the deadline before a member who never paid is removed (decided: 48h). */
@@ -344,6 +344,80 @@ export function openWeek(pod: Pod, now: Date = new Date()): DirectPayment[] {
 }
 
 /**
+ * Opens one payment for a member who is no longer in the rotation but still
+ * owes this week (a member removed after their payout, in a safety-net pod:
+ * src/server/safetyNet.ts covers it at once). No reminders are sent.
+ */
+export function addPaymentFor(pod: Pod, week: number, payer: { userId: string; displayName: string }, now: Date = new Date()): DirectPayment | null {
+  const rec = weekRecipient(pod, week);
+  if (!rec || rec.userId === payer.userId) return null;
+  if (podPayments(pod.id, week).some(p => p.payerUserId === payer.userId)) return null;
+  const nowIso = now.toISOString();
+  const p: DirectPayment = {
+    id: newId(),
+    podId: pod.id,
+    podName: pod.name,
+    cycleWeek: week,
+    payerUserId: payer.userId,
+    payerName: payer.displayName,
+    recipientUserId: rec.userId,
+    recipientName: rec.displayName,
+    amountUsd: Number(pod.depositTier) || 0,
+    currency: 'USD',
+    reference: paymentReference(pod.id, week, payer.userId),
+    status: 'DUE',
+    dueAt: pod.directWeek?.dueAt || directPayDueAt(now).toISOString(),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    reminders: [],
+    nudges: [],
+  };
+  payments.push(p);
+  return p;
+}
+
+/**
+ * A member who filled an open seat (src/server/podVacancy.ts) pays a week's
+ * recipient the payment the removed member would have made. Past weeks are
+ * marked catch-up. Idempotent per pod, week and payer.
+ */
+export function addCatchUpPayment(pod: Pod, week: number, recipient: { userId: string; displayName: string }, payer: { userId: string; displayName: string }, dueAt: Date, now: Date = new Date()): DirectPayment | null {
+  if (recipient.userId === payer.userId) return null;
+  if (podPayments(pod.id, week).some(p => p.payerUserId === payer.userId)) return null;
+  const nowIso = now.toISOString();
+  const p: DirectPayment = {
+    id: newId(),
+    podId: pod.id,
+    podName: pod.name,
+    cycleWeek: week,
+    payerUserId: payer.userId,
+    payerName: payer.displayName,
+    recipientUserId: recipient.userId,
+    recipientName: recipient.displayName,
+    amountUsd: Number(pod.depositTier) || 0,
+    currency: 'USD',
+    reference: paymentReference(pod.id, week, payer.userId),
+    status: 'DUE',
+    dueAt: dueAt.toISOString(),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    reminders: [],
+    nudges: [],
+    ...(week < (pod.currentCycleWeek || 1) ? { catchUp: true } : {}),
+  };
+  payments.push(p);
+  return p;
+}
+
+/** Who received in a week: from that week's payments, else the rotation slot. */
+export function recipientOfWeek(pod: Pod, week: number): PodMembership | undefined {
+  const fromPayments = payments.find(p => p.podId === pod.id && p.cycleWeek === week && !p.catchUp)?.recipientUserId;
+  return (fromPayments && pod.members.find(m => m && m.userId === fromPayments)) || weekRecipient(pod, week);
+}
+
+const COVERED_MESSAGE = 'This payment was missed and MutualPool\'s safety net paid the recipient instead. It\'s now owed to MutualPool, not the recipient.';
+
+/**
  * A member was removed from the pod. If they were this week's recipient, the
  * payments not yet sent to them go to the member who now holds this week's
  * slot (the rotation moved up). Payments already sent to them stay as they are.
@@ -401,7 +475,8 @@ export function closeWeek(pod: Pod, now: Date = new Date()): boolean {
   const nowIso = now.toISOString();
   const missedNames: string[] = [];
   for (const p of weekPayments) {
-    if (p.status !== 'DUE' || p.late) continue;
+    // A payment with its own later deadline (a newcomer's first payment) is checked at that deadline.
+    if (p.status !== 'DUE' || p.late || new Date(p.dueAt).getTime() > now.getTime()) continue;
     p.late = true;
     p.lateAt = nowIso;
     p.updatedAt = nowIso;
@@ -469,6 +544,22 @@ export function directPayTick(now: Date = new Date()): { weeksClosed: number; re
     if (pod && isDirectPod(pod) && pod.status === 'ACTIVE' && pod.directWeek && closeWeek(pod, now)) weeksClosed += 1;
   }
   const t = now.getTime();
+  let lateAfterClose = 0;
+  // Payments due after their week closed (a newcomer's catch-up payments): missed at their own deadline.
+  for (const p of payments) {
+    if (p.status !== 'DUE' || p.late || t < new Date(p.dueAt).getTime()) continue;
+    const pod = podById(p.podId);
+    if (!pod || pod.status !== 'ACTIVE' || pod.directWeek?.cycleWeek === p.cycleWeek) continue;
+    const member = pod.members.find(m => m && m.userId === p.payerUserId);
+    if (!member) continue;
+    p.late = true;
+    p.lateAt = now.toISOString();
+    p.updatedAt = p.lateAt;
+    member.delinquencyStatus = 'GRACE_PERIOD';
+    p.defaultId = d.recordMissed(pod, member, p) || undefined;
+    d.chat(pod, `${p.payerName}'s week ${p.cycleWeek} catch-up payment to ${p.recipientName} wasn't marked paid by its deadline.`, { kind: 'direct_pay_catch_up_late', cycleWeek: p.cycleWeek });
+    lateAfterClose += 1;
+  }
   for (const p of payments) {
     const pod = podById(p.podId);
     const due = new Date(p.dueAt).getTime();
@@ -507,7 +598,7 @@ export function directPayTick(now: Date = new Date()): { weeksClosed: number; re
       }
     }
   }
-  if (weeksClosed || reminders || escalated) d.persist();
+  if (weeksClosed || reminders || escalated || lateAfterClose) d.persist();
   return { weeksClosed, reminders, escalated };
 }
 
@@ -538,6 +629,7 @@ export function markSent(id: string, user: User, input: { method?: unknown; note
   const d = need();
   const { p, pod } = load(id);
   if (p.payerUserId !== user.id) throw new DirectPayError(403, 'NOT_PAYER', 'Only the member making this payment can mark it paid.');
+  if (p.status === 'COVERED') throw new DirectPayError(409, 'COVERED_BY_SAFETY_NET', COVERED_MESSAGE);
   if (p.status === 'CONFIRMED') throw new DirectPayError(409, 'ALREADY_CONFIRMED', 'This payment is already confirmed.');
   if (p.status === 'SENT') throw new DirectPayError(409, 'ALREADY_SENT', `You already marked this paid. Waiting for ${p.recipientName} to confirm.`);
   const method = input.method as PayoutMethodType;
@@ -586,6 +678,7 @@ export function confirmReceived(id: string, user: User, now: Date = new Date()):
   const { p, pod } = load(id);
   if (p.recipientUserId !== user.id) throw new DirectPayError(403, 'NOT_RECIPIENT', 'Only the member receiving this payment can confirm it.');
   if (p.status === 'CONFIRMED') return p;
+  if (p.status === 'COVERED') throw new DirectPayError(409, 'COVERED_BY_SAFETY_NET', 'The safety net already paid you for this payment, so it can\'t be confirmed as received from the member. If they paid you anyway, tell MutualPool support.');
   confirm(p, pod, 'RECIPIENT', now);
   d.notify(p.payerUserId, pod, 'DEPOSIT_CONFIRMED', `${p.recipientName} confirmed your payment`,
     `${p.recipientName} received your ${money(p.amountUsd)} for week ${p.cycleWeek} in "${p.podName}". Thank you for keeping your commitment.`, { paymentId: p.id });
@@ -609,6 +702,7 @@ export function reportNotReceived(id: string, user: User, input: { note?: unknow
   const { p, pod } = load(id);
   if (p.recipientUserId !== user.id) throw new DirectPayError(403, 'NOT_RECIPIENT', 'Only the member receiving this payment can report it.');
   if (p.status === 'CONFIRMED') throw new DirectPayError(409, 'ALREADY_CONFIRMED', 'You already confirmed this payment.');
+  if (p.status === 'COVERED') throw new DirectPayError(409, 'COVERED_BY_SAFETY_NET', 'The safety net already paid you for this payment.');
   if (p.status !== 'SENT') throw new DirectPayError(409, 'NOT_SENT', `${p.payerName} hasn't marked this payment as sent yet.`);
   const note = typeof input.note === 'string' ? input.note.trim().slice(0, 300) : '';
   p.status = 'DISPUTED';
@@ -655,6 +749,7 @@ export function resolvePayment(id: string, admin: User, input: { outcome?: unkno
   const outcome = input.outcome === 'PAID' || input.outcome === 'NOT_PAID' ? input.outcome : null;
   if (!outcome) throw new DirectPayError(400, 'INVALID_OUTCOME', 'outcome must be PAID or NOT_PAID.');
   if (p.status === 'CONFIRMED') throw new DirectPayError(409, 'ALREADY_CONFIRMED', 'This payment is already confirmed.');
+  if (p.status === 'COVERED') throw new DirectPayError(409, 'COVERED_BY_SAFETY_NET', 'The safety net already paid the recipient for this payment.');
   const note = typeof input.note === 'string' ? input.note.trim().slice(0, 300) : '';
   p.resolution = { outcome, at: now.toISOString(), byUserId: admin.id, byName: admin.displayName, ...(note ? { note } : {}) };
   if (outcome === 'PAID') {
@@ -689,7 +784,7 @@ export function resolvePayment(id: string, admin: User, input: { outcome?: unkno
 
 /** Payments waiting on an admin: disputed, or marked paid and unconfirmed too long. */
 export function reviewQueue(): DirectPayment[] {
-  return payments.filter(p => p.status !== 'CONFIRMED' && p.status !== 'DUE' && p.escalatedAt)
+  return payments.filter(p => p.status !== 'CONFIRMED' && p.status !== 'DUE' && p.status !== 'COVERED' && p.escalatedAt)
     .sort((a, b) => (a.escalatedAt || '').localeCompare(b.escalatedAt || ''));
 }
 
@@ -749,7 +844,9 @@ export function podView(pod: Pod, viewer: User, isAdmin: boolean, now: Date = ne
     sentAt: p.sentAt || null,
     confirmedAt: p.confirmedAt || null,
     sentMethod: p.sentMethod || null,
-    inReview: Boolean(p.escalatedAt) && p.status !== 'CONFIRMED',
+    inReview: Boolean(p.escalatedAt) && p.status !== 'CONFIRMED' && p.status !== 'COVERED',
+    coveredBySafetyNet: p.status === 'COVERED',
+    catchUp: Boolean(p.catchUp),
     canNudge: isMember && p.payerUserId !== viewer.id && p.status === 'DUE'
       && !(p.nudges || []).some(n => n.byUserId === viewer.id && now.getTime() - new Date(n.at).getTime() < NUDGE_COOLDOWN_MS),
     // Private to the payer, the recipient and admins.
@@ -757,7 +854,7 @@ export function podView(pod: Pod, viewer: User, isAdmin: boolean, now: Date = ne
   });
 
   const myPayments = all
-    .filter(p => p.payerUserId === viewer.id && p.status !== 'CONFIRMED')
+    .filter(p => p.payerUserId === viewer.id && p.status !== 'CONFIRMED' && p.status !== 'COVERED')
     .sort((a, b) => a.cycleWeek - b.cycleWeek)
     .map(p => {
       const note = paymentNote(p);
@@ -777,6 +874,7 @@ export function podView(pod: Pod, viewer: User, isAdmin: boolean, now: Date = ne
     recipientName: list[0]?.recipientName || '',
     expected: list.length,
     confirmed: list.filter(p => p.status === 'CONFIRMED').length,
+    covered: list.filter(p => p.status === 'COVERED').length,
     late: list.filter(p => p.late).length,
   }));
 
@@ -796,7 +894,9 @@ export function podView(pod: Pod, viewer: User, isAdmin: boolean, now: Date = ne
       amountUsd: Number(pod.depositTier) || 0,
       recipient: rec ? { userId: rec.userId, displayName: rec.displayName, avatarUrl: rec.avatarUrl || '' } : null,
       expectedCount: weekPayments.length,
-      sentCount: weekPayments.filter(p => p.status !== 'DUE').length,
+      sentCount: weekPayments.filter(p => p.status !== 'DUE' && p.status !== 'COVERED').length,
+      coveredCount: weekPayments.filter(p => p.status === 'COVERED').length,
+      coveredUsd: round2(weekPayments.filter(p => p.status === 'COVERED').reduce((s, p) => s + p.amountUsd, 0)),
       confirmedCount: weekPayments.filter(p => p.status === 'CONFIRMED').length,
       expectedUsd: round2(weekPayments.reduce((s, p) => s + p.amountUsd, 0)),
       confirmedUsd: round2(weekPayments.filter(p => p.status === 'CONFIRMED').reduce((s, p) => s + p.amountUsd, 0)),

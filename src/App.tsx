@@ -270,6 +270,8 @@ export default function App() {
   const [selectedPodDetail, setSelectedPodDetail] = useState<Pod | null>(null);
   const [selectedPodDetailTab, setSelectedPodDetailTab] = useState<PodDetailTab>('rotation');
   const [agreementPod, setAgreementPod] = useState<Pod | null>(null);
+  // Taking an open seat in a running Direct Pay pod: the agreement is signed as part of joining.
+  const [seatJoin, setSeatJoin] = useState<{ podId: string; inviteCode?: string } | null>(null);
   const [repayingHardship, setRepayingHardship] = useState(false);
   const [openSubmitPerkDirectly, setOpenSubmitPerkDirectly] = useState(false);
   const [advertiserInitialTab, setAdvertiserInitialTab] = useState<'metrics' | 'media-kit'>('media-kit');
@@ -1123,7 +1125,9 @@ export default function App() {
   // Explore pods: forming pods that the current user is not yet a member of
   const explorePods = useMemo(() => {
     return allPods.filter(p => {
-      if (!p || isDemoPod(p) || p.status !== 'FORMING') return false;
+      if (!p || isDemoPod(p)) return false;
+      const openSeat = p.status === 'ACTIVE' && p.paymentRail === 'DIRECT' && (p.directPayVacancies || []).some(v => v.status === 'PUBLIC');
+      if (p.status !== 'FORMING' && !openSeat) return false;
       const isMyPod = myPods.some(mp => mp.id === p.id);
       return !isMyPod;
     });
@@ -1185,6 +1189,46 @@ export default function App() {
     if (joiningPodIdsRef.current.has(pod.id)) return;
     trackStep('join_pod_started');
 
+    // A running Direct Pay pod with an open seat (a member was removed before
+    // their payout): the newcomer is paid just before the creator and pays a
+    // catch-up to anyone who was short a payment. Show that, then the agreement.
+    if (pod.status === 'ACTIVE' && pod.paymentRail === 'DIRECT') {
+      const seat = (pod.directPayVacancies || []).find(v => v.status === 'INVITE' || v.status === 'PUBLIC');
+      if (!seat) {
+        toast.info('This pod is no longer taking new members.', { title: 'No open seat' });
+        return;
+      }
+      const emailLower = (currentUser.email || '').toLowerCase();
+      const invited = pod.invitedContacts?.some(ic => ic && ((ic.emailOrPhone || '').toLowerCase() === emailLower || ic.memberUserId === currentUser.id));
+      if (seat.status === 'INVITE' && !inviteCode && !invited) {
+        setInviteCodeTargetPod(pod);
+        setInviteCodeInput('');
+        setInviteCodeError(null);
+        return;
+      }
+      try {
+        const res = await fetch(`/api/pods/${pod.id}/direct-pay/seat`, { headers: { Accept: 'application/json' } });
+        const terms: any = await readJson(res);
+        if (!res.ok) {
+          toast.warning(terms.message || 'This seat is no longer open.', { title: 'Seat not available' });
+          return;
+        }
+        const usd = (n: number) => `$${Number(n || 0).toFixed(2)}`;
+        const catchUps: Array<{ cycleWeek: number; recipientName: string }> = terms.catchUps || [];
+        const first = catchUps.length
+          ? `First, send ${catchUps.length} catch-up payment${catchUps.length === 1 ? '' : 's'} of ${usd(terms.weeklyUsd)} (${catchUps.map(c => `week ${c.cycleWeek} to ${c.recipientName}`).join(', ')}) by ${terms.catchUpDueLabel}: the payment${catchUps.length === 1 ? '' : 's'} they were short.\n`
+          : '';
+        const ok = window.confirm(`Take the open seat in "${pod.name}"?\n\nYour payout week: week ${terms.payoutWeek}${terms.beforeCreator ? `, just before ${terms.creatorName}, the creator, who goes last` : ', the last one'}. Every member sends you ${usd(terms.weeklyUsd)}: ${usd(terms.receiveUsd)} in all, less MutualPool's 10% platform fee.\n\n${first}Then you send ${usd(terms.weeklyUsd)} to each week's recipient (${terms.laterPayments} more week${terms.laterPayments === 1 ? '' : 's'}), plus the 5% safety-net fee (${usd(terms.weeklyFeeUsd)} a payment), billed weekly.\n\nNext: sign the Pod Agreement.`);
+        if (!ok) return;
+        setInviteCodeTargetPod(null);
+        setSeatJoin({ podId: pod.id, inviteCode });
+        setAgreementPod(pod);
+      } catch {
+        toast.error('Network error. Please try again.', { title: 'Could not load the seat' });
+      }
+      return;
+    }
+
     // Check if Trusted Circle and user is not already invited and no inviteCode was passed
     if (pod.podType === 'TRUSTED_CIRCLE' && pod.createdBy !== currentUser.id && !inviteCode) {
       const userEmailLower = (currentUser.email || '').toLowerCase();
@@ -1225,6 +1269,13 @@ export default function App() {
         }
         if (data.error === 'KYC_REQUIRED' || (data.message && data.message.includes('KYC'))) {
           setShowKycModal(true);
+          return;
+        }
+        // Direct Pay: no card or bank for fees yet.
+        if (data.error === 'FEE_METHOD_REQUIRED') {
+          setInviteCodeTargetPod(null);
+          toast.warning(data.message, { title: 'Add a card or bank first' });
+          setShowPayoutMethodsModal(true);
           return;
         }
         if (data.error === 'INSUFFICIENT_FUNDS' || res.status === 402) {
@@ -2620,9 +2671,12 @@ export default function App() {
           <PodAgreementModal
             pod={agreementPod}
             user={currentUser}
-            onClose={() => setAgreementPod(null)}
+            seat={seatJoin && seatJoin.podId === agreementPod.id ? { inviteCode: seatJoin.inviteCode } : undefined}
+            onClose={() => { setAgreementPod(null); setSeatJoin(null); }}
             onSigned={(updatedPod) => {
+              if (seatJoin) toast.success(`You took the open seat in "${agreementPod.name}". Your payments are on the pod page.`, { title: 'Welcome to the pod' });
               setAgreementPod(null);
+              setSeatJoin(null);
               if (updatedPod && updatedPod.id) {
                 setAllPods(prev => prev.map(p => p.id === updatedPod.id ? mergePodObjects(p, updatedPod) : p));
                 if (selectedPodDetail && selectedPodDetail.id === updatedPod.id) {

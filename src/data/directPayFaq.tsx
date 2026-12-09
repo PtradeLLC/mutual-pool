@@ -154,43 +154,46 @@ const ENTRIES: Entry[] = [
     category: 'DEPOSITS_PAYOUTS',
     en: {
       q: "What are MutualPool's fees, and how are they charged?",
-      tags: ['fees', 'cost', 'charge', '5%', '10%', 'card', 'bank', 'stripe', 'billing', 'friday'],
+      tags: ['fees', 'cost', 'charge', '5%', '10%', 'safety net', 'platform fee', 'card', 'bank', 'stripe', 'billing'],
       a: (
         <div className={box}>
-          <p>Two fees, and nothing is ever taken out of the money members send each other:</p>
+          <p>Two fees, billed through Stripe to the card or bank you add for fees in <strong>How you pay and get paid</strong>, on MutualPool&apos;s Friday fee bill:</p>
           <ul className="list-disc list-inside space-y-1 text-[11px] pl-1">
-            <li><strong>{p5}</strong> of each payment you make ($1 on a $20 payment).</li>
-            <li><strong>{p10}</strong> of each payment you receive ($18 on a $180 week).</li>
+            <li><strong>{p5} safety-net fee</strong> on each payment you make, billed on the Friday right after that week&apos;s Thursday deadline, so you&apos;re only billed for a week you were covered, never in advance. It&apos;s billed every week you make a payment, before and after your payout week alike. If you miss a payment, you still owe that week&apos;s {p5}. It funds the safety net that pays the recipient when a member misses a payment. Nothing is charged to create or join a pod. It&apos;s non-refundable.</li>
+            <li><strong>{p10} platform fee</strong> on the payments you confirm in your payout week, billed the Friday after.</li>
           </ul>
-          <p>They&apos;re owed only once a payment is confirmed, and charged through Stripe to a card or bank you add for fees, usually on Fridays. Small card amounts are grouped into one charge. Creating and joining pods is free; no membership fee, no interest.</p>
+          <p>Example: 6 members, $10 a week, and you&apos;re paid in week 3. Every week you make a $10 payment (weeks 1, 2, 4, 5 and 6), you&apos;re billed a $0.50 safety-net fee the following Friday: five payments, $2.50 in total. In week 3 you pick up $50, and the Friday after your payout week you&apos;re billed the $5 platform fee. Every member pays $2.50 in safety-net fees in total, whatever their turn.</p>
+          <p>Card amounts under $10 may be combined for up to 4 weeks. No membership fee, no interest.</p>
         </div>
       ),
     },
     es: {
       q: '¿Cuáles son las tarifas de MutualPool y cómo se cobran?',
-      tags: ['tarifas', 'costo', 'cobro', '5%', '10%', 'tarjeta', 'banco', 'stripe', 'viernes'],
+      tags: ['tarifas', 'costo', 'cobro', '5%', '10%', 'red de seguridad', 'tarifa de plataforma', 'tarjeta', 'banco', 'stripe'],
       a: (
         <div className={box}>
-          <p>Dos tarifas, y nunca se toma nada del dinero que los miembros se envían:</p>
+          <p>Dos tarifas, cobradas por Stripe a la tarjeta o banco que añades para las tarifas en <strong>Cómo pagas y cobras</strong>, en la factura de tarifas de MutualPool de los viernes:</p>
           <ul className="list-disc list-inside space-y-1 text-[11px] pl-1">
-            <li><strong>{p5}</strong> de cada pago que haces ($1 en un pago de $20).</li>
-            <li><strong>{p10}</strong> de cada pago que recibes ($18 en una semana de $180).</li>
+            <li><strong>Tarifa de red de seguridad del {p5}</strong> sobre cada pago que haces, cobrada el viernes justo después del plazo del jueves de esa semana, así que solo se te cobra por una semana en la que estuviste cubierto, nunca por adelantado. Se cobra cada semana en que haces un pago, antes y después de tu semana de cobro por igual. Si no haces un pago, igual debes el {p5} de esa semana. Financia la red de seguridad que le paga a quien recibe cuando un miembro no paga. No se cobra nada por crear un grupo o unirte a uno. No es reembolsable.</li>
+            <li><strong>Tarifa de plataforma del {p10}</strong> sobre los pagos que confirmas en tu semana de cobro, cobrada el viernes siguiente.</li>
           </ul>
-          <p>Solo se deben cuando el pago está confirmado, y se cobran por Stripe a una tarjeta o banco que añades para las tarifas, normalmente los viernes. Los montos pequeños con tarjeta se agrupan. Crear y unirse a grupos es gratis; sin membresía ni intereses.</p>
+          <p>Ejemplo: 6 miembros, $10 a la semana, y cobras en la semana 3. Cada semana en que haces un pago de $10 (semanas 1, 2, 4, 5 y 6), se te cobra $0.50 de tarifa de red de seguridad el viernes siguiente: cinco pagos, $2.50 en total. En la semana 3 recibes $50, y el viernes después de tu semana de cobro se te cobra la tarifa de plataforma de $5. Cada miembro paga $2.50 en total de tarifa de red de seguridad, sin importar su turno.</p>
+          <p>Los montos con tarjeta menores de $10 pueden juntarse hasta por 4 semanas. Sin membresía ni intereses.</p>
         </div>
       ),
     },
     fr: {
       q: 'Quels sont les frais de MutualPool et comment sont-ils facturés ?',
-      tags: ['frais', 'coût', 'facturation', '5%', '10%', 'carte', 'banque', 'stripe', 'vendredi'],
+      tags: ['frais', 'coût', 'facturation', '5%', '10%', 'filet de sécurité', 'frais de plateforme', 'carte', 'banque', 'stripe'],
       a: (
         <div className={box}>
-          <p>Deux frais, et rien n&apos;est jamais prélevé sur l&apos;argent que les membres s&apos;envoient :</p>
+          <p>Deux frais, facturés via Stripe sur la carte ou le compte que vous ajoutez pour les frais dans <strong>Comment payer et être payé</strong>, sur la facture de frais MutualPool du vendredi :</p>
           <ul className="list-disc list-inside space-y-1 text-[11px] pl-1">
-            <li><strong>{p5}</strong> de chaque paiement que vous faites (1 $ sur 20 $).</li>
-            <li><strong>{p10}</strong> de chaque paiement que vous recevez (18 $ sur une semaine de 180 $).</li>
+            <li><strong>Frais de filet de sécurité de {p5}</strong> sur chaque paiement que vous faites, facturés le vendredi juste après l&apos;échéance du jeudi de cette semaine-là : vous n&apos;êtes facturé que pour une semaine où vous étiez couvert, jamais à l&apos;avance. Ils sont facturés chaque semaine où vous faites un paiement, avant comme après votre semaine de versement. Si vous manquez un paiement, vous devez quand même les {p5} de cette semaine-là. Ils financent le filet de sécurité qui paie la personne qui reçoit quand un membre ne paie pas. Rien n&apos;est facturé pour créer ou rejoindre un groupe. Ils ne sont pas remboursables.</li>
+            <li><strong>Frais de plateforme de {p10}</strong> sur les paiements que vous confirmez pendant votre semaine de versement, facturés le vendredi suivant.</li>
           </ul>
-          <p>Ils ne sont dus qu&apos;une fois le paiement confirmé, et facturés via Stripe sur une carte ou un compte que vous ajoutez, en général le vendredi. Les petits montants par carte sont regroupés. Créer et rejoindre un groupe est gratuit ; pas d&apos;abonnement ni d&apos;intérêts.</p>
+          <p>Exemple : 6 membres, 10 $ par semaine, et vous êtes payé la semaine 3. Chaque semaine où vous faites un paiement de 10 $ (semaines 1, 2, 4, 5 et 6), 0,50 $ de frais de filet de sécurité vous sont facturés le vendredi suivant : cinq paiements, 2,50 $ au total. La semaine 3, vous recevez 50 $, et le vendredi après votre semaine de versement, les 5 $ de frais de plateforme vous sont facturés. Chaque membre paie 2,50 $ de frais de filet de sécurité au total, quel que soit son tour.</p>
+          <p>Avec une carte, les montants de moins de 10 $ peuvent être regroupés sur 4 semaines maximum. Pas d&apos;abonnement ni d&apos;intérêts.</p>
         </div>
       ),
     },
@@ -200,31 +203,89 @@ const ENTRIES: Entry[] = [
     category: 'AI_CUSTODIAN_ESCROW',
     en: {
       q: "What happens if someone doesn't pay?",
-      tags: ['missed', 'late', 'default', 'removed', 'restricted', 'grace', 'not paid', 'hardship'],
+      tags: ['missed', 'late', 'default', 'removed', 'restricted', 'grace', 'not paid', 'hardship', 'safety net', 'shortfall'],
       a: (
         <div className={box}>
-          <p>If a payment isn&apos;t marked paid by the end of Thursday, it&apos;s <strong>late</strong> and the whole pod is told. If it&apos;s still unpaid <strong>48 hours</strong> later, that member is removed from the pod and their account is restricted until they pay the member they owe and it&apos;s confirmed.</p>
-          <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950 font-medium">MutualPool doesn&apos;t cover missed payments or collect them from anyone&apos;s bank: the recipient receives what members actually send. That&apos;s why pods are invite-only for now: start one with people you trust. Hardship advances are paused; you can still ask a member to swap payout weeks.</div>
+          <p>If a payment isn&apos;t marked paid by the end of Thursday, it&apos;s <strong>late</strong> and the whole pod is told. If it&apos;s still unpaid <strong>48 hours</strong> later, it&apos;s <strong>missed</strong> and that member is removed from the pod.</p>
+          <div className={note}><strong>The safety net pays the recipient.</strong> MutualPool automatically pays the recipient the missed amount (less the {p10} platform fee). The first time, the recipient is asked to set up a Stripe payout account to receive it. If the member who missed had already been paid, the safety net also covers the payments they would have made to later recipients.</div>
+          <p>The member who missed owes it all to MutualPool, not to the recipient, and their account stays restricted until they repay. If they hadn&apos;t been paid yet, their seat may be filled by a new member (see the next question). Hardship advances are paused; you can still ask a member to swap payout weeks.</p>
         </div>
       ),
     },
     es: {
       q: '¿Qué pasa si alguien no paga?',
-      tags: ['no pago', 'tarde', 'atraso', 'retirado', 'restringido', 'gracia', 'dificultad'],
+      tags: ['no pago', 'tarde', 'atraso', 'retirado', 'restringido', 'gracia', 'dificultad', 'red de seguridad'],
       a: (
         <div className={box}>
-          <p>Si un pago no se marca como pagado al final del jueves, está <strong>atrasado</strong> y todo el grupo se entera. Si sigue sin pagarse <strong>48 horas</strong> después, ese miembro sale del grupo y su cuenta queda restringida hasta que pague a quien le debe y se confirme.</p>
-          <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950 font-medium">MutualPool no cubre pagos no realizados ni los cobra del banco de nadie: quien recibe obtiene lo que los miembros envían. Por eso, por ahora los grupos son solo por invitación: crea uno con personas de confianza. Los adelantos por dificultad están pausados; aún puedes pedir intercambiar semanas de cobro.</div>
+          <p>Si un pago no se marca como pagado al final del jueves, está <strong>atrasado</strong> y todo el grupo se entera. Si sigue sin pagarse <strong>48 horas</strong> después, es un <strong>pago no realizado</strong> y ese miembro sale del grupo.</p>
+          <div className={note}><strong>La red de seguridad le paga a quien recibe.</strong> MutualPool le paga automáticamente el monto que faltó (menos la tarifa de plataforma del {p10}). La primera vez, se le pide crear una cuenta de cobro en Stripe para recibirlo. Si el miembro que no pagó ya había cobrado, la red de seguridad también cubre los pagos que debía hacer a quienes reciben después.</div>
+          <p>El miembro que no pagó le debe todo a MutualPool, no a quien recibe, y su cuenta queda restringida hasta que lo pague. Si aún no había cobrado, su lugar puede ocuparlo un nuevo miembro (mira la siguiente pregunta). Los adelantos por dificultad están pausados; aún puedes pedir intercambiar semanas de cobro.</p>
         </div>
       ),
     },
     fr: {
       q: "Que se passe-t-il si quelqu'un ne paie pas ?",
-      tags: ['impayé', 'retard', 'défaut', 'exclu', 'restreint', 'délai', 'difficulté'],
+      tags: ['impayé', 'retard', 'défaut', 'exclu', 'restreint', 'délai', 'difficulté', 'filet de sécurité'],
       a: (
         <div className={box}>
-          <p>Si un paiement n&apos;est pas marqué payé jeudi soir, il est <strong>en retard</strong> et tout le groupe est prévenu. S&apos;il reste impayé <strong>48 heures</strong> plus tard, le membre est retiré du groupe et son compte est restreint jusqu&apos;à ce qu&apos;il paie la personne concernée et que ce soit confirmé.</p>
-          <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950 font-medium">MutualPool ne couvre pas les impayés et ne les prélève sur le compte de personne : la personne qui reçoit obtient ce que les membres envoient. C&apos;est pourquoi les groupes sont sur invitation pour l&apos;instant : créez-en un avec des personnes de confiance. Les avances pour difficulté sont suspendues ; vous pouvez toujours demander un échange de semaine.</div>
+          <p>Si un paiement n&apos;est pas marqué payé jeudi soir, il est <strong>en retard</strong> et tout le groupe est prévenu. S&apos;il reste impayé <strong>48 heures</strong> plus tard, il est <strong>manqué</strong> et le membre est retiré du groupe.</p>
+          <div className={note}><strong>Le filet de sécurité paie la personne qui reçoit.</strong> MutualPool lui verse automatiquement le montant manquant (moins les frais de plateforme de {p10}). La première fois, elle doit créer un compte de versement Stripe pour le recevoir. Si le membre défaillant avait déjà été payé, le filet de sécurité couvre aussi les paiements qu&apos;il devait aux bénéficiaires suivants.</div>
+          <p>Le membre défaillant doit le tout à MutualPool, pas à la personne qui reçoit, et son compte reste restreint jusqu&apos;au remboursement. S&apos;il n&apos;avait pas encore été payé, sa place peut être reprise par un nouveau membre (voir la question suivante). Les avances pour difficulté sont suspendues ; vous pouvez toujours demander un échange de semaine.</p>
+        </div>
+      ),
+    },
+  },
+  {
+    id: 'faq_dp_seat',
+    category: 'AI_CUSTODIAN_ESCROW',
+    en: {
+      q: "What happens to a removed member's seat?",
+      tags: ['seat', 'replacement', 'removed', 'open seat', 'vacancy', 'new member', 'catch-up', 'payout week', 'near the end', 'missed'],
+      a: (
+        <div className={box}>
+          <p>If a member is removed for a missed payment <strong>before they were paid out</strong>, and at least 2 weeks are left after the current one, their seat can be filled. The creator is told first and decides to:</p>
+          <ul className="list-disc list-inside space-y-1 text-[11px] pl-1">
+            <li>invite a replacement,</li>
+            <li>list the pod publicly, so any verified MutualPool member can take the seat, or</li>
+            <li>continue with one member fewer.</li>
+          </ul>
+          <p>If the creator doesn&apos;t decide within 48 hours, the seat is listed publicly automatically. If the creator is no longer in the pod, any member can decide.</p>
+          <div className={note}>The new member gets the <strong>payout week just before the creator&apos;s</strong>, and the creator&apos;s payout week moves back one week, so the creator is still paid last. If the creator is no longer in the pod, the new member gets the last payout week. The new member signs the Pod Agreement. They make a <strong>catch-up payment</strong> to each recipient who was short a payment since the removal (due at least 72 hours after joining), then pay every week like everyone else.</div>
+          <p>A member removed after their payout leaves no seat: the safety net covers their remaining weeks.</p>
+        </div>
+      ),
+    },
+    es: {
+      q: '¿Qué pasa con el lugar de un miembro que sale del grupo?',
+      tags: ['lugar', 'reemplazo', 'retirado', 'lugar libre', 'nuevo miembro', 'pago de recuperación', 'semana de cobro', 'no pago'],
+      a: (
+        <div className={box}>
+          <p>Si un miembro sale del grupo por un pago no realizado <strong>antes de haber cobrado</strong>, y quedan al menos 2 semanas después de la actual, su lugar se puede ocupar. Primero se le avisa al creador, que decide:</p>
+          <ul className="list-disc list-inside space-y-1 text-[11px] pl-1">
+            <li>invitar a un reemplazo,</li>
+            <li>publicar el grupo, para que cualquier miembro verificado de MutualPool pueda tomar el lugar, o</li>
+            <li>seguir con un miembro menos.</li>
+          </ul>
+          <p>Si el creador no decide en 48 horas, el lugar se publica automáticamente. Si el creador ya no está en el grupo, cualquier miembro puede decidir.</p>
+          <div className={note}>El nuevo miembro toma la <strong>semana de cobro justo antes de la del creador</strong>, y la semana del creador se corre una semana, así que el creador sigue cobrando al final. Si el creador ya no está en el grupo, el nuevo miembro toma la última semana de cobro. El nuevo miembro firma el Acuerdo del Grupo. Hace un <strong>pago de recuperación</strong> a cada persona que recibió un pago de menos desde la salida (con plazo de al menos 72 horas después de unirse) y luego paga cada semana como todos.</div>
+          <p>Un miembro que sale después de cobrar no deja lugar libre: la red de seguridad cubre sus semanas restantes.</p>
+        </div>
+      ),
+    },
+    fr: {
+      q: "Que devient la place d'un membre retiré du groupe ?",
+      tags: ['place', 'remplaçant', 'retiré', 'place libre', 'nouveau membre', 'rattrapage', 'semaine de versement', 'impayé'],
+      a: (
+        <div className={box}>
+          <p>Si un membre est retiré pour un paiement manqué <strong>avant d&apos;avoir été payé</strong>, et qu&apos;il reste au moins 2 semaines après la semaine en cours, sa place peut être reprise. Le créateur est prévenu en premier et choisit de :</p>
+          <ul className="list-disc list-inside space-y-1 text-[11px] pl-1">
+            <li>inviter un remplaçant,</li>
+            <li>publier le groupe, pour que tout membre MutualPool vérifié puisse prendre la place, ou</li>
+            <li>continuer avec un membre de moins.</li>
+          </ul>
+          <p>Si le créateur ne décide pas sous 48 heures, la place est publiée automatiquement. Si le créateur n&apos;est plus dans le groupe, n&apos;importe quel membre peut décider.</p>
+          <div className={note}>Le nouveau membre prend la <strong>semaine de versement juste avant celle du créateur</strong>, et celle du créateur recule d&apos;une semaine : le créateur reste payé en dernier. Si le créateur n&apos;est plus dans le groupe, le nouveau membre prend la dernière semaine de versement. Le nouveau membre signe l&apos;Accord du groupe. Il fait un <strong>paiement de rattrapage</strong> à chaque personne qui a reçu un paiement de moins depuis le retrait (dû au moins 72 heures après son arrivée), puis paie chaque semaine comme tout le monde.</div>
+          <p>Un membre retiré après son versement ne laisse pas de place : le filet de sécurité couvre ses semaines restantes.</p>
         </div>
       ),
     },
