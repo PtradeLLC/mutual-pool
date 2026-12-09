@@ -93,17 +93,17 @@ export const DirectPayOverview: React.FC<{ onOpenPod: (podId: string) => void; r
 
   return (
     <section aria-labelledby="direct-pay-overview-title" className="bg-white rounded-2xl border border-[#DDE1E6] shadow-xs overflow-hidden">
-      <div className="px-5 py-4 bg-gradient-to-r from-[#005FB8] to-[#0B7BD6] text-white flex flex-wrap items-center justify-between gap-3">
+      <div className="px-5 py-4 bg-gradient-to-r from-[#4B5563] via-[#1F2937] to-black text-white flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <CalendarClock className="w-6 h-6 shrink-0" />
           <div>
             <h2 id="direct-pay-overview-title" className="text-base font-extrabold">Your pod week</h2>
-            <p className="text-xs text-blue-100">Payments open Friday and are due by the end of Thursday (Eastern). Members pay each other directly.</p>
+            <p className="text-xs text-gray-200">Payments open Friday and are due by the end of Thursday (Eastern). Members pay each other directly.</p>
           </div>
         </div>
         {data.nextDueLabel && (
           <div className="text-right">
-            <div className="text-[10px] uppercase tracking-wider text-blue-100 font-bold">Next deadline</div>
+            <div className="text-[10px] uppercase tracking-wider text-gray-300 font-bold">Next deadline</div>
             <div className="text-sm font-extrabold">{data.nextDueLabel}</div>
           </div>
         )}

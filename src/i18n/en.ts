@@ -1,6 +1,6 @@
 export const en = {
   // Navigation & Header
-  "nav.logoTagline": "We Pool. We Grow. We Deliver.",
+  "nav.logoTagline": "We Pool. We Save. We Grow.",
   "nav.about": "About",
   "nav.rules": "Rules",
   "nav.faq": "FAQ",
