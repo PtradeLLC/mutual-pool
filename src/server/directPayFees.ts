@@ -8,8 +8,14 @@
 //   payer      5% of each payment they make   ($1.00 on a $20 payment)
 //   recipient 10% of each payment they receive ($18.00 on a $180 week)
 //
-// A fee is owed only once the payment is CONFIRMED (by the recipient, or by an
-// admin after a review), so nobody pays a fee on money that never moved. Fees
+// Pods on the SAFETY_NET fee model (SAFETY_NET_SPEC.md) accrue the recipient's
+// 10% here as before; their 5% is the safety-net fee (kind SAFETY_NET), accrued
+// by src/server/safetyNet.ts once each payment's deadline has passed, and
+// billed here with everything else.
+//
+// PER_PAYMENT pods: a fee is owed only once the payment is CONFIRMED (by the
+// recipient, or by an admin after a review), so nobody pays a fee on money
+// that never moved. Fees
 // are billed together every Friday morning (DIRECT_PAY_TIMEZONE) for the
 // payments confirmed before then. Cards are bundled until they reach
 // DIRECT_PAY_CARD_BUNDLE_MIN_USD (or 28 days), so card fees don't eat a $1 fee.
@@ -132,6 +138,9 @@ export interface FeeDeps {
   incident: (code: string, message: string, meta?: Record<string, unknown>) => void;
   /** Charges the member's fee payment method through Stripe (off-session). */
   charge: (req: ChargeRequest) => Promise<{ id: string; status: string }>;
+  /** Safety-net fees were paid (they go into the safety net), or a paid charge was returned. */
+  onSafetyNetFeesPaid?: (fees: DirectPayFee[], now: Date) => void;
+  onSafetyNetFeesReturned?: (fees: DirectPayFee[], now: Date) => void;
   persist: () => void;
   /** Makes the state durable before Stripe is asked to charge. */
   persistNow: () => Promise<boolean>;
@@ -192,10 +201,34 @@ export function accrueFees(p: DirectPayment, now: Date = new Date()): DirectPayF
     fees.push(fee);
     made.push(fee);
   };
-  add('PAYMENT', p.payerUserId, p.payerName, DIRECT_PAY_FEE_RATES.payment, paymentFeeUsd);
+  // Safety-net pods bill the 5% as the weekly safety-net fee instead (src/server/safetyNet.ts).
+  const pod = need().pods().find(x => x && x.id === p.podId);
+  if (pod?.directPayFeeModel !== 'SAFETY_NET') add('PAYMENT', p.payerUserId, p.payerName, DIRECT_PAY_FEE_RATES.payment, paymentFeeUsd);
   add('PAYOUT', p.recipientUserId, p.recipientName, DIRECT_PAY_FEE_RATES.payout, payoutFeeUsd);
   if (made.length) need().persist();
   return made;
+}
+
+/**
+ * Adds a safety-net fee (src/server/safetyNet.ts decides when). Idempotent by
+ * id: returns the new fee, or null if it already exists or fees are off.
+ */
+export function addSafetyNetFee(input: {
+  id: string; userId: string; userName: string; podId: string; podName: string; cycleWeek: number; paymentId: string;
+  baseUsd: number; amountUsd: number;
+}, now: Date = new Date()): DirectPayFee | null {
+  if (!directPayFeesEnabled() || input.amountUsd <= 0 || fees.some(f => f.id === input.id)) return null;
+  const nowIso = now.toISOString();
+  const fee: DirectPayFee = { ...input, kind: 'SAFETY_NET', rate: DIRECT_PAY_FEE_RATES.payment, status: 'UNBILLED', createdAt: nowIso, updatedAt: nowIso };
+  fees.push(fee);
+  return fee;
+}
+
+/** How one fee reads on a receipt or in the fee history. */
+export function feeLine(f: DirectPayFee): string {
+  if (f.kind === 'PAYOUT') return `${pct(f.rate)} platform fee on the ${money(f.baseUsd)} you received`;
+  if (f.kind === 'SAFETY_NET') return `${pct(f.rate)} safety-net fee on your ${money(f.baseUsd)} payment`;
+  return `${pct(f.rate)} of your ${money(f.baseUsd)} payment`;
 }
 
 // ---------------------------------------------------------------------------
@@ -206,7 +239,7 @@ const newChargeId = () => `feech_${Date.now()}_${crypto.randomBytes(4).toString(
 
 function describe(list: DirectPayFee[]): string {
   const pods = Array.from(new Set(list.map(f => f.podName)));
-  return `MutualPool fees: ${list.length} confirmed payment${list.length === 1 ? '' : 's'}${pods.length ? ` (${pods.slice(0, 3).join(', ')}${pods.length > 3 ? '…' : ''})` : ''}`;
+  return `MutualPool fees: ${list.length} item${list.length === 1 ? '' : 's'}${pods.length ? ` (${pods.slice(0, 3).join(', ')}${pods.length > 3 ? '…' : ''})` : ''}`;
 }
 
 function recordNoMethod(user: User, list: DirectPayFee[], trigger: DirectPayFeeCharge['trigger'], now: Date): DirectPayFeeCharge {
@@ -286,6 +319,8 @@ function settle(charge: DirectPayFeeCharge, outcome: 'SUCCEEDED' | 'FAILED', rea
     charge.updatedAt = nowIso;
     delete charge.failureReason;
     for (const f of list) { f.status = 'PAID'; f.paidAt = nowIso; f.chargeId = charge.id; f.updatedAt = nowIso; }
+    const safetyNet = list.filter(f => f.kind === 'SAFETY_NET');
+    if (safetyNet.length) d.onSafetyNetFeesPaid?.(safetyNet, now);
     if (user) {
       const wasRestricted = Boolean(user.feesOverdue?.restricted);
       // Anything else already due for billing keeps the account overdue.
@@ -293,10 +328,10 @@ function settle(charge: DirectPayFeeCharge, outcome: 'SUCCEEDED' | 'FAILED', rea
       const stillOwed = fees.some(f => f.userId === user.id && f.status === 'UNBILLED' && new Date(f.createdAt).getTime() < cutoff);
       if (!stillOwed) delete user.feesOverdue;
       d.notify(user.id, 'STATUS_CHANGE', `MutualPool fees paid: ${money(charge.amountUsd)}`,
-        `Thanks! ${money(charge.amountUsd)} in MutualPool fees for ${list.length} confirmed payment${list.length === 1 ? '' : 's'} was charged to ${charge.method === 'BANK' ? 'your bank' : 'your card'} ••••${charge.last4 || ''}.${wasRestricted && !user.feesOverdue ? ' Your account is fully restored.' : ''}`,
+        `Thanks! ${money(charge.amountUsd)} in MutualPool fees was charged to ${charge.method === 'BANK' ? 'your bank' : 'your card'} ••••${charge.last4 || ''}.${wasRestricted && !user.feesOverdue ? ' Your account is fully restored.' : ''}`,
         { chargeId: charge.id });
       d.email(user, 'direct_pay_fee_receipt', `Receipt: MutualPool fees ${money(charge.amountUsd)}`,
-        `We charged ${money(charge.amountUsd)} to ${charge.method === 'BANK' ? 'your bank account' : 'your card'} ending ${charge.last4 || '????'} for MutualPool's fees:\n\n${list.map(f => `• ${f.podName}, week ${f.cycleWeek}: ${f.kind === 'PAYMENT' ? `${pct(f.rate)} of your ${money(f.baseUsd)} payment` : `${pct(f.rate)} of the ${money(f.baseUsd)} you received`} = ${money(f.amountUsd)}`).join('\n')}\n\nThese are MutualPool's own fees. The money members send each other never passes through MutualPool.`);
+        `We charged ${money(charge.amountUsd)} to ${charge.method === 'BANK' ? 'your bank account' : 'your card'} ending ${charge.last4 || '????'} for MutualPool's fees:\n\n${list.map(f => `• ${f.podName}, week ${f.cycleWeek}: ${feeLine(f)} = ${money(f.amountUsd)}`).join('\n')}\n\nThese are MutualPool's own fees. The money members send each other never passes through MutualPool.`);
     }
     return;
   }
@@ -307,6 +342,10 @@ function settle(charge: DirectPayFeeCharge, outcome: 'SUCCEEDED' | 'FAILED', rea
   charge.status = returned ? 'RETURNED' : 'FAILED';
   charge.failureReason = (reason || 'Declined').slice(0, 300);
   charge.updatedAt = nowIso;
+  if (returned) {
+    const safetyNet = list.filter(f => f.kind === 'SAFETY_NET');
+    if (safetyNet.length) d.onSafetyNetFeesReturned?.(safetyNet, now);
+  }
   for (const f of list) { f.status = 'UNBILLED'; delete f.chargeId; delete f.paidAt; f.updatedAt = nowIso; }
   if (!user) return;
   const owed = round2(fees.filter(f => f.userId === user.id && f.status === 'UNBILLED').reduce((s, f) => s + f.amountUsd, 0));
@@ -464,7 +503,7 @@ export function feeSummary(user: User, now: Date = new Date()) {
   const b = user.feeBilling;
   return {
     enabled: directPayFeesEnabled(),
-    rates: { paymentPct: DIRECT_PAY_FEE_RATES.payment * 100, payoutPct: DIRECT_PAY_FEE_RATES.payout * 100 },
+    rates: { paymentPct: DIRECT_PAY_FEE_RATES.payment * 100, payoutPct: DIRECT_PAY_FEE_RATES.payout * 100, safetyNetPct: DIRECT_PAY_FEE_RATES.payment * 100 },
     billing: b && b.status !== 'REMOVED' ? { status: b.status, kind: b.kind, brand: b.brand || null, bankName: b.bankName || null, last4: b.last4 || null } : null,
     unbilledUsd: sum(mine.filter(f => f.status === 'UNBILLED')),
     processingUsd: sum(mine.filter(f => f.status === 'BILLING')),
@@ -474,7 +513,7 @@ export function feeSummary(user: User, now: Date = new Date()) {
     cardBundleMinUsd: CARD_BUNDLE_MIN_USD,
     charges: chargesFor(user.id).slice(0, 6).map(c => ({ id: c.id, amountUsd: c.amountUsd, status: c.status, method: c.method, last4: c.last4 || null, createdAt: c.createdAt, failureReason: c.failureReason || null })),
     recentFees: mine.slice().sort((a, b2) => b2.createdAt.localeCompare(a.createdAt)).slice(0, 12)
-      .map(f => ({ id: f.id, podName: f.podName, cycleWeek: f.cycleWeek, kind: f.kind, baseUsd: f.baseUsd, amountUsd: f.amountUsd, status: f.status, createdAt: f.createdAt })),
+      .map(f => ({ id: f.id, podName: f.podName, cycleWeek: f.cycleWeek, kind: f.kind, baseUsd: f.baseUsd, amountUsd: f.amountUsd, label: feeLine(f), status: f.status, createdAt: f.createdAt })),
   };
 }
 

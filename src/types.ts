@@ -348,6 +348,18 @@ export interface Pod {
    * The open week and when its payments are due (src/server/directPay.ts).
    */
   directWeek?: { cycleWeek: number; openedAt: string; dueAt: string };
+  /**
+   * How MutualPool charges a Direct Pay pod (SAFETY_NET_SPEC.md).
+   * PER_PAYMENT: 5% of each confirmed payment from the payer, 10% from the
+   * recipient (pods that started before the safety net). SAFETY_NET: a 5%
+   * safety-net fee billed weekly (the rest of it in the member's payout week),
+   * the 10% platform fee on payouts, and missed payments paid from the safety net.
+   */
+  directPayFeeModel?: DirectPayFeeModel;
+  /** Members removed for a missed payment (safety-net pods): who still owes later weeks. */
+  safetyNetDefaulters?: Array<{ userId: string; displayName: string; paidOut: boolean; removedAt: string; removedInWeek: number; defaultId: string }>;
+  /** Seats left by members removed before their payout (src/server/podVacancy.ts). */
+  directPayVacancies?: DirectPayVacancy[];
   stewardshipMode?: 'CREATOR_MANAGED' | 'AUTONOMOUS_AI';
   managedBy?: 'CREATOR' | 'SYSTEM_AI';
   stewardName?: string;
@@ -517,7 +529,7 @@ export interface PayoutHold {
 // Reported to admins, who may recover it by ACH debit under the member's mandate.
 export type DepositDefaultStatus = 'OPEN' | 'COLLECTING' | 'RECOVERED' | 'WRITTEN_OFF';
 export type DepositDefaultTrigger = 'THURSDAY_SWEEP' | 'ADMIN_COVER_GAP' | 'ADMIN_REMOVE' | 'AUTO_REMOVE' | 'DIRECT_PAY_MISSED';
-export type DefaultRecoverySource = 'MEMBER_BALANCE' | 'MEMBER_DEPOSIT' | 'ACH_DEBIT' | 'WRITE_OFF' | 'DIRECT_PAYMENT';
+export type DefaultRecoverySource = 'MEMBER_BALANCE' | 'MEMBER_DEPOSIT' | 'ACH_DEBIT' | 'WRITE_OFF' | 'DIRECT_PAYMENT' | 'SAFETY_NET_REPAYMENT';
 
 // ---------------------------------------------------------------------------
 // Direct Pay (tracking-only): members pay each other; MutualPool keeps the record.
@@ -537,7 +549,8 @@ export interface PayoutMethod {
 // DUE: not marked paid yet. SENT: the payer says they paid (not proof).
 // CONFIRMED: the recipient (or an admin) confirmed it arrived. DISPUTED: the
 // recipient says it did not arrive. Nothing is ever confirmed automatically.
-export type DirectPaymentStatus = 'DUE' | 'SENT' | 'CONFIRMED' | 'DISPUTED';
+// COVERED: missed, and paid to the recipient from the safety net instead.
+export type DirectPaymentStatus = 'DUE' | 'SENT' | 'CONFIRMED' | 'DISPUTED' | 'COVERED';
 
 export interface DirectPayment {
   id: string;
@@ -575,6 +588,36 @@ export interface DirectPayment {
   resolution?: { outcome: 'PAID' | 'NOT_PAID'; at: string; byUserId: string; byName: string; note?: string };
   reminders?: string[];
   nudges?: Array<{ byUserId: string; at: string }>;
+  // Safety-net pods: the payment the safety net made instead (SafetyNetPayout id).
+  safetyNetPayoutId?: string;
+  coveredAt?: string;
+  // A member who filled an open seat paying a recipient who was short a payment
+  // in an earlier week (src/server/podVacancy.ts).
+  catchUp?: boolean;
+}
+
+// A seat left by a member removed (for a missed payment) before their payout,
+// in a safety-net pod (SAFETY_NET_SPEC.md section 10).
+export interface DirectPayVacancy {
+  id: string;
+  removedUserId: string;
+  removedName: string;
+  removedAt: string;
+  removedInWeek: number;
+  // The first week whose recipient is one payment short (a newcomer pays it as a catch-up).
+  firstShortWeek: number;
+  // DECIDING: the creator is choosing. INVITE / PUBLIC: open to an invited / any verified member.
+  status: 'DECIDING' | 'INVITE' | 'PUBLIC' | 'FILLED' | 'CLOSED';
+  // Undecided by then: listed publicly.
+  decideBy: string;
+  decidedByUserId?: string;
+  decidedByName?: string;
+  decidedAt?: string;
+  filledByUserId?: string;
+  filledByName?: string;
+  filledAt?: string;
+  closedAt?: string;
+  closedReason?: 'NO_REPLACEMENT' | 'TOO_LATE' | 'POD_ENDED';
 }
 
 export interface FeeBillingMethod {
@@ -590,8 +633,9 @@ export interface FeeBillingMethod {
   addedAt: string;
 }
 
-// One MutualPool fee owed for a confirmed Direct Pay payment: the payer's 5%
-// (PAYMENT) or the recipient's 10% (PAYOUT). Billed through Stripe weekly.
+// One MutualPool fee on a Direct Pay payment: the payer's 5% (PAYMENT, older
+// pods), the recipient's 10% (PAYOUT), or the 5% safety-net fee (SAFETY_NET).
+// Billed through Stripe weekly.
 export interface DirectPayFee {
   id: string;
   userId: string;
@@ -600,7 +644,8 @@ export interface DirectPayFee {
   podName: string;
   cycleWeek: number;
   paymentId: string;
-  kind: 'PAYMENT' | 'PAYOUT';
+  // SAFETY_NET: the 5% safety-net fee on one payment, billed after its week.
+  kind: 'PAYMENT' | 'PAYOUT' | 'SAFETY_NET';
   rate: number;
   baseUsd: number;
   amountUsd: number;
@@ -610,6 +655,86 @@ export interface DirectPayFee {
   updatedAt: string;
   paidAt?: string;
   waivedReason?: string;
+}
+
+export type DirectPayFeeModel = 'PER_PAYMENT' | 'SAFETY_NET';
+
+// A member repaying what the safety net covered for a payment they missed
+// (SAFETY_NET_SPEC.md section 6). The safety-net fee itself is a DirectPayFee.
+export interface SafetyNetCharge {
+  id: string;
+  // Repaying what the safety net covered (the safety-net fee itself is a DirectPayFee).
+  kind: 'REPAYMENT';
+  userId: string;
+  userName: string;
+  podId?: string;
+  podName?: string;
+  amountUsd: number;
+  refundedUsd: number;
+  method: 'CARD' | 'BANK';
+  last4?: string;
+  status: 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'NEEDS_REVIEW';
+  trigger: 'AUTO' | 'MEMBER';
+  stripePaymentIntentId?: string;
+  failureReason?: string;
+  createdAt: string;
+  updatedAt: string;
+  settledAt?: string;
+}
+
+// A payment from the safety net to a recipient whose payment was missed.
+export interface SafetyNetPayout {
+  id: string;
+  podId: string;
+  podName: string;
+  cycleWeek: number;
+  paymentId: string;
+  recipientUserId: string;
+  recipientName: string;
+  payerUserId: string;
+  payerName: string;
+  defaultId?: string;
+  grossUsd: number;
+  platformFeeUsd: number;
+  netUsd: number;
+  status: 'AWAITING_ACCOUNT' | 'PROCESSING' | 'PAID' | 'WITHHELD' | 'NEEDS_REVIEW';
+  // Stripe idempotency key for the current attempt (a new one only after a clear refusal).
+  transferKey: string;
+  attempts: number;
+  transferId?: string;
+  lastAttemptAt?: string;
+  firstAttemptAt?: string;
+  failureReason?: string;
+  // Clear refusals other than a low Stripe balance; review after MAX_REFUSALS.
+  refusals?: number;
+  withheldReason?: string;
+  lastReminderAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  paidAt?: string;
+}
+
+// One movement in or out of the safety net. The balance is their sum.
+export interface SafetyNetEntry {
+  id: string;
+  kind: 'FEE_IN' | 'REFUND' | 'PAYOUT' | 'RECOVERY' | 'SEED' | 'ADJUSTMENT';
+  amountUsd: number; // signed: + into the safety net, - out of it
+  podId?: string;
+  userId?: string;
+  ref?: string;
+  note?: string;
+  by?: string;
+  at: string;
+}
+
+export interface SafetyNetSettings {
+  id: 'settings';
+  // Admins are alerted when the balance falls below this (0 = largest active worst case).
+  lowBalanceAlertUsd: number;
+  lastLowAlertAt?: string;
+  lastLowAlertBalanceUsd?: number;
+  // Last alert that MutualPool's Stripe balance was too low to send a payout.
+  lastStripeLowAlertAt?: string;
 }
 
 export interface DirectPayFeeCharge {

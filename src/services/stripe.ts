@@ -541,7 +541,7 @@ export async function createFeeBillingCheckoutSession(params: {
     },
     metadata: { userId: params.userId, kind: 'fee_billing' },
     setup_intent_data: {
-      description: 'MutualPool fees (5% of payments you make, 10% of payouts you receive)',
+      description: 'MutualPool fees (5% safety-net fee on each payment, billed weekly; 10% platform fee on your payout)',
       metadata: { userId: params.userId, kind: 'fee_billing' },
     },
     success_url: `${baseUrl}/?fees=success&session_id={CHECKOUT_SESSION_ID}`,

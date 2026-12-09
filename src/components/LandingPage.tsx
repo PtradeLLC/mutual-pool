@@ -252,7 +252,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   };
 
   // Direct Pay: the recipient doesn't pay themselves, so a week brings in
-  // (members - 1) payments; MutualPool's fees are billed separately.
+  // (members - 1) payments. MutualPool's fees are billed separately: the 5%
+  // safety-net fee on each payment, billed the Friday after that week's deadline,
+  // the 10% platform fee after the payout week.
   const directPay = useDirectPayMode();
   const payingMembers = directPay ? Math.max(1, calcMembers - 1) : calcMembers;
   const totalPoolPayout = payingMembers * calcDeposit;
@@ -832,6 +834,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   weeks: (directPay ? payingMembers : calcMembers).toString(),
                   netPayout: (totalPoolPayout * 0.90).toLocaleString(),
                   fee: (calcDeposit * FEES.depositFeeRate).toFixed(2),
+                  feeTotal: (calcDeposit * FEES.depositFeeRate * payingMembers).toFixed(2),
                   gross: totalPoolPayout.toLocaleString('en-US'),
                   payoutFee: (totalPoolPayout * FEES.payoutFeeRate).toFixed(2),
                 })}
@@ -857,8 +860,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
 
                 <div className="flex justify-between text-blue-200">
-                  <span className="font-sans">{t('calculator.depositFeeLabel')}</span>
-                  <span>+${(calcDeposit * FEES.depositFeeRate).toFixed(2)}</span>
+                  <span className="font-sans">{t('calculator.depositFeeLabel', { weeks: payingMembers, feeTotal: (calcDeposit * FEES.depositFeeRate * payingMembers).toFixed(2) })}</span>
+                  {/* Direct Pay bills the 5% safety-net fee weekly, on each payment. */}
+                  <span>+${(calcDeposit * FEES.depositFeeRate).toFixed(2)}{directPay ? ` / ${t('calculator.weekAbbr')}` : ''}</span>
                 </div>
 
                 <div className="flex justify-between text-blue-100">
