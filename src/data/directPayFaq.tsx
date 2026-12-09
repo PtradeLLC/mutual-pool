@@ -25,6 +25,8 @@ export const LEDGER_ONLY_FAQ_IDS = new Set([
 
 const p5 = `${Math.round(FEES.depositFeeRate * 100)}%`;
 const p10 = `${Math.round(FEES.payoutFeeRate * 100)}%`;
+const p3 = `${Math.round(FEES.hostRewardRate * 100)}%`;
+const p7 = `${Math.round((FEES.payoutFeeRate - FEES.hostRewardRate) * 100)}%`;
 const box = 'space-y-2 text-xs text-slate-700 leading-relaxed';
 const note = 'p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-blue-900 font-medium';
 
@@ -194,6 +196,58 @@ const ENTRIES: Entry[] = [
           </ul>
           <p>Exemple : 6 membres, 10 $ par semaine, et vous êtes payé la semaine 3. Chaque semaine où vous faites un paiement de 10 $ (semaines 1, 2, 4, 5 et 6), 0,50 $ de frais de filet de sécurité vous sont facturés le vendredi suivant : cinq paiements, 2,50 $ au total. La semaine 3, vous recevez 50 $, et le vendredi après votre semaine de versement, les 5 $ de frais de plateforme vous sont facturés. Chaque membre paie 2,50 $ de frais de filet de sécurité au total, quel que soit son tour.</p>
           <p>Avec une carte, les montants de moins de 10 $ peuvent être regroupés sur 4 semaines maximum. Pas d&apos;abonnement ni d&apos;intérêts.</p>
+        </div>
+      ),
+    },
+  },
+  {
+    id: 'faq_dp_host_reward',
+    category: 'CREATOR_REWARDS',
+    en: {
+      q: 'Do pod creators earn anything?',
+      tags: ['host reward', 'creator', 'earn', 'reward', '3%', 'last turn', 'last payout', 'monthly', 'tax', '1099'],
+      a: (
+        <div className={box}>
+          <p>Yes. The creator always takes the last payout week and earns a <strong>Host Reward</strong>: <strong>{p3}</strong> of the payments each other recipient confirms in their payout week. It comes out of that recipient&apos;s {p10} platform fee (the recipient still pays {p10}, and MutualPool keeps {p7}), so members pay nothing extra.</p>
+          <p>Example: 10 members at $100 a week. Each payout week the recipient receives $900 and pays a $90 platform fee: $27 goes to the creator and $63 to MutualPool. Over the pod the creator earns 9 × $27 = <strong>$243</strong> (nothing on their own payout week).</p>
+          <ul className="list-disc list-inside space-y-1 text-[11px] pl-1">
+            <li>A reward is earned only once that platform fee is collected. If the fee charge fails or is later returned, there&apos;s no reward for it (or it&apos;s taken back from your next reward payment).</li>
+            <li>No reward on payments the safety net covered, while your account is restricted (for example after a missed payment), or after you leave or are removed from the pod.</li>
+            <li>Rewards are paid monthly (early each month for the month before, and when the pod ends) by Stripe to your Stripe payout account. You&apos;re asked to set it up when your first reward is due and reminded every 3 days; there&apos;s no deadline, and it&apos;s paid automatically once the account is ready. See your rewards in <strong>How you pay and get paid</strong>.</li>
+          </ul>
+          <div className={note}>Rewards are taxable income. MutualPool may ask for your tax information and send you a tax form (1099) when required. Pods MutualPool hosts itself (Join a Pod) have no Host Reward.</div>
+        </div>
+      ),
+    },
+    es: {
+      q: '¿Los creadores de grupos ganan algo?',
+      tags: ['recompensa de anfitrión', 'creador', 'ganar', 'recompensa', '3%', 'último turno', 'mensual', 'impuestos', '1099'],
+      a: (
+        <div className={box}>
+          <p>Sí. El creador siempre toma la última semana de cobro y gana una <strong>Recompensa de Anfitrión</strong>: el <strong>{p3}</strong> de los pagos que cada uno de los demás confirma en su semana de cobro. Sale de la tarifa de plataforma del {p10} de quien recibe (quien recibe sigue pagando el {p10} y MutualPool se queda con el {p7}), así que los miembros no pagan nada extra.</p>
+          <p>Ejemplo: 10 miembros a $100 por semana. Cada semana de cobro, quien recibe junta $900 y paga $90 de tarifa de plataforma: $27 van al creador y $63 a MutualPool. En todo el grupo el creador gana 9 × $27 = <strong>$243</strong> (nada en su propia semana de cobro).</p>
+          <ul className="list-disc list-inside space-y-1 text-[11px] pl-1">
+            <li>La recompensa se gana solo cuando se cobra esa tarifa de plataforma. Si el cobro falla o se devuelve después, no hay recompensa por esa tarifa (o se descuenta de tu siguiente pago de recompensas).</li>
+            <li>No hay recompensa por pagos que cubrió la red de seguridad, mientras tu cuenta esté restringida (por ejemplo, tras un pago no realizado), ni después de que salgas del grupo o te retiren.</li>
+            <li>Las recompensas se pagan cada mes (a principios de mes por el mes anterior, y cuando termina el grupo) por Stripe a tu cuenta de cobro en Stripe. Se te pide crearla cuando se te debe tu primera recompensa y se te recuerda cada 3 días; no hay plazo y se paga automáticamente cuando la cuenta está lista. Ve tus recompensas en <strong>Cómo pagas y cobras</strong>.</li>
+          </ul>
+          <div className={note}>Las recompensas son ingresos sujetos a impuestos. MutualPool puede pedirte tus datos fiscales y enviarte un formulario de impuestos (1099) cuando sea necesario. Los grupos que organiza MutualPool (Unirme a un grupo) no tienen Recompensa de Anfitrión.</div>
+        </div>
+      ),
+    },
+    fr: {
+      q: 'Les créateurs de groupe gagnent-ils quelque chose ?',
+      tags: ['récompense d’hôte', 'créateur', 'gagner', 'récompense', '3%', 'dernier tour', 'mensuel', 'impôts', '1099'],
+      a: (
+        <div className={box}>
+          <p>Oui. Le créateur prend toujours la dernière semaine de versement et gagne une <strong>Récompense d&apos;Hôte</strong> : <strong>{p3}</strong> des paiements que chaque autre bénéficiaire confirme pendant sa semaine de versement. Elle est prise sur les frais de plateforme de {p10} de ce bénéficiaire (il paie toujours {p10}, et MutualPool garde {p7}) : les membres ne paient rien de plus.</p>
+          <p>Exemple : 10 membres à 100 $ par semaine. À chaque semaine de versement, le bénéficiaire reçoit 900 $ et paie 90 $ de frais de plateforme : 27 $ vont au créateur et 63 $ à MutualPool. Sur tout le groupe, le créateur gagne 9 × 27 $ = <strong>243 $</strong> (rien sur sa propre semaine de versement).</p>
+          <ul className="list-disc list-inside space-y-1 text-[11px] pl-1">
+            <li>Une récompense n&apos;est gagnée qu&apos;une fois ces frais de plateforme encaissés. Si le prélèvement échoue ou est retourné plus tard, il n&apos;y a pas de récompense pour ces frais (ou elle est reprise sur votre prochain versement de récompenses).</li>
+            <li>Pas de récompense sur les paiements couverts par le filet de sécurité, tant que votre compte est restreint (par exemple après un paiement manqué), ni après avoir quitté le groupe ou en avoir été retiré.</li>
+            <li>Les récompenses sont versées chaque mois (en début de mois pour le mois précédent, et à la fin du groupe) par Stripe sur votre compte de versement Stripe. On vous demande de le créer quand votre première récompense est due, avec un rappel tous les 3 jours ; il n&apos;y a pas de délai, et le versement se fait automatiquement dès que le compte est prêt. Vos récompenses apparaissent dans <strong>Comment payer et être payé</strong>.</li>
+          </ul>
+          <div className={note}>Les récompenses sont des revenus imposables. MutualPool peut vous demander vos informations fiscales et vous envoyer un formulaire fiscal (1099) si nécessaire. Les groupes organisés par MutualPool (Rejoindre un groupe) n&apos;ont pas de Récompense d&apos;Hôte.</div>
         </div>
       ),
     },

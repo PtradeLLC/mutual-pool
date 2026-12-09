@@ -951,7 +951,7 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
                 <Wallet className={`w-4 h-4 shrink-0 mt-0.5 ${bankPayments?.ready ? 'text-emerald-600' : 'text-amber-600'}`} />
                 <span>
                   {directMode
-                    ? `Free to create: MutualPool never charges or holds your pod's money. Once the pod runs, MutualPool's fees (the 5% safety-net fee each week, and 10% of your payout) are billed to the card or bank you add for fees. Before the pod starts, every member adds how they get paid (Cash App, Venmo, PayPal or Zelle).`
+                    ? `Free to create: MutualPool never charges or holds your pod's money. Once the pod runs, MutualPool's fees (the 5% safety-net fee each week, and 10% of your payout) are billed to the card or bank you add for fees. Before the pod starts, every member adds how they get paid (Cash App, Venmo, PayPal or Zelle). As the creator you take the last payout week and earn a 3% Host Reward on each other member's payout, out of their platform fee (paid monthly).`
                     : bankPayments?.ready
                     ? `Free to create: nothing is charged now. Once your pod is full, $${totalChargedAmount.toFixed(2)} ($${baseDepositAmount.toFixed(2)} + $${platformFee.toFixed(2)} reserve fee) is debited from your bank each Thursday, except in your payout week.`
                     : 'Set up bank payments (verify your details and link your bank) to create a pod. Nothing is charged until the pod is full.'}

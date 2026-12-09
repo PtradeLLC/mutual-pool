@@ -45,6 +45,8 @@ interface CreatorMe {
   followerCap: number;
   pools: PoolSummary[];
   openPoolId: string | null;
+  // Creator Pools are off until the bank integration (Direct Pay is on).
+  comingSoon?: boolean;
   link: string | null;
   earningsUsd: number;
   taxForm: null | { legalName: string; tinType: string; tinLast4: string; signedAt: string; tinMatch: string };
@@ -158,6 +160,12 @@ export const CreatorDashboard: React.FC<CreatorDashboardProps> = ({ currentUser,
       <main className="max-w-5xl mx-auto px-4 py-6 sm:py-8 space-y-5">
         {notice && <Banner tone="ok" onClose={() => setNotice(null)}>{notice}</Banner>}
         {error && <Banner tone="error" onClose={() => setError(null)}>{error}</Banner>}
+        {me?.comingSoon && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            <div className="font-extrabold">{k('creatorHub.comingSoonTitle')}</div>
+            <p className="mt-1 text-[13px] leading-relaxed">{k('creatorHub.comingSoonDesc')}</p>
+          </div>
+        )}
         {!me && (!loadFailed || loading) && <div className="flex justify-center py-24 text-[#005FB8]"><Loader2 className="w-6 h-6 animate-spin" /></div>}
         {!me && loadFailed && !loading && (
           <div className={`${card} text-center py-10`} role="alert">
@@ -182,7 +190,7 @@ export const CreatorDashboard: React.FC<CreatorDashboardProps> = ({ currentUser,
           <>
             <LinkCard k={k} me={me} card={card} btnGhost={btnGhost} />
             <EarningsCard k={k} me={me} card={card} inputCls={inputCls} labelCls={labelCls} btn={btn} btnGhost={btnGhost} busy={busy} call={call} />
-            {me.profile.status === 'APPROVED' && !me.openPoolId && (
+            {me.profile.status === 'APPROVED' && !me.openPoolId && !me.comingSoon && (
               <OpenPool k={k} me={me} card={card} inputCls={inputCls} labelCls={labelCls} btn={btn} busy={busy} call={call} />
             )}
             {me.pools.map(pool => (

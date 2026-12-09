@@ -596,6 +596,52 @@ export interface DirectPayment {
   catchUp?: boolean;
 }
 
+// Host Reward (Direct Pay): 3% of each payment a recipient confirms, out of
+// MutualPool's 10% platform fee, earned by the pod's creator once that fee is
+// collected (src/server/hostRewards.ts, SAFETY_NET_SPEC.md section 13).
+export interface HostReward {
+  id: string;
+  hostUserId: string;
+  hostName: string;
+  podId: string;
+  podName: string;
+  cycleWeek: number;
+  // The PAYOUT fee it comes from (one per confirmed payment).
+  feeId: string;
+  baseUsd: number;
+  // Negative for a CLAWBACK (the fee's charge was returned after the reward was paid).
+  amountUsd: number;
+  kind: 'REWARD' | 'CLAWBACK';
+  // EARNED: waiting to be paid. PAYING: in a payout. PAID. VOID: not owed (reason says why).
+  status: 'EARNED' | 'PAYING' | 'PAID' | 'VOID';
+  voidReason?: string;
+  payoutId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// One Stripe transfer of a host's rewards to their Stripe payout account.
+export interface HostRewardPayout {
+  id: string;
+  hostUserId: string;
+  hostName: string;
+  rewardIds: string[];
+  amountUsd: number;
+  status: 'AWAITING_ACCOUNT' | 'PROCESSING' | 'PAID' | 'NEEDS_REVIEW';
+  // Stripe idempotency key for the current attempt (a new one only after a clear refusal).
+  transferKey: string;
+  attempts: number;
+  refusals?: number;
+  transferId?: string;
+  lastAttemptAt?: string;
+  firstAttemptAt?: string;
+  failureReason?: string;
+  lastReminderAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  paidAt?: string;
+}
+
 // A seat left by a member removed (for a missed payment) before their payout,
 // in a safety-net pod (SAFETY_NET_SPEC.md section 10).
 export interface DirectPayVacancy {

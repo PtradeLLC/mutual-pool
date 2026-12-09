@@ -198,3 +198,27 @@ The member signs the Pod Agreement in the same step. Then:
 **f. Seat filling** (2026-12-08): only for members removed before their payout. The creator decides first; undecided after 48h means a public listing. Replacements are paid just before the creator, who keeps the last payout week (decided 2026-12-08, over putting the newcomer last).
 
 **g. Lawyer review:** the up-front version was verbally approved on 2026-12-08. **The weekly version and seat filling need review again.**
+
+## 13. Host Reward (3%)
+
+Added 2026-12-09. Code: `src/server/hostRewards.ts`; tests: `tests/host-rewards.test.ts`.
+
+- **What:** 3% of each payment a recipient confirms goes to the pod's creator (the host), out of the 10% platform fee. The recipient still pays 10%; MutualPool keeps 7%. Example, 10 members at $100: each $900 payout carries a $90 platform fee, so the host gets $27; over the pod, 9 × $27 = $243.
+- **Earned** when the recipient's platform fee (a `PAYOUT` fee) is actually paid: the `onPayoutFeesPaid` hook in `directPayFees.ts`. One `HostReward` per fee (`hr_${feeId}_${n}`).
+- **Not earned:**
+  - on the host's own payout week;
+  - on payments the safety net covered (no platform fee is collected on them);
+  - in MutualPool-hosted pods;
+  - after the host left or was removed;
+  - while the host's account is restricted, on hold or behind on fees (the reward is recorded as `VOID` with a reason).
+- **Reversed:** if the fee charge is returned, an unpaid reward is voided; a paid one becomes a `CLAWBACK` that is netted against the next payment.
+- **Paid:**
+  - monthly (rewards earned in an earlier month, ET), and at once when the pod ends;
+  - one Stripe Connect transfer per host (`HostRewardPayout`), with the same idempotency, retry, review and low-Stripe-balance rules as safety-net payouts;
+  - no payout account yet: they're asked to set one up, reminded every 3 days, with no deadline.
+- **Creator pools:** a creator-pool pod's host is the creator (`pod.creatorId`), who holds no slot. These pods still run on the older wallet system, so the reward applies once they move to Direct Pay.
+- **Screens:**
+  - "How you pay and get paid": earned, on its way and paid, plus the payout-account prompt;
+  - the pod page: who hosts the pod, and what it has earned for the host;
+  - Admin Ops: Host Rewards totals, retry or mark paid.
+- **Before real money moves:** tax reporting. Rewards are taxable income; hosts paid $600+ a year need a 1099. Turn on Stripe Connect tax reporting, or collect W-9s as creator pools do. The lawyer and accountant should review.

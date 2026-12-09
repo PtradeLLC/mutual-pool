@@ -141,6 +141,9 @@ export interface FeeDeps {
   /** Safety-net fees were paid (they go into the safety net), or a paid charge was returned. */
   onSafetyNetFeesPaid?: (fees: DirectPayFee[], now: Date) => void;
   onSafetyNetFeesReturned?: (fees: DirectPayFee[], now: Date) => void;
+  /** Platform (PAYOUT) fees were paid, or a paid charge was returned (the host's 3%: hostRewards.ts). */
+  onPayoutFeesPaid?: (fees: DirectPayFee[], now: Date) => void;
+  onPayoutFeesReturned?: (fees: DirectPayFee[], now: Date) => void;
   persist: () => void;
   /** Makes the state durable before Stripe is asked to charge. */
   persistNow: () => Promise<boolean>;
@@ -321,6 +324,8 @@ function settle(charge: DirectPayFeeCharge, outcome: 'SUCCEEDED' | 'FAILED', rea
     for (const f of list) { f.status = 'PAID'; f.paidAt = nowIso; f.chargeId = charge.id; f.updatedAt = nowIso; }
     const safetyNet = list.filter(f => f.kind === 'SAFETY_NET');
     if (safetyNet.length) d.onSafetyNetFeesPaid?.(safetyNet, now);
+    const platform = list.filter(f => f.kind === 'PAYOUT');
+    if (platform.length) d.onPayoutFeesPaid?.(platform, now);
     if (user) {
       const wasRestricted = Boolean(user.feesOverdue?.restricted);
       // Anything else already due for billing keeps the account overdue.
@@ -345,6 +350,8 @@ function settle(charge: DirectPayFeeCharge, outcome: 'SUCCEEDED' | 'FAILED', rea
   if (returned) {
     const safetyNet = list.filter(f => f.kind === 'SAFETY_NET');
     if (safetyNet.length) d.onSafetyNetFeesReturned?.(safetyNet, now);
+    const platform = list.filter(f => f.kind === 'PAYOUT');
+    if (platform.length) d.onPayoutFeesReturned?.(platform, now);
   }
   for (const f of list) { f.status = 'UNBILLED'; delete f.chargeId; delete f.paidAt; f.updatedAt = nowIso; }
   if (!user) return;

@@ -331,9 +331,23 @@ test('Lainie: open seats get their own answer, and the 5% is billed after each p
     const a = directPayAnswer(q, lang);
     assert.match(a.displayText.split('\n')[0], /🪑/, q);
     assert.match(a.displayText, /72/, `${q}: the catch-up deadline`);
+    assert.match(a.displayText, /Open seat · paid near the end/, `${q}: quotes the badge as it appears (English)`);
+    assert.match(a.displayText, /Take the open seat/, `${q}: quotes the button as it appears (English)`);
   }
   assert.match(directPayAnswer('What are the fees?', 'en').displayText, /the Friday after you pay/);
   assert.match(DIRECT_PAY_RULES, /billed weekly on the Friday right after that week's Thursday deadline/);
   assert.match(DIRECT_PAY_RULES, /reminded every 3 days/);
   assert.match(DIRECT_PAY_RULES, /Take the open seat/);
+});
+
+test('Lainie: while Direct Pay is on, Creator Pools are coming soon (and she says how creators are told)', async () => {
+  const { creatorPoolsAnswer, CREATOR_POOLS_COMING_SOON_BRIEF } = await import('../src/lib/creatorPoolsKnowledge');
+  for (const [lang, soon] of [['en', /coming soon/i], ['es', /pronto/i], ['fr', /bientôt/i]] as const) {
+    const a = creatorPoolsAnswer(lang, true);
+    assert.match(a.displayText, soon, lang);
+    assert.doesNotMatch(a.displayText, /1,000\+|1 000\+/, `${lang}: no instructions for opening a pool`);
+  }
+  assert.match(creatorPoolsAnswer('en', true).displayText, /email you/);
+  assert.doesNotMatch(creatorPoolsAnswer('en').displayText, /coming soon/i, 'unchanged when the wallet is on');
+  assert.match(CREATOR_POOLS_COMING_SOON_BRIEF, /NOT open yet/);
 });
