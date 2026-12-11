@@ -317,8 +317,13 @@ test('copy and image providers are tried in order, the preferred one first', () 
   const saved = { ...process.env };
   try {
     delete process.env.HERO_AI_PROVIDER; delete process.env.HERO_TEXT_PROVIDER; delete process.env.HERO_IMAGE_PROVIDER;
-    process.env.GEMINI_API_KEY = 'g'; process.env.GROQ_API_KEY = 'q'; process.env.RUNWAY_API_KEY = 'r';
+    process.env.GEMINI_API_KEY = 'g'; process.env.GROQ_API_KEY = 'q'; process.env.RUNWAY_API_KEY = 'r'; process.env.OPENAI_API_KEY = 'o';
+    // OpenAI makes the picture first when it's set up.
     let s = heroAiStatus(true);
+    assert.equal(s.provider, 'copy: gemini then groq; images: openai then gemini then runway');
+    assert.match(s.imageModel, /^gpt-image-2\.5-sunburst then /);
+    process.env.OPENAI_API_KEY = '';
+    s = heroAiStatus(true);
     assert.equal(s.provider, 'copy: gemini then groq; images: gemini then runway');
     assert.equal(s.configured, true);
     assert.equal(s.discovery, true);
