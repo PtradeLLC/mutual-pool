@@ -1565,7 +1565,10 @@ export interface CourierCampaignParticipation {
   totalEarningsAccumulated: number;
   status: 'applied' | 'approved' | 'active' | 'completed' | 'paused';
   apparelDeliveryStatus: 'processing' | 'shipped' | 'delivered';
+  /** Set by MutualPool when the gear ships (never made up on the device). */
   apparelShipmentTracking?: string;
+  apparelCarrier?: string;
+  apparelTrackingUrl?: string;
   gearDeliveryAddress?: {
     street: string;
     city: string;

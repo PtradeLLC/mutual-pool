@@ -76,6 +76,11 @@ test('campaigns come from a server catalog: advertisers submit, admins approve, 
   assert.equal((await api(`/api/campaigns/${id}/status`, { method: 'POST', headers: headers(courier), body: JSON.stringify({ status: 'paused' }) })).status, 403);
   assert.equal((await api(`/api/campaigns/${id}/status`, { method: 'POST', headers: headers(advertiser), body: JSON.stringify({ status: 'paused' }) })).status, 200);
 
+  // A paused campaign isn't taking couriers.
+  const GEAR = { shipTo: { street: '1 Main St', city: 'Austin', state: 'tx', zipCode: '78701' }, sizes: { jacketSize: 'L', shirtSize: 'm' } };
+  const enroll = (who: TestUser, body: any = GEAR) => api(`/api/campaigns/${id}/enroll`, { method: 'POST', headers: headers(who), body: JSON.stringify(body) });
+  assert.equal((await enroll(courier)).status, 409, 'paused: not taking couriers');
+
   // The advertiser launches, pauses, resumes and ends it.
   const act = (action: string, who = advertiser) => api(`/api/campaigns/${id}/status`, { method: 'POST', headers: headers(who), body: JSON.stringify({ action }) });
   const launched = await act('resume'); // paused before launch: resuming launches it
@@ -90,6 +95,46 @@ test('campaigns come from a server catalog: advertisers submit, admins approve, 
   const resumed = await act('resume');
   assert.equal(resumed.body.campaign.status, 'active');
   assert.ok(resumed.body.campaign.endsAt >= launched.body.campaign.endsAt, 'paused time moves the end out');
+  // A courier enrolls with where to ship the gear (once, however many times they press it).
+  assert.equal((await enroll(courier, { shipTo: { street: '1 Main St', city: 'Austin', state: 'TX', zipCode: 'abc' }, sizes: GEAR.sizes })).body.error, 'INVALID_SHIPPING');
+  assert.equal((await enroll(courier, { shipTo: GEAR.shipTo })).body.error, 'INVALID_SHIPPING', 'sizes are required');
+  const enrolled = await enroll(courier);
+  assert.equal(enrolled.status, 200, JSON.stringify(enrolled.body));
+  assert.equal(enrolled.body.enrollment.gearStatus, 'TO_SHIP');
+  assert.deepEqual(enrolled.body.enrollment.sizes, { jacketSize: 'L', shirtSize: 'M' });
+  assert.equal(enrolled.body.enrollment.shipTo.state, 'TX');
+  assert.equal(enrolled.body.enrollment.shipTo.name, courier.name, 'name from the account');
+  assert.equal(enrolled.body.enrollment.trackingNumber, null, 'no made-up tracking number');
+  assert.equal((await enroll(courier)).body.enrollment.id, enrolled.body.enrollment.id);
+  const eid = enrolled.body.enrollment.id;
+
+  // Admins see where to ship it; nobody else does.
+  assert.equal((await api('/api/admin/campaign-enrollments', { headers: headers(courier) })).status, 403);
+  const shipList = await api('/api/admin/campaign-enrollments', { headers: adminHeaders });
+  const row = shipList.body.enrollments.find((e: any) => e.id === eid);
+  assert.equal(row.shipTo.zipCode, '78701');
+  assert.equal(row.courier.name, courier.name);
+  const gear = (body: any, who = admin) => api(`/api/admin/campaign-enrollments/${eid}/gear`, { method: 'POST', headers: who === admin ? adminHeaders : headers(who), body: JSON.stringify(body) });
+  assert.equal((await gear({ status: 'SHIPPED', carrier: 'UPS', trackingNumber: '1Z1' }, courier)).status, 403);
+  assert.equal((await gear({ status: 'DELIVERED' })).body.message, 'Mark it shipped first.');
+  assert.equal((await gear({ status: 'SHIPPED', carrier: 'Pigeon', trackingNumber: '1Z999AA10123456784' })).status, 400);
+  const shipped = await gear({ status: 'SHIPPED', carrier: 'ups', trackingNumber: '1Z 999 AA1 0123456784' });
+  assert.equal(shipped.status, 200, JSON.stringify(shipped.body));
+  assert.equal(shipped.body.enrollment.trackingNumber, '1Z999AA10123456784');
+  assert.match(shipped.body.enrollment.trackingUrl, /^https:\/\/www\.ups\.com\/track\?tracknum=1Z999AA10123456784$/);
+  // Once shipped, a re-enroll can't change the address.
+  await enroll(courier, { ...GEAR, shipTo: { ...GEAR.shipTo, street: '9 Elsewhere Rd' } });
+  const mine = (await api('/api/campaigns/enrollments/mine', { headers: headers(courier) })).body.enrollments;
+  const m = mine.find((e: any) => e.id === eid);
+  assert.equal(m.gearStatus, 'SHIPPED');
+  assert.equal(m.shipTo.street, '1 Main St');
+  assert.equal(m.carrier, 'UPS');
+  const shipNotes = (await api('/api/notifications', { headers: headers(courier) })).body;
+  const shipList2 = Array.isArray(shipNotes) ? shipNotes : shipNotes.notifications || [];
+  assert.ok(shipList2.some((n: any) => n.title === 'Your OpsCo gear has shipped' && /1Z999AA10123456784/.test(n.message)), 'the courier is told it shipped');
+  assert.equal((await gear({ status: 'DELIVERED' })).body.enrollment.gearStatus, 'DELIVERED');
+  assert.deepEqual((await api('/api/campaigns/enrollments/mine', { headers: headers(advertiser) })).body.enrollments, []);
+  assert.equal((await enroll(advertiser)).status, 400, "can't enroll in your own campaign");
   assert.equal((await act('end', courier)).status, 403);
   assert.equal((await act('explode')).status, 400);
   const ended = await act('end');
@@ -97,6 +142,11 @@ test('campaigns come from a server catalog: advertisers submit, admins approve, 
   assert.equal(ended.body.campaign.status, 'completed');
   assert.equal(ended.body.campaign.endedReason, 'ADVERTISER');
   assert.ok(ended.body.campaign.endEmailSentAt, 'the advertiser is emailed the results');
+  // The enrolled courier is told it ended.
+  const notes = (await api('/api/notifications', { headers: headers(courier) })).body;
+  const list = Array.isArray(notes) ? notes : notes.notifications || [];
+  assert.ok(list.some((n: any) => n.title === 'Campaign ended: OpsCo' && n.metadata?.campaignId === id), JSON.stringify(list.slice(0, 3)));
+  assert.equal((await enroll(courier)).status, 409, 'ended campaigns take no one');
   // Ended is final: it can't be relaunched or resumed, and couriers can't start shifts.
   assert.equal((await act('resume')).status, 409);
   assert.equal((await act('launch')).status, 409);

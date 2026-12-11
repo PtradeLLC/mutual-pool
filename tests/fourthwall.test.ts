@@ -452,3 +452,31 @@ test('campaign lifecycle: launch starts the clock, pauses push the end out, the 
   assert.equal(actionForStatus('active', 'completed'), 'end');
   assert.equal(actionForStatus('active', 'rejected'), null);
 });
+
+test('campaign gear: US address and sizes are required; carriers get tracking links; status moves in order', async () => {
+  const { parseGearDetails, applyGearUpdate, trackingUrl } = await import('../src/server/campaignGear');
+  const ok = parseGearDetails({ shipTo: { street: ' 1  Main St ', city: 'Austin', state: 'tx', zipCode: '78701-1234' }, sizes: { jacketSize: 'xl', shirtSize: 'M' } }, 'Ana Lee');
+  assert.ok(!('error' in ok));
+  if (!('error' in ok)) {
+    assert.deepEqual(ok.shipTo, { name: 'Ana Lee', street: '1 Main St', city: 'Austin', state: 'TX', zipCode: '78701-1234' });
+    assert.deepEqual(ok.sizes, { jacketSize: 'XL', shirtSize: 'M' });
+  }
+  assert.ok('error' in parseGearDetails({ shipTo: { street: '1 Main St', city: 'Austin', state: 'TX', zipCode: '787' }, sizes: { jacketSize: 'L', shirtSize: 'L' } }, 'A'));
+  assert.ok('error' in parseGearDetails({ shipTo: { street: '1 Main St', city: 'Austin', state: 'TX', zipCode: '78701' }, sizes: { jacketSize: 'HUGE', shirtSize: 'L' } }, 'A'));
+  assert.ok('error' in parseGearDetails({}, 'A'));
+
+  assert.equal(trackingUrl('USPS', '9400 1'), 'https://tools.usps.com/go/TrackConfirmAction?tLabels=9400%201');
+  assert.equal(trackingUrl('Other', 'ABC123'), null);
+  assert.equal(trackingUrl('UPS', undefined), null);
+
+  const e: any = { id: 'e1', campaignId: 'c', userId: 'u', enrolledAt: '2026-12-11T00:00:00Z', gearStatus: 'TO_SHIP' };
+  const now = new Date('2026-12-12T00:00:00Z');
+  assert.equal(applyGearUpdate(e, { status: 'DELIVERED' }, 'adm', now), 'Mark it shipped first.');
+  assert.equal(applyGearUpdate(e, { status: 'SHIPPED', carrier: 'UPS', trackingNumber: '12' }, 'adm', now), 'Enter the tracking number (letters and numbers).');
+  assert.equal(applyGearUpdate(e, { status: 'SHIPPED', carrier: 'fedex', trackingNumber: '7712 3456 7890' }, 'adm', now), null);
+  assert.deepEqual([e.gearStatus, e.carrier, e.trackingNumber, e.shippedAt], ['SHIPPED', 'FedEx', '771234567890', now.toISOString()]);
+  assert.equal(applyGearUpdate(e, { status: 'DELIVERED' }, 'adm', now), null);
+  assert.equal(applyGearUpdate(e, { status: 'TO_SHIP' }, 'adm', now), null);
+  assert.equal(e.trackingNumber, undefined, 'undo clears the tracking number');
+  assert.equal(applyGearUpdate(e, { status: 'LOST' }, 'adm', now), 'Choose shipped, delivered or to ship.');
+});
