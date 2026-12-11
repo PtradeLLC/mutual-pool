@@ -25,6 +25,7 @@ import { CampaignReviewPanel } from './CampaignReviewPanel';
 import { ShiftPayoutsPanel } from './ShiftPayoutsPanel';
 import { FourthwallSetupPanel } from './FourthwallSetupPanel';
 import { AdvertiserInquiriesPanel } from './AdvertiserInquiriesPanel';
+import { CampaignGearShippingPanel } from './CampaignGearShippingPanel';
 import { FourthwallOrderModal } from './FourthwallOrderModal';
 import { 
   Sparkles, Send, ShieldCheck, AlertTriangle, Activity, RefreshCw, 
@@ -858,6 +859,8 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
         )}
 
         <AdvertiserInquiriesPanel />
+
+        <CampaignGearShippingPanel />
 
         <FourthwallSetupPanel />
 

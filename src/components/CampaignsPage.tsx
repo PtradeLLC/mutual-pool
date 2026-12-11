@@ -344,7 +344,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                       <div className="text-[10px] text-slate-500">{t('campaigns.enrolled.gearDelivery')}</div>
                       <div className="font-bold text-slate-800 capitalize flex items-center gap-1 mt-0.5">
                         <Truck className="w-3.5 h-3.5 text-[#005FB8]" />
-                        <span>{part.apparelDeliveryStatus}</span>
+                        <span>{part.apparelDeliveryStatus === 'shipped' ? 'Shipped' : part.apparelDeliveryStatus === 'delivered' ? 'Delivered' : 'Preparing your gear'}</span>
                       </div>
                     </div>
                     <div>
@@ -357,7 +357,13 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
 
                   {part.apparelShipmentTracking && (
                     <div className="text-[11px] text-slate-500 flex items-center justify-between pt-1 border-t border-slate-200">
-                      <span>{t('campaigns.enrolled.tracking')} <strong className="text-slate-700 font-mono">{part.apparelShipmentTracking}</strong></span>
+                      <span>
+                        {t('campaigns.enrolled.tracking')}{' '}
+                        {part.apparelCarrier ? `${part.apparelCarrier} ` : ''}
+                        {part.apparelTrackingUrl
+                          ? <a href={part.apparelTrackingUrl} target="_blank" rel="noopener noreferrer" className="text-[#005FB8] underline font-mono font-semibold">{part.apparelShipmentTracking}</a>
+                          : <strong className="text-slate-700 font-mono">{part.apparelShipmentTracking}</strong>}
+                      </span>
                       <span className="text-emerald-600 font-semibold">{t('campaigns.enrolled.activeAmbassador')}</span>
                     </div>
                   )}

@@ -100,6 +100,7 @@ import { designVariants } from './src/server/gearArtDirector';
 import { renderDesignPng } from './src/server/gearDesigner';
 import { renderZoneArtwork, catalogZonePixels } from './src/server/gearArtwork';
 import { advertiserStatus } from './src/server/advertiserApproval';
+import { parseGearDetails, applyGearUpdate, courierEnrollmentView, trackingUrl, type CampaignEnrollment } from './src/server/campaignGear';
 import { actionForStatus, applyCampaignAction, endCampaign, campaignsDueToEnd, campaignResults, campaignEndedEmail, type CampaignAction, type CampaignEndReason, type LifecycleCampaign } from './src/server/campaignLifecycle';
 import { GEAR_MARKUP, gearPrices, gearUnitCost, gearUnitPrice, orderMargin, parsePriceInput, templateUnitCost } from './src/server/gearPricing';
 import {
@@ -2503,6 +2504,9 @@ let creatorTaxForms: CreatorTaxForm[] = [];
 let campaigns: AdCampaign[] = [];
 // Set where the campaign routes are registered; the scheduler tick ends campaigns through it.
 let campaignEnder: ((c: LifecycleCampaign, reason: CampaignEndReason, now: Date) => void) | null = null;
+// Couriers who enrolled in a brand campaign: where to ship their gear, its
+// shipping status, and who to tell when the campaign ends (src/server/campaignGear.ts).
+let campaignEnrollments: CampaignEnrollment[] = [];
 // Settlement sweep runs by week (src/server/sweepSchedule.ts).
 let sweepRuns: SweepRun[] = [];
 let custodyMovements: CustodyMovement[] = [];
@@ -6575,12 +6579,131 @@ Return ONLY a valid JSON object in this exact schema:
         campaign.endEmailSentAt = now.toISOString();
       }
     }
+    // Couriers who enrolled or worked a shift on it: in the app and by email.
+    const courierIds = new Set<string>([
+      ...campaignEnrollments.filter(e => e.campaignId === campaign.id).map(e => e.userId),
+      ...shifts.filter(sh => sh.campaign.id === campaign.id).map(sh => sh.courierId),
+    ]);
+    courierIds.delete(campaign.createdByUserId || '');
+    for (const id of courierIds) {
+      const courier = users.find(u => u.id === id);
+      if (!courier) continue;
+      const mine = shifts.filter(sh => sh.campaign.id === campaign.id && sh.courierId === id && sh.status === 'COMPLETED' && sh.payoutEligible).length;
+      const thanks = mine ? `You completed ${mine} verified shift${mine === 1 ? '' : 's'} for it; pay for verified shifts is still sent as usual.` : 'No more shifts can be started for it.';
+      createNotification({
+        userId: id,
+        type: 'STATUS_CHANGE',
+        title: `Campaign ended: ${campaign.brandName}`,
+        message: `"${campaign.title}" has ended. ${thanks} Find another campaign in Campaigns.`,
+        metadata: { campaignId: campaign.id },
+      });
+      if (courier.email) {
+        sendEmail({
+          to: courier.email,
+          kind: 'campaign_ended_courier',
+          subject: `The ${campaign.brandName} campaign has ended`,
+          text: `Hi ${(courier.displayName || '').split(' ')[0] || 'there'},\n\nThe brand campaign "${campaign.title}" for ${campaign.brandName} has ended, so new shifts can't be started for it.\n\n${thanks}\n\nThanks for repping ${campaign.brandName}. You can keep the campaign gear unless the campaign said otherwise. New campaigns are listed under Campaigns in the app:\n${appUrl()}\n\nThe MutualPool team`,
+          onChange: requestFlush,
+        });
+      }
+    }
     if (reason !== 'ADMIN') {
       notifyAdmins({ title: '🏁 Campaign ended', message: `"${campaign.title}" (${campaign.brandName}) ended${reason === 'SCHEDULE' ? ' at the end of its run' : ' by the advertiser'}. ${results.shifts} verified shifts.`, metadata: { campaignId: campaign.id } });
     }
   }
   campaignEnder = (c, reason, now) => finishCampaign(c, reason, now);
 
+
+  // A courier enrolls in a live campaign with where to ship the gear and their
+  // sizes (one record per courier and campaign). Enrolling again before the
+  // gear ships updates the address and sizes.
+  app.post('/api/campaigns/:id/enroll', (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user || user.id === 'usr_guest') return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const campaign = campaigns.find(c => c.id === req.params.id);
+    if (!campaign || (campaign.status !== 'recruiting' && campaign.status !== 'active')) {
+      return res.status(409).json({ error: 'CAMPAIGN_NOT_OPEN', message: 'This campaign is not taking couriers right now.' });
+    }
+    if (campaign.createdByUserId === user.id) return res.status(400).json({ error: 'OWN_CAMPAIGN', message: "You can't enroll in your own campaign." });
+    const details = parseGearDetails(req.body, user.displayName || '');
+    if ('error' in details) return res.status(400).json({ error: 'INVALID_SHIPPING', message: details.error });
+    let enrollment = campaignEnrollments.find(e => e.campaignId === campaign.id && e.userId === user.id);
+    const isNew = !enrollment;
+    if (!enrollment) {
+      enrollment = { id: `cenr_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, campaignId: campaign.id, userId: user.id, enrolledAt: new Date().toISOString(), gearStatus: 'TO_SHIP' };
+      campaignEnrollments.push(enrollment);
+    }
+    if (!enrollment.gearStatus || enrollment.gearStatus === 'TO_SHIP') {
+      enrollment.shipTo = details.shipTo;
+      enrollment.sizes = details.sizes;
+    }
+    requestFlush();
+    if (isNew) {
+      notifyAdmins({ title: '📦 Campaign gear to ship', message: `${user.displayName} enrolled in "${campaign.title}" (${campaign.brandName}). Ship their gear from Admin Ops > Campaign gear shipping.`, metadata: { campaignId: campaign.id, enrollmentId: enrollment.id } });
+    }
+    res.json({ enrollment: courierEnrollmentView(enrollment, campaign) });
+  });
+
+  // A courier's own enrollments and gear status.
+  app.get('/api/campaigns/enrollments/mine', (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user || user.id === 'usr_guest') return res.json({ enrollments: [] });
+    res.json({ enrollments: campaignEnrollments.filter(e => e.userId === user.id).map(e => courierEnrollmentView(e, campaigns.find(c => c.id === e.campaignId))) });
+  });
+
+  // Admin: every enrollment with where to ship the gear.
+  app.get('/api/admin/campaign-enrollments', (req: Request, res: Response) => {
+    if (!getCurrentUser(req) || !checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+    res.json({
+      enrollments: campaignEnrollments.map(e => {
+        const courier = users.find(u => u.id === e.userId);
+        return {
+          ...courierEnrollmentView(e, campaigns.find(c => c.id === e.campaignId)),
+          courier: { id: e.userId, name: courier?.displayName || 'Unknown courier', email: courier?.email || null },
+        };
+      }).sort((a, b) => (a.gearStatus === 'TO_SHIP' ? 0 : 1) - (b.gearStatus === 'TO_SHIP' ? 0 : 1) || a.enrolledAt.localeCompare(b.enrolledAt)),
+    });
+  });
+
+  // Admin records that a courier's gear shipped (carrier + tracking) or arrived.
+  app.post('/api/admin/campaign-enrollments/:id/gear', (req: Request, res: Response) => {
+    const admin = getCurrentUser(req);
+    if (!admin || !checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+    const enrollment = campaignEnrollments.find(e => e.id === req.params.id);
+    if (!enrollment) return res.status(404).json({ error: 'NOT_FOUND', message: 'Enrollment not found.' });
+    const refused = applyGearUpdate(enrollment, req.body, admin.id, new Date());
+    if (refused) return res.status(400).json({ error: 'INVALID_UPDATE', message: refused });
+    requestFlush();
+    const campaign = campaigns.find(c => c.id === enrollment.campaignId);
+    const courier = users.find(u => u.id === enrollment.userId);
+    addAuditLog(undefined, admin.id, admin.displayName, 'CAMPAIGN_STATUS_CHANGED' as any,
+      `Campaign gear for ${courier?.displayName || enrollment.userId} (${campaign?.title || enrollment.campaignId}): ${enrollment.gearStatus}${enrollment.trackingNumber ? ` via ${enrollment.carrier} ${enrollment.trackingNumber}` : ''}.`,
+      { enrollmentId: enrollment.id, campaignId: enrollment.campaignId, gearStatus: enrollment.gearStatus });
+    if (courier && enrollment.gearStatus === 'SHIPPED') {
+      const url = trackingUrl(enrollment.carrier, enrollment.trackingNumber);
+      const brand = campaign?.brandName || 'campaign';
+      createNotification({
+        userId: courier.id,
+        type: 'STATUS_CHANGE',
+        title: `Your ${brand} gear has shipped`,
+        message: `${enrollment.carrier} tracking ${enrollment.trackingNumber}. You'll see it under Campaigns.`,
+        metadata: { campaignId: enrollment.campaignId, enrollmentId: enrollment.id },
+        ...(url ? { actionUrl: url } : {}),
+      });
+      if (courier.email) {
+        sendEmail({
+          to: courier.email,
+          kind: 'campaign_gear_shipped',
+          subject: `Your ${brand} gear is on its way`,
+          text: `Hi ${(courier.displayName || '').split(' ')[0] || 'there'},\n\nYour gear for the campaign "${campaign?.title || ''}" has shipped.\n\nCarrier: ${enrollment.carrier}\nTracking number: ${enrollment.trackingNumber}${url ? `\nTrack it: ${url}` : ''}\n\nWhen it arrives, wear it on your shifts for this campaign; the app checks for it in your shift photos.\n\nThe MutualPool team\n${appUrl()}`,
+          onChange: requestFlush,
+        });
+      }
+    } else if (courier && enrollment.gearStatus === 'DELIVERED') {
+      createNotification({ userId: courier.id, type: 'STATUS_CHANGE', title: `Your ${campaign?.brandName || 'campaign'} gear was delivered`, message: `You can start shifts for "${campaign?.title || 'the campaign'}" wearing it.`, metadata: { campaignId: enrollment.campaignId, enrollmentId: enrollment.id } });
+    }
+    res.json({ enrollment: courierEnrollmentView(enrollment, campaign) });
+  });
 
   // The advertiser who owns the campaign (or an admin) launches, pauses,
   // resumes or ends it. Body: { action } or the older { status }.
@@ -15242,6 +15365,7 @@ function registerPersistentState(): void {
   registerCollection({ collection: 'depositDefaults', get: () => depositDefaults, set: docs => { depositDefaults = docs; } });
   registerCollection({ collection: 'achCollections', get: () => achCollections, set: docs => { achCollections = docs; } });
   registerCollection({ collection: 'campaigns', get: () => campaigns, set: docs => { campaigns = docs; } });
+  registerCollection({ collection: 'campaignEnrollments', get: () => campaignEnrollments, set: docs => { campaignEnrollments = docs; } });
   registerCollection({ collection: 'sweepRuns', get: () => sweepRuns, set: docs => { sweepRuns = docs; } });
   registerCollection({ collection: 'custodyMovements', get: () => custodyMovements, set: docs => { custodyMovements = docs; } });
   registerCollection({ collection: 'custodySettings', get: () => (custodySettings ? [custodySettings] : []), set: docs => { custodySettings = (docs && docs[0]) || null; } });

@@ -61,14 +61,39 @@ export const CampaignEnrollmentModal: React.FC<CampaignEnrollmentModalProps> = (
     setStep('shipping');
   };
 
-  const handleFinalSubmit = (e: React.FormEvent) => {
+  const [enrolling, setEnrolling] = useState(false);
+  const handleFinalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!streetAddress || !city || !state || !zipCode) {
       setErrorMsg(t('campaigns.enroll.errorShipping'));
       return;
     }
+    if (enrolling) return;
 
     setErrorMsg(null);
+    // Sent to MutualPool, which ships the gear to this address and tells the
+    // courier when it ships and when the campaign ends.
+    setEnrolling(true);
+    try {
+      const res = await fetch(`/api/campaigns/${encodeURIComponent(campaign.id)}/enroll`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          shipTo: { name: currentUser.displayName || currentUser.name || '', street: streetAddress, city, state, zipCode },
+          sizes: { jacketSize, shirtSize },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.message || data.error || 'Could not enroll you in this campaign. Please try again.');
+        return;
+      }
+    } catch {
+      setErrorMsg('Could not reach MutualPool. Check your connection and try again.');
+      return;
+    } finally {
+      setEnrolling(false);
+    }
 
     const newParticipation: CourierCampaignParticipation = {
       id: `part_${Date.now()}`,
@@ -82,7 +107,6 @@ export const CampaignEnrollmentModal: React.FC<CampaignEnrollmentModalProps> = (
       totalEarningsAccumulated: 0,
       status: 'active',
       apparelDeliveryStatus: 'processing',
-      apparelShipmentTracking: `1Z9999999${Math.floor(10000000 + Math.random() * 90000000)}`,
       gearDeliveryAddress: {
         street: streetAddress,
         city,
@@ -388,7 +412,8 @@ export const CampaignEnrollmentModal: React.FC<CampaignEnrollmentModalProps> = (
               </button>
               <button
                 type="submit"
-                className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all shadow-md flex items-center gap-2 cursor-pointer"
+                disabled={enrolling}
+                className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold transition-all shadow-md flex items-center gap-2 cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 <span>{t('campaigns.enroll.btnConfirmEnroll')}</span>

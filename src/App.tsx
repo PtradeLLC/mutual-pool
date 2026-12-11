@@ -364,9 +364,66 @@ export default function App() {
     return () => window.removeEventListener('mutualpool_campaigns_changed', onChanged);
   }, []);
 
+  // Gear shipping status comes from the server (GET /api/campaigns/enrollments/mine).
+  // Tracking numbers are only ever the real ones MutualPool recorded.
+  const fetchMyEnrollments = async () => {
+    if (!currentUser) return;
+    try {
+      const res = await fetch('/api/campaigns/enrollments/mine', { headers: { Accept: 'application/json' } });
+      if (!res.ok) return;
+      const data = await readJson(res);
+      if (!Array.isArray(data?.enrollments)) return;
+      const toLocal: Record<string, CourierCampaignParticipation['apparelDeliveryStatus']> = { TO_SHIP: 'processing', SHIPPED: 'shipped', DELIVERED: 'delivered' };
+      setParticipations(prev => {
+        const byCampaign = new Map<string, any>(data.enrollments.map((e: any) => [e.campaignId, e]));
+        const next: CourierCampaignParticipation[] = prev.map(p => {
+          const e = byCampaign.get(p.campaignId);
+          if (!e) {
+            // Enrolled before enrollments were recorded: drop the old made-up tracking number.
+            const { apparelShipmentTracking: _fake, apparelCarrier: _c, apparelTrackingUrl: _u, ...rest } = p;
+            return rest as CourierCampaignParticipation;
+          }
+          byCampaign.delete(p.campaignId);
+          return {
+            ...p,
+            apparelDeliveryStatus: toLocal[e.gearStatus] || 'processing',
+            apparelShipmentTracking: e.trackingNumber || undefined,
+            apparelCarrier: e.carrier || undefined,
+            apparelTrackingUrl: e.trackingUrl || undefined,
+            ...(e.campaignStatus === 'completed' ? { status: 'completed' as const } : {}),
+          };
+        });
+        // Enrolled on another device.
+        for (const e of byCampaign.values()) {
+          next.push({
+            id: e.id,
+            userId: currentUser.id,
+            userName: currentUser.displayName || '',
+            campaignId: e.campaignId,
+            campaignTitle: e.campaignTitle,
+            brandName: e.brandName,
+            dailyRate: e.dailyRate,
+            totalEarningsAccumulated: 0,
+            status: e.campaignStatus === 'completed' ? 'completed' : 'active',
+            apparelDeliveryStatus: toLocal[e.gearStatus] || 'processing',
+            apparelShipmentTracking: e.trackingNumber || undefined,
+            apparelCarrier: e.carrier || undefined,
+            apparelTrackingUrl: e.trackingUrl || undefined,
+            enrolledAt: String(e.enrolledAt).slice(0, 10),
+          } as CourierCampaignParticipation);
+        }
+        try { localStorage.setItem('mutualpool_participations', JSON.stringify(next)); } catch { /* storage silent */ }
+        return next;
+      });
+    } catch {
+      // keep what we have
+    }
+  };
+
   // Fetch (and re-fetch) campaigns whenever the signed-in user changes.
   useEffect(() => {
     fetchCampaigns();
+    fetchMyEnrollments();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser?.id]);
 
