@@ -17,10 +17,10 @@
 import sharp from 'sharp';
 import type { GearColor } from '../types';
 import { GARMENT_HEX } from '../lib/gearArtSpec';
+import { generateOpenAIImages, OpenAIImageError, OPENAI_IMAGE_MODEL } from './openaiImages';
 
-export const ILLUSTRATION_MODEL = () => process.env.GEAR_IMAGE_MODEL || 'gpt-image-2.5-sunburst';
+export const ILLUSTRATION_MODEL = () => process.env.GEAR_IMAGE_MODEL || OPENAI_IMAGE_MODEL();
 const LONG_SIDE = () => Math.min(2560, Math.max(1024, Number(process.env.GEAR_IMAGE_LONG_SIDE) || 2048));
-const TIMEOUT_MS = 150_000;
 /** Above this share of the picture vanishing into the garment, it's drawn again. */
 export const MAX_CLASH = 0.25;
 /** Print areas smaller than this (shorter side, px) are text only. */
@@ -108,31 +108,18 @@ export class IllustrationError extends Error {
 
 export async function openaiImages(prompt: string, size: string, n: number): Promise<Buffer[]> {
   if (STUB()) return Promise.all(Array.from({ length: n }, (_, i) => stubPicture(size, i)));
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
-    const r = await fetch('https://api.openai.com/v1/images/generations', {
-      method: 'POST',
-      signal: ctrl.signal,
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
-      body: JSON.stringify({ model: ILLUSTRATION_MODEL(), prompt, size, quality: 'high', background: 'transparent', output_format: 'png', n }),
-    });
-    const j: any = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      const code = String(j?.error?.code || '');
-      if (code === 'moderation_blocked' || /safety|policy/i.test(String(j?.error?.message))) throw new IllustrationError("That description can't be illustrated. Try describing the picture differently.", 400);
-      if (r.status === 429) throw new IllustrationError('The illustrator is busy. Please try again in a minute.', 503);
-      console.warn(`[gear illustration] OpenAI ${r.status}:`, String(j?.error?.message || '').slice(0, 300));
-      throw new IllustrationError(`The illustrator is unavailable right now (${r.status}).`, 503);
-    }
-    const out = (j?.data || []).map((d: any) => (d?.b64_json ? Buffer.from(d.b64_json, 'base64') : null)).filter(Boolean) as Buffer[];
-    if (!out.length) throw new IllustrationError('The illustrator returned no picture. Please try again.');
-    return out;
+    const { images } = await generateOpenAIImages({ prompt, size, n, model: ILLUSTRATION_MODEL(), quality: 'high', background: 'transparent', outputFormat: 'png' });
+    return images;
   } catch (err) {
-    if ((err as Error)?.name === 'AbortError') throw new IllustrationError('The illustrator took too long. Please try again.', 504);
+    if (err instanceof OpenAIImageError) {
+      if (err.refused) throw new IllustrationError("That description can't be illustrated. Try describing the picture differently.", 400);
+      if (err.status === 429) throw new IllustrationError('The illustrator is busy. Please try again in a minute.', 503);
+      if (err.code === 'timeout') throw new IllustrationError('The illustrator took too long. Please try again.', 504);
+      console.warn('[gear illustration]', err.message);
+      throw new IllustrationError(`The illustrator is unavailable right now (${err.status}).`, 503);
+    }
     throw err;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

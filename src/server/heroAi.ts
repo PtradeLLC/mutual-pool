@@ -7,18 +7,22 @@
 //           (search grounding and image generation have no free quota).
 //   groq    Copy only (GROQ_API_KEY): writes the analysis and concepts when
 //           Gemini cannot. It has no web search, so it never discovers trends.
-//   runway  Images only (RUNWAY_API_KEY): makes the picture when Gemini cannot.
+//   openai  Images (OPENAI_API_KEY): the first choice for the picture
+//           (src/server/openaiImages.ts, 16:9 at 2048x1152).
+//   runway  Images only (RUNWAY_API_KEY): makes the picture when the others cannot.
 //   stub    Fixed, offline output for tests and local development. Selected
 //           with HERO_AI_PROVIDER=stub and never available in production.
 //
 // Copy and images each try their providers in order and move to the next when
-// one fails. Gemini goes first unless HERO_TEXT_PROVIDER / HERO_IMAGE_PROVIDER
-// names another. Trend discovery needs search, so it is Gemini only.
+// one fails. Copy: Gemini, then Groq. Images: OpenAI, then Gemini, then Runway.
+// HERO_TEXT_PROVIDER / HERO_IMAGE_PROVIDER can name another to go first.
+// Trend discovery needs search, so it is Gemini only.
 //
 // Every function either returns clean data or throws; callers record the
 // failure and the hero keeps showing what it showed before.
 
 import { GoogleGenAI, Type } from '@google/genai';
+import { generateOpenAIImages } from './openaiImages';
 import Groq from 'groq-sdk';
 import {
   HERO_CATEGORIES, HERO_CATEGORY_LABELS, HERO_SERVICES, HERO_SERVICE_LABELS, HERO_CTA_DESTINATIONS, HERO_CTA_LABELS,
@@ -59,7 +63,8 @@ function providerOrder(preferred: string | undefined, available: Array<[string, 
   return names.includes(first) ? [first, ...names.filter(n => n !== first)] : names;
 }
 const copyProviders = () => providerOrder(process.env.HERO_TEXT_PROVIDER, [['gemini', Boolean(process.env.GEMINI_API_KEY)], ['groq', Boolean(process.env.GROQ_API_KEY)]]);
-const imageProviders = () => providerOrder(process.env.HERO_IMAGE_PROVIDER, [['gemini', Boolean(process.env.GEMINI_API_KEY)], ['runway', Boolean(process.env.RUNWAY_API_KEY)]]);
+const imageProviders = () => providerOrder(process.env.HERO_IMAGE_PROVIDER, [['openai', Boolean(process.env.OPENAI_API_KEY)], ['gemini', Boolean(process.env.GEMINI_API_KEY)], ['runway', Boolean(process.env.RUNWAY_API_KEY)]]);
+const OPENAI_HERO_MODEL = () => process.env.HERO_OPENAI_IMAGE_MODEL || 'gpt-image-2.5-sunburst';
 
 export interface HeroAiStatus {
   provider: string;
@@ -76,7 +81,7 @@ export function heroAiStatus(isProduction: boolean): HeroAiStatus {
   const copy = copyProviders();
   const image = imageProviders();
   const modelOf = (name: string) => (name === 'gemini' ? TEXT_MODEL() : name === 'groq' ? GROQ_MODEL() : name);
-  const imageModelOf = (name: string) => (name === 'gemini' ? IMAGE_MODEL() : name === 'runway' ? `runway ${RUNWAY_MODEL}` : name);
+  const imageModelOf = (name: string) => (name === 'openai' ? OPENAI_HERO_MODEL() : name === 'gemini' ? IMAGE_MODEL() : name === 'runway' ? `runway ${RUNWAY_MODEL}` : name);
   const configured = copy.length > 0 && image.length > 0;
   return {
     provider: configured ? `copy: ${copy.join(' then ')}; images: ${image.join(' then ')}` : 'none',
@@ -127,7 +132,7 @@ export function getHeroAiProvider(isProduction: boolean): HeroAiProvider | null 
       return firstThatWorks('copy', copyProviders(), name => (name === 'groq' ? groqConcepts(trend, settings) : gemini.generateConcepts(trend, settings)));
     },
     generateImage(prompt) {
-      return firstThatWorks('images', imageProviders(), name => (name === 'runway' ? runwayImage(prompt) : gemini.generateImage(prompt)));
+      return firstThatWorks('images', imageProviders(), name => (name === 'openai' ? openaiHeroImage(prompt) : name === 'runway' ? runwayImage(prompt) : gemini.generateImage(prompt)));
     },
     factCheck(copies) {
       return firstThatWorks('copy', copyProviders(), name => (name === 'groq' ? groqFactCheck(copies) : gemini.factCheck(copies)));
@@ -467,6 +472,15 @@ export function fitRunwayPrompt(prompt: string): string {
   const rules = 'Cinematic wide 16:9 marketing photograph, one clear focal point, lower third darker and uncluttered. Original imagery only: no text, letters, logos, brand marks or watermarks; no real people, celebrities, characters, team kits or trademarked designs. Everyday adults in plain unbranded clothing, warm optimistic mood.';
   const scene = prompt.slice(0, RUNWAY_PROMPT_LIMIT - rules.length - 1).replace(/\s+\S*$/, '');
   return `${scene} ${rules}`;
+}
+
+// --- OpenAI (images) ---
+
+// 16:9 like the other providers; the hero image is cropped and optimized after (optimizeHeroImage).
+async function openaiHeroImage(prompt: string): Promise<GeneratedImage> {
+  const { images, model, mimeType } = await generateOpenAIImages({ prompt, size: '2048x1152', model: OPENAI_HERO_MODEL(), quality: 'high', background: 'opaque', outputFormat: 'png' });
+  if (images[0].length < 1000) throw new Error('The OpenAI image was empty.');
+  return { data: images[0], mimeType, model };
 }
 
 async function runwayImage(prompt: string): Promise<GeneratedImage> {
