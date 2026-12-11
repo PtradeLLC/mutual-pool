@@ -919,8 +919,11 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                       <td className="px-3.5 py-3 font-mono">
                         <div className="font-bold text-gray-900">{d.quantity} units</div>
                         <div className="text-[10px] text-emerald-700 font-bold">
-                          ${d.totalEstimatedCostUsd.toFixed(2)} (${d.unitCostUsd.toFixed(2)}/unit)
+                          Sponsor pays ${d.totalEstimatedCostUsd.toFixed(2)} (${d.unitCostUsd.toFixed(2)}/unit)
                         </div>
+                        {d.fourthwallUnitCostUsd ? (
+                          <div className="text-[10px] text-gray-500">Our cost ~${(d.fourthwallUnitCostUsd * d.quantity).toFixed(2)} before shipping</div>
+                        ) : null}
                       </td>
 
                       <td className="px-3.5 py-3">

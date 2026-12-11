@@ -74,3 +74,32 @@ export function reportIncident(severity: IncidentSeverity, kind: string, message
   }
   return incident;
 }
+
+// An AI provider refusing for billing or quota reasons (e.g. Gemini's 402
+// "prepayment credits are depleted") is reported at most once an hour per
+// provider, so the admin health view shows it without flooding the webhook.
+const lastAiAlert = new Map<string, number>();
+const AI_ALERT_EVERY_MS = 60 * 60 * 1000;
+
+export function aiBillingProblem(err: unknown): string | null {
+  const e = err as { status?: number; code?: number; message?: string } | undefined;
+  const status = Number(e?.status ?? e?.code);
+  const text = String(e?.message || err || '');
+  if (status === 402 || /prepayment credits|billing|insufficient.?(funds|credit|balance)/i.test(text)) return 'out of credits';
+  if (status === 429 || /RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(text)) return 'over its quota';
+  if (status === 401 || status === 403 || /API key not valid|invalid api key|PERMISSION_DENIED/i.test(text)) return 'refusing the API key';
+  return null;
+}
+
+export function noteAiFailure(provider: 'Gemini' | 'Groq', where: string, err: unknown): void {
+  const problem = aiBillingProblem(err);
+  if (!problem) return;
+  const key = `${provider}:${problem}`;
+  const now = Date.now();
+  if (now - (lastAiAlert.get(key) || 0) < AI_ALERT_EVERY_MS) return;
+  lastAiAlert.set(key, now);
+  const fix = provider === 'Gemini'
+    ? 'Add credits or billing in Google AI Studio (ai.studio > your project > Billing).'
+    : 'Check the Groq account (console.groq.com > Billing).';
+  reportIncident('error', 'ai_provider_unavailable', `${provider} is ${problem} (seen in ${where}). Features fall back to ${provider === 'Gemini' ? 'Groq or built-in answers' : 'built-in answers'} until it is fixed. ${fix}`, { provider, where });
+}

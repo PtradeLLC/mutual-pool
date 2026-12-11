@@ -8,7 +8,47 @@ interface GearRow {
   zones: { zone: GearPrintZone; label: string }[];
   colors: GearColor[];
   setup: FourthwallGearSetup | null;
+  pricing?: { unitCostUsd: number; costIsEstimate: boolean; sponsorPriceUsd: number; priceIsDefault: boolean; markupPct: number };
 }
+
+const money = (n: number) => `$${n.toFixed(2)}`;
+
+/** Our cost and the sponsor's price per unit for one gear item. */
+const PricingRow: React.FC<{ row: GearRow; saving: boolean; onSave: (body: Record<string, unknown>) => void }> = ({ row, saving, onSave }) => {
+  const p = row.pricing;
+  const [cost, setCost] = useState('');
+  const [price, setPrice] = useState('');
+  useEffect(() => {
+    setCost(p && !p.costIsEstimate ? p.unitCostUsd.toFixed(2) : '');
+    setPrice(p && !p.priceIsDefault ? p.sponsorPriceUsd.toFixed(2) : '');
+  }, [p?.unitCostUsd, p?.sponsorPriceUsd, p?.costIsEstimate, p?.priceIsDefault]);
+  if (!p) return null;
+  const margin = p.sponsorPriceUsd - p.unitCostUsd;
+  return (
+    <div className="bg-slate-50 rounded-lg p-2 space-y-1.5">
+      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Pricing per unit</div>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-[11px] text-slate-600">
+          Our Fourthwall cost
+          <input inputMode="decimal" value={cost} placeholder={p.unitCostUsd.toFixed(2)} onChange={e => setCost(e.target.value.replace(/[^\d.]/g, '').slice(0, 7))} className="mt-0.5 block w-24 px-2 py-1 border border-[#DDE1E6] rounded-lg text-xs text-slate-900" />
+        </label>
+        <label className="text-[11px] text-slate-600">
+          Sponsor price
+          <input inputMode="decimal" value={price} placeholder={`${p.sponsorPriceUsd.toFixed(2)} (default)`} onChange={e => setPrice(e.target.value.replace(/[^\d.]/g, '').slice(0, 7))} className="mt-0.5 block w-32 px-2 py-1 border border-[#DDE1E6] rounded-lg text-xs text-slate-900" />
+        </label>
+        <button type="button" disabled={saving} onClick={() => onSave({ unitCostUsd: cost || null, sponsorPriceUsd: price || null })} className="px-2.5 py-1 rounded-lg bg-[#005FB8] disabled:opacity-50 text-white text-[11px] font-bold">
+          Save prices
+        </button>
+      </div>
+      <div className="text-[11px] text-slate-600">
+        Sponsors pay <strong>{money(p.sponsorPriceUsd)}</strong>; we pay Fourthwall {p.costIsEstimate ? 'about ' : ''}{money(p.unitCostUsd)}
+        {' '}(margin <strong className={margin > 0 ? 'text-emerald-700' : 'text-red-700'}>{money(margin)}</strong> before shipping).
+        {p.priceIsDefault ? ` The sponsor price is our cost plus ${p.markupPct}%; enter a price to set your own.` : ''}
+        {p.costIsEstimate ? ' The cost is an estimate: enter what Fourthwall charges you.' : ''}
+      </div>
+    </div>
+  );
+};
 
 interface TemplateHit {
   productId: string;
@@ -76,6 +116,7 @@ export const FourthwallSetupPanel: React.FC = () => {
       if (!res.ok) { setMessage({ ok: false, text: data.message || 'Could not save.' }); return; }
       setGear(rows => rows.map(r => (r.type === type ? { ...r, setup: data.setup } : r)));
       setMessage({ ok: true, text: 'Saved.' });
+      load();
       setSearchFor(null);
       setHits([]);
     } finally {
@@ -99,7 +140,7 @@ export const FourthwallSetupPanel: React.FC = () => {
         </button>
       </div>
       <p className="text-[11px] text-slate-600">
-        Choose the Fourthwall product each gear item is printed on. When a design is approved, its artwork is put on that product (kept hidden from your shop); the order is placed separately.
+        Choose the Fourthwall product each gear item is printed on, and what sponsors pay for it. When a design is approved, its artwork is put on that product (kept hidden from your shop); the order is placed separately. Sponsors never see our Fourthwall cost.
       </p>
       {status && !status.connected && (
         <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
@@ -165,6 +206,8 @@ export const FourthwallSetupPanel: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              {s && <PricingRow row={row} saving={saving === row.type} onSave={body => save(row.type, body)} />}
 
               {s && (
                 <div className="grid sm:grid-cols-2 gap-3">

@@ -22,6 +22,7 @@ import {
   sanitizeArtSpec, type ZoneArtSpec, type ArtIcon,
 } from '../lib/gearArtSpec';
 import { renderDesignPng, type DesignMetrics } from './gearDesigner';
+import { noteAiFailure } from './alerts';
 
 const TEXT_MODEL = () => process.env.GEAR_AI_MODEL || process.env.HERO_TEXT_MODEL || 'gemini-3.7-flash';
 const GROQ_MODEL = () => process.env.GEAR_GROQ_MODEL || process.env.HERO_GROQ_MODEL || 'openai/gpt-oss-120b';
@@ -362,8 +363,9 @@ export async function designVariants(b: ArtBrief): Promise<ArtResult> {
       raw = provider === 'gemini' ? await proposeWithGemini(b, 5) : await proposeWithGroq(b, 5);
     } catch (err) {
       console.warn(`[gear art] ${provider} failed:`, (err as Error)?.message);
+      noteAiFailure(provider === 'gemini' ? 'Gemini' : 'Groq', 'Gear Studio designer', err);
       if (provider === 'gemini' && process.env.GROQ_API_KEY) {
-        try { raw = await proposeWithGroq(b, 5); provider = 'groq'; } catch (e2) { console.warn('[gear art] groq failed:', (e2 as Error)?.message); }
+        try { raw = await proposeWithGroq(b, 5); provider = 'groq'; } catch (e2) { console.warn('[gear art] groq failed:', (e2 as Error)?.message); noteAiFailure('Groq', 'Gear Studio designer', e2); }
       }
       if (!raw) { provider = 'presets'; notes.push('The AI designer was unavailable, so these are MutualPool\'s preset designs.'); }
     }
@@ -381,7 +383,7 @@ export async function designVariants(b: ArtBrief): Promise<ArtResult> {
   if (!rendered.length) throw new Error('No design could be drawn.');
 
   let scores: Array<{ score: number; critique: string }> | null = null;
-  try { scores = await visionScores(rendered, b); } catch (err) { console.warn('[gear art] vision scoring failed:', (err as Error)?.message); }
+  try { scores = await visionScores(rendered, b); } catch (err) { console.warn('[gear art] vision scoring failed:', (err as Error)?.message); noteAiFailure('Gemini', 'Gear Studio scoring', err); }
   rendered.forEach((v, i) => {
     const base = scores ? scores[i].score : 7;
     v.score = Math.round(Math.max(1, base - legibilityPenalty(v)) * 10) / 10;

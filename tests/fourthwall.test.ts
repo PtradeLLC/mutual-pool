@@ -346,3 +346,42 @@ test('artwork is a transparent PNG of the print area with the text drawn on it',
   const sleeve = await renderZoneArtwork({ ...zone, sponsorMessage: 'ADVERTISE WITH US' }, 450, 2100);
   assert.deepEqual([sleeve.width, sleeve.height], [450, 2100]);
 });
+
+test('gear pricing: cost plus 50% rounded up, admin prices win, and the margin is per order', async () => {
+  const { gearUnitCost, gearUnitPrice, templateUnitCost, orderMargin, parsePriceInput, ESTIMATED_UNIT_COST_USD } = await import('../src/server/gearPricing');
+  assert.equal(gearUnitCost('HOODIE'), ESTIMATED_UNIT_COST_USD.HOODIE);
+  assert.equal(gearUnitPrice('HOODIE'), Math.ceil(ESTIMATED_UNIT_COST_USD.HOODIE * 1.5));
+  assert.equal(gearUnitPrice('FLEET_POLO', { unitCostUsd: 21.4 }), 33, '32.10 rounds up to 33');
+  assert.equal(gearUnitPrice('FLEET_POLO', { unitCostUsd: 21.4, sponsorPriceUsd: 39.99 }), 39.99);
+  for (const t of Object.keys(ESTIMATED_UNIT_COST_USD) as Array<keyof typeof ESTIMATED_UNIT_COST_USD>) assert.ok(gearUnitPrice(t) > gearUnitCost(t), t);
+
+  const variants = (prices: number[], available = true) => prices.map(p => ({ available, price: { value: p, currency: 'USD' } }));
+  const template = { colorVariants: [
+    { color: { name: 'Black' }, available: true, sizeVariants: variants([24, 24, 27.5]) },
+    { color: { name: 'Gold' }, available: true, sizeVariants: variants([31]) },
+    { color: { name: 'Gone' }, available: false, sizeVariants: variants([90]) },
+  ] };
+  assert.equal(templateUnitCost(template, ['Black']), 27.5, 'the dearest size of the colors in use');
+  assert.equal(templateUnitCost(template), 31);
+  assert.equal(templateUnitCost({ colorVariants: [] }), null);
+
+  assert.deepEqual(orderMargin({ unitCostUsd: 45 }, 12, 400), { sponsorUnitUsd: 45, sponsorTotalUsd: 540, marginUsd: 140, marginPct: 25.9 });
+  assert.equal(orderMargin({ unitCostUsd: 30 }, 10, 320).marginUsd, -20);
+
+  assert.equal(parsePriceInput(undefined), undefined);
+  assert.equal(parsePriceInput(''), null);
+  assert.equal(parsePriceInput('49.999'), 50);
+  assert.equal(parsePriceInput(0), 'invalid');
+  assert.equal(parsePriceInput('abc'), 'invalid');
+  assert.equal(parsePriceInput(5000), 'invalid');
+});
+
+test('AI billing and quota refusals are recognised, other errors are not', async () => {
+  const { aiBillingProblem } = await import('../src/server/alerts');
+  const depleted = Object.assign(new Error('{"error":{"code":402,"message":"Your prepayment credits are depleted.","status":"RESOURCE_EXHAUSTED"}}'), { status: 402 });
+  assert.equal(aiBillingProblem(depleted), 'out of credits');
+  assert.equal(aiBillingProblem(Object.assign(new Error('Too many requests'), { status: 429 })), 'over its quota');
+  assert.equal(aiBillingProblem(new Error('API key not valid. Please pass a valid API key.')), 'refusing the API key');
+  assert.equal(aiBillingProblem(new Error('The model did not return JSON.')), null);
+  assert.equal(aiBillingProblem(Object.assign(new Error('timeout'), { status: 504 })), null);
+});

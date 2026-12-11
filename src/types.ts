@@ -1804,7 +1804,6 @@ export interface GearCatalogItem {
   name: string;
   category: string;
   description: string;
-  baseUnitCostUsd: number;
   availableColors: GearColor[];
   supportedZones: {
     zone: GearPrintZone;
@@ -1828,6 +1827,10 @@ export interface FourthwallGearSetup {
   zoneRegions: Partial<Record<GearPrintZone, string>>;
   regionSizes: Record<string, { width: number; height: number }>;
   colorMap: Partial<Record<GearColor, string>>;
+  /** What one unit costs MutualPool at Fourthwall (before shipping). */
+  unitCostUsd?: number;
+  /** What sponsors pay per unit; unset = cost plus the default markup (src/server/gearPricing.ts). */
+  sponsorPriceUsd?: number;
   updatedAt: string;
   updatedBy: string;
 }
@@ -1844,8 +1847,12 @@ export interface GearDesignOrder {
   gearName: string;
   baseColor: GearColor;
   quantity: number;
+  /** MutualPool's price to the sponsor per unit (not Fourthwall's cost). */
   unitCostUsd: number;
+  /** unitCostUsd x quantity: what the sponsor pays for the gear. */
   totalEstimatedCostUsd: number;
+  /** Admin only: Fourthwall's estimated cost per unit when the design was saved. */
+  fourthwallUnitCostUsd?: number;
   zones: Record<string, GearDesignZoneConfig>;
   status: GearDesignStatus;
   submittedAt?: string;
