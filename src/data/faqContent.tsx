@@ -658,8 +658,8 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
               MutualPool se asocia con marcas líderes para patrocinar a conductores y repartidores.
             </p>
             <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
-              <li><strong>Ropa y Equipamiento Gratuito:</strong> Los repartidores aprobados reciben sudaderas impermeables premium, bolsas térmicas aisladas y camisetas oficiales.</li>
-              <li><strong>Pagos Diarios por Campaña:</strong> Los embajadores reciben pagos garantizados de forma diaria (de <strong>$55.00 a $75.00/día</strong>) por cada turno completado y verificado en las campañas seleccionadas en las que participan.</li>
+              <li><strong>Ropa y Equipamiento Gratuito:</strong> A los repartidores que se inscriben en una campaña les enviamos su equipo gratis, como sudaderas impermeables, bolsas térmicas y camisetas.</li>
+              <li><strong>Pagos Diarios por Campaña:</strong> Los embajadores cobran la tarifa diaria de la campaña (normalmente de <strong>$55.00 a $75.00/día</strong>) por cada turno completado y verificado. El pago no está garantizado: un turno que no pasa las verificaciones no se paga, y la campaña paga mientras dure su presupuesto.</li>
               <li><strong>Pago en tu cuenta bancaria:</strong> Cuando un turno se verifica, su pago se envía a la cuenta bancaria que configuraste con Stripe y suele llegar en 2 días hábiles. Un turno pagado por campaña al día.</li>
             </ul>
           </div>
@@ -680,7 +680,78 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
             </p>
           </div>
         )
+      },
+      {
+        id: 'faq_campaign_gear_shipping',
+        category: 'AD_CAMPAIGNS',
+        question: "¿Cómo recibo el equipo de la campaña y cómo lo rastreo?",
+        tags: ['equipo', 'envio', 'rastreo', 'direccion', 'talla', 'entrega', 'sudadera'],
+        answer: (
+          <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
+            <p>Cuando te inscribes en una campaña, MutualPool te envía el equipo gratis.</p>
+            <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
+              <li><strong>Inscripción:</strong> en Campañas, elige una campaña, acepta los términos y escribe una dirección en EE. UU. (con código postal de 5 dígitos) y tus tallas de chaqueta y camiseta.</li>
+              <li><strong>Estado</strong> (en inglés en tu tarjeta de campaña): "Preparing your gear" (preparando), luego "Shipped" (enviado, con la transportista y un enlace de seguimiento) y "Delivered" (entregado).</li>
+              <li><strong>Avisos:</strong> te avisamos en la app y por correo cuando se envía (con el número de seguimiento) y cuando se entrega. No hay número de seguimiento hasta que se envía.</li>
+              <li><strong>¿Dirección equivocada?</strong> Vuelve a inscribirte antes del envío para corregirla; después del envío, contacta a soporte.</li>
+              <li><strong>Privacidad:</strong> solo tú y el personal de MutualPool que envía el equipo pueden ver tu dirección.</li>
+            </ul>
+          </div>
+        )
+      },
+      {
+        id: 'faq_campaign_ended',
+        category: 'AD_CAMPAIGNS',
+        question: "¿Qué pasa cuando termina una campaña de marca?",
+        tags: ['campaña terminada', 'fin de campaña', 'quedarme el equipo', 'resultados'],
+        answer: (
+          <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
+            <p>Una campaña termina cuando el anunciante la termina, cuando MutualPool la cierra, o sola cuando se cumplen sus semanas.</p>
+            <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
+              <li><strong>Repartidores:</strong> si te inscribiste o trabajaste turnos, te avisamos en la app y por correo. Ya no se pueden iniciar turnos, y el pago de tus turnos verificados se envía como siempre.</li>
+              <li><strong>Tu equipo:</strong> puedes quedártelo, salvo que la campaña diga lo contrario.</li>
+              <li><strong>Campañas en pausa:</strong> mientras está en pausa no puedes iniciar turnos nuevos; un turno ya iniciado se puede terminar.</li>
+              <li><strong>Anunciantes:</strong> te enviamos por correo los resultados (turnos verificados, repartidores que usaron tu equipo, impresiones estimadas y pago de turnos) y una invitación para lanzar otra campaña.</li>
+            </ul>
+          </div>
+        )
+      },
+      {
+        id: 'faq_advertiser_approval',
+        category: 'AD_CAMPAIGNS',
+        question: "Anunciantes: ¿cómo me aprueban y diseño el equipo para repartidores?",
+        tags: ['anunciante', 'marca', 'aprobacion', 'solicitud', 'gear studio', 'diseño', 'precio'],
+        answer: (
+          <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
+            <p>Las marcas anuncian en MutualPool una vez que MutualPool las aprueba.</p>
+            <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
+              <li><strong>Envía una solicitud</strong> desde el formulario "Launch Your Partner Campaign" de la página de anunciantes (themutualpool.com/advertise). MutualPool la revisa y te envía el resultado por correo.</li>
+              <li><strong>Qué cuenta queda aprobada:</strong> la cuenta con la que enviaste la solicitud (con sesión iniciada), o quien inicie sesión con ese correo una vez verificado.</li>
+              <li><strong>Custom Gear Studio</strong> ("Open Custom Gear Studio"): diseña el equipo con el diseñador de IA y ve el precio por unidad. El botón (en inglés) dice "Submit Campaign Inquiry" antes de la aprobación, "Campaign Inquiry Under Review" mientras la revisamos y "Submit Gear Design for Approval" cuando estás aprobado. Puedes seguir diseñando mientras esperas.</li>
+              <li><strong>Los precios</strong> son por unidad y MutualPool los confirma antes de imprimir.</li>
+            </ul>
+          </div>
+        )
+      },
+      {
+        id: 'faq_advertiser_campaign_controls',
+        category: 'AD_CAMPAIGNS',
+        question: "Anunciantes: ¿cómo lanzo, pauso o termino mi campaña?",
+        tags: ['anunciante', 'lanzar', 'pausar', 'reanudar', 'terminar campaña', 'duracion', 'resultados'],
+        answer: (
+          <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
+            <p>Cuando MutualPool aprueba tu campaña, la controlas desde Campañas o tu panel de anunciante (botones en inglés).</p>
+            <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
+              <li><strong>"Launch" (lanzar):</strong> inicia la campaña. Dura las semanas que elegiste, contando desde el lanzamiento, y la tarjeta muestra "Runs until" (hasta) y la fecha.</li>
+              <li><strong>"Pause" / "Resume" (pausar / reanudar):</strong> en pausa, los repartidores no pueden iniciar turnos nuevos. El tiempo en pausa se suma al final, así que no pierdes semanas.</li>
+              <li><strong>"End" (terminar):</strong> la termina ahora, tras confirmar. No se puede deshacer.</li>
+              <li><strong>Fin automático:</strong> la campaña termina sola cuando se cumplen sus semanas.</li>
+              <li><strong>Resultados:</strong> al terminar, te enviamos por correo los resultados y una invitación para lanzar otra campaña.</li>
+            </ul>
+          </div>
+        )
       }
+
     ];
   }
 
@@ -1204,8 +1275,8 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
               MutualPool s'associe à des marques de renom pour sponsoriser les livreurs et coursiers indépendants.
             </p>
             <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
-              <li><strong>Équipement Sponsor Gratuit :</strong> Les coursiers sélectionnés reçoivent des sweats imperméables haut de gamme, des sacs de livraison isothermes et des t-shirts officiels.</li>
-              <li><strong>Rémunération Quotidienne par Campagne :</strong> Les ambassadeurs sont rémunérés sur une base quotidienne (de <strong>55,00 $ à 75,00 $/jour</strong>) pour chaque tournée validée dans les campagnes sélectionnées auxquelles ils participent.</li>
+              <li><strong>Équipement Sponsor Gratuit :</strong> Les coursiers qui s'inscrivent à une campagne reçoivent gratuitement son équipement, comme des sweats imperméables, des sacs isothermes et des t-shirts.</li>
+              <li><strong>Rémunération Quotidienne par Campagne :</strong> Les ambassadeurs touchent le tarif journalier de la campagne (généralement de <strong>55,00 $ à 75,00 $/jour</strong>) pour chaque tournée validée. La paie n'est pas garantie : une tournée qui échoue aux vérifications n'est pas payée, et une campagne paie tant que son budget dure.</li>
               <li><strong>Versé sur votre compte bancaire :</strong> Une fois la tournée validée, sa rémunération est envoyée sur le compte bancaire configuré avec Stripe, généralement sous 2 jours ouvrés. Une tournée payée par campagne et par jour.</li>
             </ul>
           </div>
@@ -1226,7 +1297,78 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
             </p>
           </div>
         )
+      },
+      {
+        id: 'faq_campaign_gear_shipping',
+        category: 'AD_CAMPAIGNS',
+        question: "Comment recevoir et suivre mon équipement de campagne ?",
+        tags: ['equipement', 'expedition', 'suivi', 'adresse', 'taille', 'livraison', 'sweat'],
+        answer: (
+          <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
+            <p>Quand vous vous inscrivez à une campagne, MutualPool vous envoie l'équipement gratuitement.</p>
+            <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
+              <li><strong>Inscription :</strong> dans Campagnes, choisissez une campagne, acceptez les conditions, puis indiquez une adresse aux États-Unis (code postal à 5 chiffres) et vos tailles de veste et de t-shirt.</li>
+              <li><strong>État</strong> (en anglais sur votre carte de campagne) : « Preparing your gear » (en préparation), puis « Shipped » (expédié, avec le transporteur et un lien de suivi), puis « Delivered » (livré).</li>
+              <li><strong>Notifications :</strong> vous êtes prévenu dans l'appli et par e-mail à l'expédition (avec le numéro de suivi) et à la livraison. Il n'y a pas de numéro de suivi avant l'expédition.</li>
+              <li><strong>Mauvaise adresse ?</strong> Réinscrivez-vous avant l'expédition pour la corriger ; après l'expédition, contactez le support.</li>
+              <li><strong>Confidentialité :</strong> seuls vous et l'équipe MutualPool qui expédie l'équipement voient votre adresse.</li>
+            </ul>
+          </div>
+        )
+      },
+      {
+        id: 'faq_campaign_ended',
+        category: 'AD_CAMPAIGNS',
+        question: "Que se passe-t-il quand une campagne de marque se termine ?",
+        tags: ['campagne terminee', 'fin de campagne', 'garder equipement', 'resultats'],
+        answer: (
+          <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
+            <p>Une campagne se termine quand l'annonceur y met fin, quand MutualPool la clôt, ou d'elle-même à la fin de ses semaines.</p>
+            <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
+              <li><strong>Coursiers :</strong> si vous étiez inscrit ou avez fait des tournées, vous êtes prévenu dans l'appli et par e-mail. Plus aucune tournée ne peut commencer, et la paie de vos tournées validées est versée comme d'habitude.</li>
+              <li><strong>Votre équipement :</strong> vous pouvez le garder, sauf mention contraire de la campagne.</li>
+              <li><strong>Campagnes en pause :</strong> pendant la pause, vous ne pouvez pas commencer de tournée ; une tournée déjà commencée peut être terminée.</li>
+              <li><strong>Annonceurs :</strong> vous recevez par e-mail les résultats (tournées validées, coursiers ayant porté votre équipement, impressions estimées et paie des tournées) et une invitation à lancer une autre campagne.</li>
+            </ul>
+          </div>
+        )
+      },
+      {
+        id: 'faq_advertiser_approval',
+        category: 'AD_CAMPAIGNS',
+        question: "Annonceurs : comment être approuvé et concevoir l'équipement des coursiers ?",
+        tags: ['annonceur', 'marque', 'approbation', 'demande', 'gear studio', 'design', 'prix'],
+        answer: (
+          <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
+            <p>Les marques font de la publicité sur MutualPool une fois approuvées par MutualPool.</p>
+            <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
+              <li><strong>Envoyez une demande</strong> depuis le formulaire « Launch Your Partner Campaign » de la page annonceurs (themutualpool.com/advertise). MutualPool l'examine et vous envoie la réponse par e-mail.</li>
+              <li><strong>Quel compte est approuvé :</strong> le compte connecté qui a envoyé la demande, ou quiconque se connecte avec cette adresse e-mail une fois vérifiée.</li>
+              <li><strong>Custom Gear Studio</strong> (« Open Custom Gear Studio ») : concevez l'équipement avec le designer IA et voyez le prix à l'unité. Le bouton (en anglais) affiche « Submit Campaign Inquiry » avant l'approbation, « Campaign Inquiry Under Review » pendant l'examen et « Submit Gear Design for Approval » une fois approuvé. Vous pouvez continuer à concevoir en attendant.</li>
+              <li><strong>Les prix</strong> sont à l'unité et confirmés par MutualPool avant l'impression.</li>
+            </ul>
+          </div>
+        )
+      },
+      {
+        id: 'faq_advertiser_campaign_controls',
+        category: 'AD_CAMPAIGNS',
+        question: "Annonceurs : comment lancer, mettre en pause ou terminer ma campagne ?",
+        tags: ['annonceur', 'lancer', 'pause', 'reprendre', 'terminer campagne', 'duree', 'resultats'],
+        answer: (
+          <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
+            <p>Une fois votre campagne approuvée par MutualPool, vous la pilotez depuis Campagnes ou votre tableau de bord annonceur (boutons en anglais).</p>
+            <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
+              <li><strong>« Launch » (lancer) :</strong> démarre la campagne. Elle dure le nombre de semaines choisi, à partir du lancement, et la carte affiche « Runs until » (jusqu'au) et la date.</li>
+              <li><strong>« Pause » / « Resume » (pause / reprendre) :</strong> pendant la pause, les coursiers ne peuvent pas commencer de tournée. Le temps en pause s'ajoute à la fin : aucune semaine perdue.</li>
+              <li><strong>« End » (terminer) :</strong> la termine maintenant, après confirmation. C'est définitif.</li>
+              <li><strong>Fin automatique :</strong> la campagne se termine d'elle-même à la fin de ses semaines.</li>
+              <li><strong>Résultats :</strong> à la fin, vous recevez par e-mail les résultats et une invitation à lancer une autre campagne.</li>
+            </ul>
+          </div>
+        )
       }
+
     ];
   }
 
@@ -1750,9 +1892,10 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
             MutualPool partners with leading lifestyle and beverage brands to sponsor gig couriers.
           </p>
           <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
-            <li><strong>Free Sponsor Apparel:</strong> Approved couriers receive premium weatherproof hoodies, insulated delivery bags, and t-shirts.</li>
+            <li><strong>Free Sponsor Apparel:</strong> Couriers who enroll in a campaign are shipped its gear for free, such as weatherproof hoodies, insulated delivery bags and t-shirts.</li>
             <li><strong>Daily Payouts per Selected Campaign:</strong> Ambassadors are paid on a daily basis (typically <strong>$55.00 to $75.00/day</strong>) based on the specific campaigns they participate in and complete qualifying delivery shifts for.</li>
             <li><strong>Paid to your bank account:</strong> Once a shift is verified, its pay is sent to the bank account you set up with Stripe, usually arriving within 2 business days. One paid shift per campaign per day.</li>
+            <li><strong>Not guaranteed:</strong> a shift that fails its gear checks isn't paid, and a campaign pays only while its advertiser-funded budget lasts.</li>
           </ul>
         </div>
       )
@@ -1772,6 +1915,77 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
           </p>
         </div>
       )
+    },
+    {
+      id: 'faq_campaign_gear_shipping',
+      category: 'AD_CAMPAIGNS',
+      question: "How do I get my campaign gear, and how do I track it?",
+      tags: ['gear', 'shipping', 'tracking', 'address', 'size', 'delivery', 'hoodie'],
+      answer: (
+        <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
+          <p>When you enroll in a campaign, MutualPool ships you the campaign gear for free.</p>
+          <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
+            <li><strong>Enrolling:</strong> under Campaigns, choose a campaign, agree to the terms, then enter a US shipping address (with a 5-digit ZIP) and your jacket and shirt sizes.</li>
+            <li><strong>Status:</strong> your campaign card shows "Preparing your gear", then "Shipped" with the carrier and a tracking link, then "Delivered".</li>
+            <li><strong>Notifications:</strong> we tell you in the app and by email when it ships (with the tracking number) and when it's delivered. There's no tracking number until it actually ships.</li>
+            <li><strong>Wrong address?</strong> Enroll again before it ships to update it; after it ships, contact support.</li>
+            <li><strong>Privacy:</strong> only you and the MutualPool staff who ship gear can see your address.</li>
+          </ul>
+        </div>
+      )
+    },
+    {
+      id: 'faq_campaign_ended',
+      category: 'AD_CAMPAIGNS',
+      question: "What happens when a brand campaign ends?",
+      tags: ['campaign ended', 'campaign over', 'finished', 'keep gear', 'results'],
+      answer: (
+        <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
+          <p>A campaign ends when the advertiser ends it, when MutualPool ends it, or by itself when its weeks are up.</p>
+          <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
+            <li><strong>Couriers:</strong> if you enrolled or worked shifts on it, you're told in the app and by email. No new shifts can be started for it, and pay for your verified shifts is still sent as usual.</li>
+            <li><strong>Your gear:</strong> you can keep it unless the campaign said otherwise.</li>
+            <li><strong>Paused campaigns:</strong> while a campaign is paused you can't start new shifts for it; a shift you already started can be finished.</li>
+            <li><strong>Advertisers:</strong> you're emailed the results (verified shifts, couriers who wore your gear, estimated street impressions and shift pay) and invited to run another campaign.</li>
+          </ul>
+        </div>
+      )
+    },
+    {
+      id: 'faq_advertiser_approval',
+      category: 'AD_CAMPAIGNS',
+      question: "Advertisers: how do I get approved and design courier gear?",
+      tags: ['advertiser', 'brand', 'approval', 'inquiry', 'gear studio', 'design', 'price'],
+      answer: (
+        <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
+          <p>Brands advertise on MutualPool once MutualPool approves them.</p>
+          <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
+            <li><strong>Send an inquiry</strong> from the "Launch Your Partner Campaign" form on the advertiser page (themutualpool.com/advertise). MutualPool reviews it and emails you the result.</li>
+            <li><strong>Which account is approved:</strong> the account that sent the inquiry while signed in, or whoever signs in with the inquiry's email address once it's verified.</li>
+            <li><strong>Custom Gear Studio</strong> ("Open Custom Gear Studio"): design courier gear with the AI designer and see the price per unit. Before approval the button reads "Submit Campaign Inquiry", while we review it reads "Campaign Inquiry Under Review", and once you're approved it reads "Submit Gear Design for Approval". You can keep designing while you wait.</li>
+            <li><strong>Prices</strong> are per unit and confirmed by MutualPool before printing.</li>
+          </ul>
+        </div>
+      )
+    },
+    {
+      id: 'faq_advertiser_campaign_controls',
+      category: 'AD_CAMPAIGNS',
+      question: "Advertisers: how do I launch, pause or end my campaign?",
+      tags: ['advertiser', 'launch', 'pause', 'resume', 'end campaign', 'duration', 'results'],
+      answer: (
+        <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
+          <p>After MutualPool approves your campaign, you control it from Campaigns or your advertiser dashboard.</p>
+          <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
+            <li><strong>Launch:</strong> starts the campaign. It runs for the number of weeks you chose, counted from launch, and the card shows "Runs until" and the date.</li>
+            <li><strong>Pause / Resume:</strong> while paused, couriers can't start new shifts. The paused time is added to the end date, so you don't lose weeks.</li>
+            <li><strong>End:</strong> ends it now after you confirm. Ending is final and can't be undone.</li>
+            <li><strong>Automatic end:</strong> the campaign ends by itself when its weeks are up.</li>
+            <li><strong>Results:</strong> when it ends, we email you the results and an invitation to run another campaign.</li>
+          </ul>
+        </div>
+      )
     }
+
   ];
 };

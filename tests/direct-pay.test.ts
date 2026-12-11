@@ -351,3 +351,32 @@ test('Lainie: while Direct Pay is on, Creator Pools are coming soon (and she say
   assert.doesNotMatch(creatorPoolsAnswer('en').displayText, /coming soon/i, 'unchanged when the wallet is on');
   assert.match(CREATOR_POOLS_COMING_SOON_BRIEF, /NOT open yet/);
 });
+
+test('Lainie: brand campaigns route to gear shipping, campaign end, advertiser approval and launch/pause/end', async () => {
+  const { isCampaignQuestion, campaignAnswer, CAMPAIGN_RULES } = await import('../src/lib/campaignKnowledge');
+  const title = (q: string, lang = 'en') => campaignAnswer(q, lang).displayText.split('\n')[0];
+  for (const q of ['when will my campaign gear arrive?', 'how do I track my hoodie shipping', 'can I change my address for the gear']) {
+    assert.ok(isCampaignQuestion(q), q);
+    assert.match(title(q), /Your campaign gear/, q);
+  }
+  assert.match(title('what happens when a campaign ended?'), /When a campaign ends/);
+  assert.match(title('how do I get approved as an advertiser'), /Advertisers: approval/);
+  assert.match(title('how do I pause my campaign'), /Launching, pausing and ending/);
+  assert.match(title('can I end my campaign early'), /Launching, pausing and ending/);
+  assert.match(title('how much does a brand shift pay'), /Brand campaigns for couriers/);
+  // Words that only look like campaign words don't misroute.
+  assert.match(title('tell me about your sponsorship program'), /Brand campaigns for couriers/, '"sponsorship" is not shipping');
+  assert.equal(isCampaignQuestion('cómo marco mi pago como hecho'), false, '"marco" is not a brand');
+  assert.equal(isCampaignQuestion('quand est mon tour de versement'), false);
+  assert.equal(isCampaignQuestion('can I shift my payout week to later?'), false, 'moving a payout week is not a campaign shift');
+  assert.ok(isCampaignQuestion('how do I start a shift'));
+  // Spanish and French quote the English button labels.
+  assert.match(campaignAnswer('¿cómo pauso mi campaña?', 'es').displayText, /"Pause"/);
+  assert.match(campaignAnswer('comment suivre mon équipement de campagne', 'fr').displayText, /« Shipped »/);
+  assert.match(campaignAnswer('anunciante solicitud de campaña', 'es').displayText, /"Submit Campaign Inquiry"/);
+  // The advertiser page button opens the advertiser page.
+  assert.ok(campaignAnswer('how do I get approved as an advertiser', 'en').suggestedActions.some(a => a.action === 'OPEN_ADVERTISER'));
+  // The prompt covers the new flows and never names the print provider.
+  for (const fact of ['Preparing your gear', 'Submit Campaign Inquiry', 'Launch', 'paused time is added', 'emailed the results', 'keep the gear']) assert.ok(CAMPAIGN_RULES.includes(fact), fact);
+  assert.ok(!/fourthwall/i.test(CAMPAIGN_RULES + JSON.stringify([campaignAnswer('advertiser gear studio', 'en'), campaignAnswer('advertiser gear studio', 'es'), campaignAnswer('advertiser gear studio', 'fr')])));
+});
