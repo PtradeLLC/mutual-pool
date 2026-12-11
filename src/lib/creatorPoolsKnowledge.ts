@@ -5,7 +5,7 @@
 export interface LainieAnswer {
   spokenText: string;
   displayText: string;
-  suggestedActions: Array<{ label: string; action: 'OPEN_MODAL' | 'NAVIGATE_TAB' | 'SPEAK_EXPLANATION'; modal?: string; tab?: string; prompt?: string }>;
+  suggestedActions: Array<{ label: string; action: 'OPEN_MODAL' | 'NAVIGATE_TAB' | 'SPEAK_EXPLANATION' | 'OPEN_ADVERTISER'; modal?: string; tab?: string; prompt?: string }>;
   navigationAction: { type: string; target?: string } | null;
 }
 

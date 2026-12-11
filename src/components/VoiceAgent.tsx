@@ -17,6 +17,7 @@ import { useToast } from '../context/ToastContext';
 import { TREASURY_PROGRAM_ENABLED, stripTreasuryClaims } from '../lib/treasuryClaims';
 import { isCreatorPoolsQuestion, creatorPoolsAnswer } from '../lib/creatorPoolsKnowledge';
 import { isDirectPayQuestion, directPayAnswer } from '../lib/directPayKnowledge';
+import { isCampaignQuestion, campaignAnswer } from '../lib/campaignKnowledge';
 
 export interface VoiceAgentProps {
   currentUser: User | null;
@@ -45,7 +46,7 @@ interface Message {
   timestamp: string;
   suggestedActions?: Array<{
     label: string;
-    action: 'NAVIGATE_TAB' | 'OPEN_MODAL' | 'SPEAK_EXPLANATION';
+    action: 'NAVIGATE_TAB' | 'OPEN_MODAL' | 'SPEAK_EXPLANATION' | 'OPEN_ADVERTISER';
     tab?: string;
     modal?: string;
     prompt?: string;
@@ -390,6 +391,8 @@ export const VoiceAgent: React.FC<VoiceAgentProps> = ({
         data = creatorPoolsAnswer(language, directPay); // off while Direct Pay is on: coming soon
       } else if (directPay && isDirectPayQuestion(q)) {
         data = directPayAnswer(q, language);
+      } else if (isCampaignQuestion(q)) {
+        data = campaignAnswer(q, language);
       } else if (
         q.includes('rosca') || q.includes('tanda') || q.includes('susu') || q.includes('pardna') || 
         q.includes('arisan') || q.includes('chit fund') || q.includes('mutualpool') || 
@@ -906,6 +909,8 @@ export const VoiceAgent: React.FC<VoiceAgentProps> = ({
                                 onNavigateTab(action.tab as any);
                               } else if (action.action === 'OPEN_MODAL') {
                                 executeNavigation({ type: 'OPEN_MODAL', target: action.modal });
+                              } else if (action.action === 'OPEN_ADVERTISER') {
+                                onOpenAdvertiser();
                               } else if (action.prompt) {
                                 handleSendQuery(action.prompt);
                               }

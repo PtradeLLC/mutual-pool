@@ -131,6 +131,7 @@ import type { FinancialProfile, SavingsRange, ExpenseRecord, SavingsPurposeId } 
 import { taxIdKey, encryptTaxId, decryptTaxId, normalizeTaxId, csvCell } from './src/server/taxIdCrypto';
 import { isCreatorPoolsQuestion, creatorPoolsAnswer, CREATOR_POOLS_BRIEF, CREATOR_POOLS_COMING_SOON_BRIEF } from './src/lib/creatorPoolsKnowledge';
 import { isDirectPayQuestion, directPayAnswer, DIRECT_PAY_RULES } from './src/lib/directPayKnowledge';
+import { isCampaignQuestion, campaignAnswer, CAMPAIGN_RULES } from './src/lib/campaignKnowledge';
 import {
   cleanText as cleanTelemetryText, pathTemplate, simplifyUserAgent, errorFingerprint, recordError, markStep, mergeJourneys, computeFunnel, symbolicateStack,
   FUNNELS, CLIENT_STEPS, dayId, TELEMETRY_DAYS_KEPT,
@@ -14316,6 +14317,8 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
       if (isCreatorPoolsQuestion(q)) return creatorPoolsAnswer(language, creatorPoolsComingSoon());
       // Direct Pay: members pay each other; the ledger answers below don't apply.
       if (directPayEnabled() && isDirectPayQuestion(q)) return directPayAnswer(q, language);
+      // Brand campaigns: courier shifts and gear, advertisers (src/lib/campaignKnowledge.ts).
+      if (isCampaignQuestion(q)) return campaignAnswer(q, language);
 
       // 0. What is ROSCA / What is MutualPool / Savings Pod / Tandas / Susu / How does it work?
       if (
@@ -14793,37 +14796,7 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
 
       // 11. Brand Ambassador Campaigns & Shifts
       if (q.includes('campaign') || q.includes('advertiser') || q.includes('wrap') || q.includes('brand') || q.includes('shift') || q.includes('hoodie') || q.includes('publicidad') || q.includes('embajador') || q.includes('vehículo') || q.includes('campagne') || q.includes('publicité') || q.includes('ambassadeur')) {
-        if (isEs) {
-          return {
-            spokenText: "Con el programa de Embajadores de Marca, los repartidores cobran una tarifa diaria (normalmente de $55 a $75) por cada turno de campaña verificado con IA Vision, enviada directo a su cuenta bancaria a través de Stripe.",
-            displayText: "🚗 Campañas de Publicidad y Embajadores de Marca\n\n• Tarifa diaria (normalmente de $55 a $75) por cada turno verificado, según la campaña. Un turno pagado por campaña al día.\n• Recibe sudaderas y bolsas térmicas oficiales gratuitas de la marca asociada.\n• El pago va directo a tu cuenta bancaria a través de Stripe tras verificar el turno.\n• Verificación por IA Vision: selfie inicial, verificaciones aleatorias y foto final. No rastreamos tu ubicación.",
-            suggestedActions: [
-              { label: "Ver Campañas Activas", action: "NAVIGATE_TAB", tab: "campaigns" },
-              { label: "Portal de Anunciantes", action: "OPEN_ADVERTISER" }
-            ],
-            navigationAction: { type: "NAVIGATE_TAB", target: "campaigns" }
-          };
-        }
-        if (isFr) {
-          return {
-            spokenText: "Grâce au programme Ambassadeur de Marque, les coursiers reçoivent un tarif journalier (généralement de 55 $ à 75 $) pour chaque tournée de campagne validée par IA Vision, versé directement sur leur compte bancaire via Stripe.",
-            displayText: "🚗 Campagnes Publicitaires Véhicule & Ambassadeurs\n\n• Tarif journalier (généralement de 55 $ à 75 $) pour chaque tournée validée, selon la campagne. Une tournée payée par campagne et par jour.\n• Équipements premium gratuits (sweats, sacs isothermes) offerts par les marques.\n• Versement direct sur votre compte bancaire via Stripe après validation.\n• Validation par IA Vision : selfie de départ, contrôles aléatoires et photo finale. Nous ne suivons pas votre position.",
-            suggestedActions: [
-              { label: "Voir les Campagnes", action: "NAVIGATE_TAB", tab: "campaigns" },
-              { label: "Portail Annonceurs", action: "OPEN_ADVERTISER" }
-            ],
-            navigationAction: { type: "NAVIGATE_TAB", target: "campaigns" }
-          };
-        }
-        return {
-          spokenText: "Through our Brand Ambassador program, couriers earn a daily rate, typically $55 to $75, for each campaign shift verified with AI Vision, paid straight to their bank account through Stripe.",
-          displayText: "🚗 Brand Ambassador & Sponsor Campaigns\n\n• Earn the campaign's daily rate (typically $55-$75) for each verified shift. One paid shift per campaign per day.\n• Receive free premium sponsor apparel (weatherproof hoodies, insulated delivery bags).\n• Pay goes straight to your bank account through Stripe, usually within 2 business days.\n• Verified by AI Vision: a start selfie, random selfie checks and a final photo. We don't track your location.",
-          suggestedActions: [
-            { label: "View Active Campaigns", action: "NAVIGATE_TAB", tab: "campaigns" },
-            { label: "Advertiser Portal", action: "OPEN_ADVERTISER" }
-          ],
-          navigationAction: { type: "NAVIGATE_TAB", target: "campaigns" }
-        };
+        return campaignAnswer(q, language);
       }
 
       // 12. The member's account, balance and (when live) FDIC insurance
@@ -15028,11 +15001,7 @@ ${directPayOn ? '- Custody: MutualPool never holds pod money; members pay each o
 - Stripe Identity KYC: Required to prevent duplicate accounts and fraud. One account per person.
 - Peer Rotation Slot Swaps: (a) Spot swap: proposal to one other member, both must consent in the app, positions trade. (b) Reprioritization vote: if more than half of the pod votes yes, the requester moves into the next payout slot and the displaced member takes the requester's old slot. Members who already received their payout cannot swap. In the early half of the rotation no swap or vote may put a newer member ahead of a more established one, and in pots over $1,000 every early slot must stay with a completed-pod or 90+ day member. The 3% Host Reward always follows the final slot.
 
-6. CATEGORY: BRAND AMBASSADOR SPONSORSHIP CAMPAIGNS
-- Daily Campaign Earnings: Couriers earn the campaign's daily rate (typically $55-$75) for each verified shift; one paid shift per campaign per day. Pay is not guaranteed: a shift that fails its gear checks isn't paid, and a campaign pays only while its advertiser-funded budget lasts.
-- Free Apparel & Gear: Approved drivers get premium weatherproof hoodies and insulated bags.
-- Paid to the courier's bank: once a shift is verified, MutualPool sends the pay to the bank account the courier set up with Stripe (identity and bank setup is required before starting a shift). It usually arrives within 2 business days. It is NOT credited to the MutualPool balance.
-- AI Vision Verification: a start selfie, random selfie checks during the shift (5 minutes to answer each) and a final gear photo. MutualPool does not track the courier's location.
+${CAMPAIGN_RULES}
 
 7. CATEGORY: GIG PERKS MARKETPLACE
 - Everyday perks (not offered by the delivery platforms): discounted quick meals at food trucks, coffee refills with restroom access, flat-tire patches and mobile mechanics, car washes, fuel delivery and EV charging, phone data plans and screen repair, chair massages, gym day passes, laundry, downtown parking, e-bike tune-ups, rain gear, haircuts, drop-in childcare and dog walking.
