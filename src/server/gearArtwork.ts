@@ -8,7 +8,9 @@ import sharp from 'sharp';
 import QRCode from 'qrcode';
 import type { GearColor, GearDesignZoneConfig } from '../types';
 import { sanitizeArtSpec } from '../lib/gearArtSpec';
-import { renderDesignPng } from './gearDesigner';
+import { renderDesignPng, PRINT_DPI, type DesignMetrics } from './gearDesigner';
+import { resolveIllustration, canIllustrate, composeIllustratedZone } from './gearIllustration';
+import { GARMENT_HEX, type ZoneArtSpec } from '../lib/gearArtSpec';
 
 const FONT = "'DejaVu Sans', 'Helvetica Neue', Arial, sans-serif";
 const MAX_SIDE = 6000;
@@ -154,22 +156,57 @@ export function zoneArtworkSvg(zone: GearDesignZoneConfig, widthPx: number, heig
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${parts.join('')}</svg>`;
 }
 
+/**
+ * One print zone as an image: the words (from the AI design spec, or the plain
+ * Gear Studio settings) and, when the zone has an AI illustration and is big
+ * enough, the picture beside or above them. Used for previews and print files,
+ * so what's previewed is what's printed. Very large areas are scaled to maxSide.
+ */
+export async function renderZoneImage(
+  zone: GearDesignZoneConfig,
+  spec: ZoneArtSpec | null,
+  widthPx: number,
+  heightPx: number,
+  opts: { garment: GearColor; background?: boolean; maxSide?: number },
+): Promise<{ png: Buffer; width: number; height: number; metrics: DesignMetrics | null }> {
+  const maxSide = opts.maxSide || MAX_SIDE;
+  // The words alone, at (w, h) output pixels for a box of (w/scale, h/scale) print pixels.
+  const drawWords = async (w: number, h: number, scale: number, background: boolean) => {
+    if (spec) {
+      const r = await renderDesignPng(zone, spec, w / scale, h / scale, { garment: opts.garment, background, maxSide: Math.max(w, h), dpi: PRINT_DPI });
+      return { png: r.png, metrics: r.metrics as DesignMetrics | null };
+    }
+    let png = await sharp(Buffer.from(zoneArtworkSvg(zone, Math.round(w), Math.round(h))), { density: 72 }).png({ compressionLevel: 9 }).toBuffer();
+    if (background) png = await sharp(png).flatten({ background: GARMENT_HEX[opts.garment] || '#121316' }).png().toBuffer();
+    return { png, metrics: null };
+  };
+
+  const picture = zone.illustrationId && canIllustrate(widthPx, heightPx) ? resolveIllustration(zone.illustrationId) : null;
+  if (picture) {
+    const scale = Math.min(1, maxSide / Math.max(widthPx, heightPx));
+    let metrics: DesignMetrics | null = null;
+    const out = await composeIllustratedZone({
+      illustration: picture, widthPx, heightPx, maxSide,
+      drawText: async (w, h) => { const r = await drawWords(w, h, scale, false); metrics = r.metrics; return r.png; },
+    });
+    const png = opts.background ? await sharp(out.png).flatten({ background: GARMENT_HEX[opts.garment] || '#121316' }).png().toBuffer() : out.png;
+    return { png, width: out.width, height: out.height, metrics };
+  }
+
+  const scale = Math.min(1, maxSide / Math.max(widthPx, heightPx));
+  const w = Math.max(64, Math.round(widthPx * scale));
+  const h = Math.max(64, Math.round(heightPx * scale));
+  const r = await drawWords(w, h, scale, Boolean(opts.background));
+  return { png: r.png, width: w, height: h, metrics: r.metrics };
+}
+
 // Returns the PNG and its final size (very large print areas are scaled down;
 // Fourthwall scales the artwork to fit the area either way).
 export async function renderZoneArtwork(zone: GearDesignZoneConfig, widthPx: number, heightPx: number, garment?: GearColor): Promise<{ png: Buffer; width: number; height: number }> {
   // A design chosen with the AI art director is drawn from its spec.
   const spec = zone.artDirection && garment ? sanitizeArtSpec(zone.artDirection, zone, garment) : null;
-  if (spec && garment) {
-    const r = await renderDesignPng(zone, spec, widthPx, heightPx, { garment, maxSide: MAX_SIDE });
-    return { png: r.png, width: r.width, height: r.height };
-  }
-  let w = Math.max(64, Math.round(widthPx));
-  let h = Math.max(64, Math.round(heightPx));
-  const shrink = Math.min(1, MAX_SIDE / Math.max(w, h));
-  w = Math.round(w * shrink);
-  h = Math.round(h * shrink);
-  const png = await sharp(Buffer.from(zoneArtworkSvg(zone, w, h)), { density: 72 }).png({ compressionLevel: 9 }).toBuffer();
-  return { png, width: w, height: h };
+  const r = await renderZoneImage(zone, spec, widthPx, heightPx, { garment: garment || 'BLACK', maxSide: MAX_SIDE });
+  return { png: r.png, width: r.width, height: r.height };
 }
 
 // "1200 x 1200 px" style sizes from the Gear Studio catalog, used when the

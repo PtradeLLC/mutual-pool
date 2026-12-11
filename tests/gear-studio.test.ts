@@ -204,6 +204,49 @@ test('advertiser approval: other accounts stay unapproved, declines and revokes 
   assert.ok(!/fourthwall/i.test(JSON.stringify({ ...catalog.body, catalog: undefined })));
 });
 
+test('AI illustrations: two options for a big print area, usable only by their owner, printed with the words', async () => {
+  const back = { zone: 'BACK_FULL', label: 'Back', sponsorMessage: 'ILLUSTRATED', subMessage: 'Fresh daily', fontSize: 'xl', textColor: '#ffffff', badgeStyle: 'NONE', active: true };
+  const ask = (who: Record<string, string>, body: any) => api('/api/ai/gear-illustrations', who, { gearType: 'HOODIE', baseColor: 'BLACK', zone: back, idea: 'a steaming coffee cup', ...body });
+  assert.equal((await ask({ 'content-type': 'application/json' }, {})).status, 401);
+  const small = await ask(sponsor, { zone: { zone: 'LEFT_SLEEVE', sponsorMessage: 'X', active: true } });
+  assert.equal(small.body.error, 'ZONE_TOO_SMALL');
+  assert.equal((await ask(sponsor, { idea: ' ' })).body.error, 'IDEA_REQUIRED');
+
+  const made = await ask(sponsor, {});
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  assert.equal(made.body.options.length, 2);
+  for (const o of made.body.options) {
+    assert.match(o.id, /^gill_/);
+    assert.match(o.preview, /^data:image\/jpeg;base64,/);
+  }
+  assert.equal(typeof made.body.remainingToday, 'number');
+  const id = made.body.options[0].id;
+
+  // The live preview includes the picture; another account can't use it.
+  const preview = (who: Record<string, string>, zone: any) => api('/api/gear/artwork-preview', who, { gearType: 'HOODIE', baseColor: 'BLACK', zone, transparent: true });
+  const plain = (await preview(sponsor, back)).body.image;
+  const pictured = (await preview(sponsor, { ...back, illustrationId: id })).body.image;
+  assert.ok(pictured && plain && pictured !== plain && pictured.length > plain.length);
+  const other = user(`usr_illus_other_${stamp}`);
+  assert.equal((await preview(other, { ...back, illustrationId: id })).body.image, (await preview(other, back)).body.image, 'ignored for other accounts');
+
+  // Saving keeps it for its owner only, and the saved design prints with it.
+  const save = (who: Record<string, string>) => api('/api/fourthwall/designs', who, { sponsorBrand: 'IllusBrand', gearType: 'HOODIE', baseColor: 'BLACK', quantity: 5, zones: { BACK_FULL: { ...back, illustrationId: id } } });
+  const mine = await save(sponsor);
+  assert.equal(mine.status, 201, JSON.stringify(mine.body));
+  assert.equal(mine.body.design.zones.BACK_FULL.illustrationId, id);
+  assert.equal((await save(other)).body.design.zones.BACK_FULL.illustrationId, undefined);
+  const printed = await fetch(`${BASE_URL}/api/fourthwall/designs/${mine.body.design.id}/zones/BACK_FULL/preview`, { headers: sponsor });
+  assert.equal(printed.status, 200);
+  assert.equal(printed.headers.get('content-type'), 'image/jpeg');
+
+  // Accounts that aren't approved advertisers get a small daily allowance.
+  for (let i = 0; i < 3; i++) assert.equal((await ask(other, {})).status, 200, `request ${i + 1}`);
+  const capped = await ask(other, {});
+  assert.equal(capped.status, 429);
+  assert.equal(capped.body.error, 'ILLUSTRATION_LIMIT');
+});
+
 test('once gear is set up, sponsors can only design gear and colors that can be made', async () => {
   // (The first test set up the hoodie.) An admin turns one color off.
   const off = await api('/api/admin/fourthwall/setup/HOODIE', admin, { colorMap: { SAFETY_ORANGE: '' } });

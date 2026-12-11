@@ -91,7 +91,7 @@ export function aiBillingProblem(err: unknown): string | null {
   return null;
 }
 
-export function noteAiFailure(provider: 'Gemini' | 'Groq', where: string, err: unknown): void {
+export function noteAiFailure(provider: 'Gemini' | 'Groq' | 'OpenAI', where: string, err: unknown): void {
   const problem = aiBillingProblem(err);
   if (!problem) return;
   const key = `${provider}:${problem}`;
@@ -100,6 +100,9 @@ export function noteAiFailure(provider: 'Gemini' | 'Groq', where: string, err: u
   lastAiAlert.set(key, now);
   const fix = provider === 'Gemini'
     ? 'Add credits or billing in Google AI Studio (ai.studio > your project > Billing).'
+    : provider === 'OpenAI'
+    ? 'Check the OpenAI account (platform.openai.com > Settings > Billing).'
     : 'Check the Groq account (console.groq.com > Billing).';
-  reportIncident('error', 'ai_provider_unavailable', `${provider} is ${problem} (seen in ${where}). Features fall back to ${provider === 'Gemini' ? 'Groq or built-in answers' : 'built-in answers'} until it is fixed. ${fix}`, { provider, where });
+  const fallback = provider === 'Groq' ? 'built-in answers' : 'another AI provider or built-in answers';
+  reportIncident('error', 'ai_provider_unavailable', `${provider} is ${problem} (seen in ${where}). Features fall back to ${fallback} until it is fixed. ${fix}`, { provider, where });
 }

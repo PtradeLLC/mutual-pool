@@ -1808,6 +1808,9 @@ export interface GearDesignZoneConfig {
   // AI art direction chosen in Gear Studio (src/lib/gearArtSpec.ts). When set,
   // the print file is drawn from it instead of fontSize/textColor/badgeStyle.
   artDirection?: import('./lib/gearArtSpec').ZoneArtSpec;
+  // AI illustration chosen in Gear Studio (src/server/gearIllustration.ts):
+  // printed with the words in the same print area.
+  illustrationId?: string;
 }
 
 export interface GearCatalogItem {
