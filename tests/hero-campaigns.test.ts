@@ -337,6 +337,12 @@ test('copy and image providers are tried in order, the preferred one first', () 
     assert.equal(s.provider, 'copy: groq; images: runway');
     assert.equal(s.configured, true);
     assert.equal(s.discovery, false);
+    // OpenAI alone can search for trends (web search) and make images.
+    process.env.OPENAI_API_KEY = 'o';
+    s = heroAiStatus(true);
+    assert.equal(s.discovery, true, 'OpenAI web search finds trends without Gemini');
+    assert.equal(s.provider, 'copy: groq; images: runway then openai', 'Runway is still the preferred image provider here');
+    process.env.OPENAI_API_KEY = '';
     process.env.RUNWAY_API_KEY = '';
     assert.equal(heroAiStatus(true).configured, false, 'no image provider left');
     process.env.HERO_AI_PROVIDER = 'stub';

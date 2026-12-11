@@ -266,7 +266,7 @@ export const HeroCampaignAdminPanel: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3 mb-1">
         <h3 className="font-extrabold text-sm flex items-center gap-2"><Megaphone className="w-4 h-4 text-[#005FB8]" /> AI hero campaigns</h3>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => call('/api/admin/hero/discover', 'POST', {})} disabled={busy || !data?.ai.discovery} title={data && !data.ai.discovery ? 'Finding trends needs Gemini web search. You can add a trend yourself below.' : ''} className={`${btn} bg-slate-100 border border-slate-300 hover:bg-slate-200 text-slate-900`}>
+          <button type="button" onClick={() => call('/api/admin/hero/discover', 'POST', {})} disabled={busy || !data?.ai.discovery} title={data && !data.ai.discovery ? 'Finding trends needs web search (OpenAI or Gemini). You can add a trend yourself below.' : ''} className={`${btn} bg-slate-100 border border-slate-300 hover:bg-slate-200 text-slate-900`}>
             <Search className="w-3 h-3" /> Find trends now
           </button>
           <button type="button" onClick={() => setShowSettings(v => !v)} className={`${btn} border border-[#DDE1E6] hover:bg-gray-50`}><Settings2 className="w-3 h-3" /> Settings</button>
@@ -286,7 +286,7 @@ export const HeroCampaignAdminPanel: React.FC = () => {
       {data && !data.ai.configured && (
         <div className="mb-3 p-2.5 rounded-lg text-xs border bg-amber-50 border-amber-200 text-amber-900 flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>Campaign copy and images cannot be generated: no AI provider is configured for both. Copy needs GEMINI_API_KEY or GROQ_API_KEY; images need GEMINI_API_KEY or RUNWAY_API_KEY.</span>
+          <span>Campaign copy and images cannot be generated: no AI provider is configured for both. Copy needs GEMINI_API_KEY or GROQ_API_KEY; images need OPENAI_API_KEY, GEMINI_API_KEY or RUNWAY_API_KEY.</span>
         </div>
       )}
       {busy && data?.busy && (
