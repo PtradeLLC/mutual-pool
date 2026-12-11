@@ -1,6 +1,7 @@
 // Gear Studio catalog (shared by the client and the server). The Fourthwall
 // product each gear type is printed on is chosen by an admin in Fourthwall
-// setup; ordering lives in src/server/gearFulfillment.ts.
+// setup; ordering lives in src/server/gearFulfillment.ts. Prices are set on
+// the server (src/server/gearPricing.ts) and sent with /api/fourthwall/catalog.
 import { GearCatalogItem, GearDesignOrder } from '../types';
 
 export const FOURTHWALL_GEAR_CATALOG: GearCatalogItem[] = [
@@ -9,7 +10,6 @@ export const FOURTHWALL_GEAR_CATALOG: GearCatalogItem[] = [
     name: 'Hi-Vis Weatherproof Courier Windbreaker',
     category: 'Outerwear & Rain Shells',
     description: 'All-season wind & water-resistant shell with 3M reflective accents, breathable pit vents, and high-visibility courier safety profile.',
-    baseUnitCostUsd: 38.00,
     availableColors: ['NEON_LIME', 'SAFETY_ORANGE', 'BLACK', 'NAVY', 'STEALTH_CHARCOAL'],
     supportedZones: [
       {
@@ -38,7 +38,6 @@ export const FOURTHWALL_GEAR_CATALOG: GearCatalogItem[] = [
     name: 'Heavyweight Fleece Courier Hoodie',
     category: 'Cold Weather Gear',
     description: '450 GSM ultra-durable ring-spun cotton hoodie engineered for high-mileage urban delivery routes with double-layer hood and kangaroo pocket.',
-    baseUnitCostUsd: 34.00,
     availableColors: ['BLACK', 'STEALTH_CHARCOAL', 'NAVY', 'SAFETY_ORANGE'],
     supportedZones: [
       {
@@ -73,7 +72,6 @@ export const FOURTHWALL_GEAR_CATALOG: GearCatalogItem[] = [
     name: 'Pro Insulated Courier Thermal Backpack',
     category: 'Bags & Delivery Containers',
     description: 'Commercial-grade 40L waterproof expandable thermal food delivery bag with rigid internal dividers and multi-point reflective tape.',
-    baseUnitCostUsd: 48.00,
     availableColors: ['BLACK', 'SAFETY_ORANGE', 'NEON_LIME'],
     supportedZones: [
       {
@@ -102,7 +100,6 @@ export const FOURTHWALL_GEAR_CATALOG: GearCatalogItem[] = [
     name: 'Breathable Technical Fleet Polo Shirt',
     category: 'Daily Workwear',
     description: 'Moisture-wicking, anti-odor performance polo designed for hot delivery shifts with UV 50+ sun protection and collar stay structure.',
-    baseUnitCostUsd: 22.00,
     availableColors: ['NAVY', 'BLACK', 'WHITE', 'STEALTH_CHARCOAL', 'NEON_LIME'],
     supportedZones: [
       {
@@ -131,7 +128,6 @@ export const FOURTHWALL_GEAR_CATALOG: GearCatalogItem[] = [
     name: 'Reflective Low-Profile Gig Courier Cap',
     category: 'Headwear & Accessories',
     description: 'Lightweight structured 6-panel athletic cap with laser-perforated side breathability and 360-degree reflective brim piping for night shifts.',
-    baseUnitCostUsd: 16.00,
     availableColors: ['BLACK', 'STEALTH_CHARCOAL', 'NAVY', 'WHITE', 'SAFETY_ORANGE'],
     supportedZones: [
       {
@@ -163,8 +159,8 @@ export const INITIAL_GEAR_DESIGNS: GearDesignOrder[] = [
     gearName: 'Hi-Vis Weatherproof Courier Windbreaker',
     baseColor: 'NEON_LIME',
     quantity: 50,
-    unitCostUsd: 38.00,
-    totalEstimatedCostUsd: 1900.00,
+    unitCostUsd: 57.00,
+    totalEstimatedCostUsd: 2850.00,
     zones: {
       FRONT_CHEST: {
         zone: 'FRONT_CHEST',
@@ -220,8 +216,8 @@ export const INITIAL_GEAR_DESIGNS: GearDesignOrder[] = [
     gearName: 'Heavyweight Fleece Courier Hoodie',
     baseColor: 'BLACK',
     quantity: 35,
-    unitCostUsd: 34.00,
-    totalEstimatedCostUsd: 1190.00,
+    unitCostUsd: 51.00,
+    totalEstimatedCostUsd: 1785.00,
     zones: {
       FRONT_CHEST: {
         zone: 'FRONT_CHEST',

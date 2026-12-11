@@ -7,6 +7,7 @@ interface Quote {
   problems: string[];
   units: number;
   costs: { manufacturingUsd: number; fulfillmentUsd: number; shippingUsd: number; totalUsd: number } | null;
+  sponsor?: { sponsorUnitUsd: number; sponsorTotalUsd: number; marginUsd: number; marginPct: number } | null;
   delivery: { minDate: string; maxDate: string } | null;
   live: boolean;
 }
@@ -147,6 +148,18 @@ export const FourthwallOrderModal: React.FC<{ design: GearDesignOrder; onClose: 
                     <div className="flex justify-between"><span>Fulfillment</span><span>{usd(quote.costs.fulfillmentUsd)}</span></div>
                     <div className="flex justify-between"><span>Shipping</span><span>{usd(quote.costs.shippingUsd)}</span></div>
                     <div className="flex justify-between font-bold text-slate-900 border-t border-[#DDE1E6] pt-1"><span>Fourthwall charges</span><span>{usd(quote.costs.totalUsd)}</span></div>
+                    {quote.sponsor && (
+                      <>
+                        <div className="flex justify-between pt-1"><span>{design.sponsorBrand} pays ({quote.units} × {usd(quote.sponsor.sponsorUnitUsd)})</span><span>{usd(quote.sponsor.sponsorTotalUsd)}</span></div>
+                        <div className={`flex justify-between font-bold ${quote.sponsor.marginUsd > 0 ? 'text-emerald-700' : 'text-red-700'}`}><span>Our margin</span><span>{usd(quote.sponsor.marginUsd)} ({quote.sponsor.marginPct}%)</span></div>
+                        {quote.sponsor.marginUsd <= 0 && (
+                          <div className="text-red-800 bg-red-50 border border-red-200 rounded px-2 py-1">Fourthwall charges more than the sponsor pays. Raise the sponsor price in Fourthwall setup before ordering.</div>
+                        )}
+                        {quote.sponsor.marginUsd > 0 && quote.sponsor.marginPct < 15 && (
+                          <div className="text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">Thin margin: shipping takes most of it.</div>
+                        )}
+                      </>
+                    )}
                     {quote.delivery && <div className="text-slate-500">Estimated delivery {quote.delivery.minDate} to {quote.delivery.maxDate}</div>}
                   </>
                 ) : null}

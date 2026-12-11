@@ -119,12 +119,18 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
   // Gear types and colors that can be made on Fourthwall (set up by an admin).
   // null until loaded, or when nothing is set up yet: everything is shown.
   const [availability, setAvailability] = useState<Partial<Record<GearProductType, GearColor[]>> | null>(null);
+  // MutualPool's price per unit for each gear type (set on the server).
+  const [prices, setPrices] = useState<Partial<Record<GearProductType, number>>>({});
   useEffect(() => {
     fetch('/api/fourthwall/catalog')
       .then(r => (r.ok ? r.json() : null))
-      .then(data => { if (data?.availability) setAvailability(data.availability); })
+      .then(data => {
+        if (data?.availability) setAvailability(data.availability);
+        if (data?.prices) setPrices(data.prices);
+      })
       .catch(() => {});
   }, []);
+  const priceLabel = (n: number | undefined) => (typeof n === 'number' ? `$${n.toFixed(2)}` : '…');
   const offeredCatalog = availability ? FOURTHWALL_GEAR_CATALOG.filter(i => availability[i.type]?.length) : FOURTHWALL_GEAR_CATALOG;
   const offeredColors = availability ? currentCatalogItem.availableColors.filter(c => availability[selectedGearType]?.includes(c)) : currentCatalogItem.availableColors;
 
@@ -279,8 +285,9 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
   const aiArt = (zone: string) => (zoneConfigs[zone]?.artDirection && aiPreviews[zone]) || null;
 
   // Pricing & Metrics Calculations
-  const unitCost = currentCatalogItem.baseUnitCostUsd;
-  const totalCost = unitCost * quantity;
+  // The server sets the price that is saved; this is for display.
+  const unitCost = prices[selectedGearType];
+  const totalCost = typeof unitCost === 'number' ? Math.round(unitCost * quantity * 100) / 100 : undefined;
   // Metric: Estimated weekly urban courier pedestrian & traffic impressions (approx 3,600 impressions per 6-hr shift)
   const estimatedWeeklyImpressions = quantity * 3600 * 6;
 
@@ -303,8 +310,8 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
       gearName: currentCatalogItem.name,
       baseColor: selectedColor,
       quantity,
-      unitCostUsd: unitCost,
-      totalEstimatedCostUsd: totalCost,
+      unitCostUsd: unitCost ?? 0,
+      totalEstimatedCostUsd: totalCost ?? 0,
       zones: zoneConfigs,
       status: isAdmin ? 'APPROVED' : 'PENDING_APPROVAL',
       submittedAt: new Date().toISOString(),
@@ -992,7 +999,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
           <div className="p-4 bg-slate-50 rounded-xl border border-slate-200/80 text-xs space-y-2">
             <div className="flex items-center justify-between">
               <span className="font-bold text-slate-900">{currentCatalogItem.name}</span>
-              <span className="font-mono text-emerald-700 font-bold">${unitCost.toFixed(2)} wholesale/unit</span>
+              <span className="font-mono text-emerald-700 font-bold">{priceLabel(unitCost)} per unit</span>
             </div>
             <p className="text-slate-600 leading-relaxed text-[11.5px]">
               {currentCatalogItem.description}
@@ -1054,7 +1061,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                       </span>
                     </div>
                     <span className="font-mono text-xs font-bold text-slate-900 shrink-0">
-                      ${item.baseUnitCostUsd.toFixed(2)}
+                      {priceLabel(prices[item.type])}
                     </span>
                   </button>
                 ))}
@@ -1377,12 +1384,12 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
 
                 <div className="flex items-center justify-between pt-1">
                   <div>
-                    <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider block">Fourthwall Order Total</span>
-                    <span className="text-xs text-slate-600 font-mono">${unitCost.toFixed(2)} × {quantity} units</span>
+                    <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider block">Gear Total</span>
+                    <span className="text-xs text-slate-600 font-mono">{priceLabel(unitCost)} × {quantity} units</span>
                   </div>
                   <div className="text-right">
                     <span className="text-lg font-black text-emerald-700 font-mono">
-                      ${totalCost.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                      {typeof totalCost === 'number' ? `$${totalCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '…'}
                     </span>
                   </div>
                 </div>
@@ -1435,7 +1442,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                 </button>
 
                 <p className="text-[11px] text-slate-500 text-center leading-relaxed">
-                  Once approved, the artwork is put on a Fourthwall product and MutualPool places the print order with Fourthwall. Costs shown here are estimates.
+                  Once approved, the artwork is put on a Fourthwall product and MutualPool places the print order with Fourthwall. Prices are per unit and confirmed by MutualPool before printing.
                 </p>
               </div>
 

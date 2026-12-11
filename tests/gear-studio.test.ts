@@ -96,6 +96,61 @@ test('a sponsor design is approved onto a Fourthwall product, priced, ordered on
   assert.equal(refreshed.status, 200);
 });
 
+test('sponsors pay MutualPool\'s price, never Fourthwall\'s cost, and admins see the margin', async () => {
+  // (The first test set up the hoodie on a demo product that costs $30.)
+  const setup = await api('/api/admin/fourthwall/setup', admin);
+  const hoodie = setup.body.gear.find((g: any) => g.type === 'HOODIE');
+  assert.equal(hoodie.pricing.unitCostUsd, 30, 'cost comes from the Fourthwall product');
+  assert.equal(hoodie.pricing.sponsorPriceUsd, 45, 'default: cost plus 50%');
+  assert.equal(hoodie.pricing.priceIsDefault, true);
+
+  const catalog = await api('/api/fourthwall/catalog', sponsor);
+  assert.equal(catalog.body.prices.HOODIE, 45);
+  assert.ok(catalog.body.catalog.every((c: any) => c.baseUnitCostUsd === undefined), 'no cost in the sponsor catalog');
+  for (const [type, price] of Object.entries(catalog.body.prices)) assert.ok((price as number) > 0, type);
+
+  const zones = { FRONT_CHEST: { zone: 'FRONT_CHEST', label: 'Front', sponsorMessage: 'PRICED', fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: true } };
+  // Whatever price the browser sends, the server's price is saved.
+  const made = await api('/api/fourthwall/designs', sponsor, { sponsorBrand: 'PriceBrand', gearType: 'HOODIE', baseColor: 'BLACK', quantity: 10, unitCostUsd: 1, totalEstimatedCostUsd: 10, zones });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.equal(made.body.design.unitCostUsd, 45);
+  assert.equal(made.body.design.totalEstimatedCostUsd, 450);
+  assert.equal(made.body.design.fourthwallUnitCostUsd, undefined, 'sponsors never see our cost');
+  const asAdmin = await api(`/api/fourthwall/designs/${made.body.design.id}`, admin);
+  assert.equal(asAdmin.body.design.fourthwallUnitCostUsd, 30);
+
+  // Admins set their own price; it can't be at or below cost.
+  const tooLow = await api('/api/admin/fourthwall/setup/HOODIE', admin, { sponsorPriceUsd: 30 });
+  assert.equal(tooLow.status, 400);
+  assert.equal(tooLow.body.error, 'PRICE_BELOW_COST');
+  assert.equal((await api('/api/admin/fourthwall/setup/HOODIE', admin, { sponsorPriceUsd: -4 })).body.error, 'INVALID_PRICE');
+  assert.equal((await api('/api/admin/fourthwall/setup/HOODIE', sponsor, { sponsorPriceUsd: 99 })).status, 403);
+  const set = await api('/api/admin/fourthwall/setup/HOODIE', admin, { sponsorPriceUsd: 52.5 });
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  assert.equal((await api('/api/fourthwall/catalog', sponsor)).body.prices.HOODIE, 52.5);
+  const cost = await api('/api/admin/fourthwall/setup/HOODIE', admin, { unitCostUsd: 32 });
+  assert.equal(cost.status, 200);
+  const after = (await api('/api/admin/fourthwall/setup', admin)).body.gear.find((g: any) => g.type === 'HOODIE').pricing;
+  assert.deepEqual([after.unitCostUsd, after.costIsEstimate, after.sponsorPriceUsd, after.priceIsDefault], [32, false, 52.5, false]);
+  // Clearing the price goes back to cost plus 50%; clearing the cost goes back to the estimate.
+  await api('/api/admin/fourthwall/setup/HOODIE', admin, { sponsorPriceUsd: null, unitCostUsd: null });
+  assert.equal((await api('/api/fourthwall/catalog', sponsor)).body.prices.HOODIE, 51, 'estimated $34 plus 50%');
+  await api('/api/admin/fourthwall/setup/HOODIE', admin, { unitCostUsd: 30 });
+  assert.equal((await api('/api/fourthwall/catalog', sponsor)).body.prices.HOODIE, 45);
+
+  // The order check compares Fourthwall's price with what the sponsor pays.
+  const id = made.body.design.id;
+  assert.equal((await api(`/api/fourthwall/designs/${id}/submit`, sponsor, {})).status, 200);
+  assert.equal((await api(`/api/fourthwall/designs/${id}/approve`, admin, {})).status, 200);
+  const quote = await api(`/api/fourthwall/designs/${id}/order-quote`, admin, { sizes: { M: 10 }, shipTo: SHIP_TO });
+  assert.equal(quote.status, 200, JSON.stringify(quote.body));
+  const sp = quote.body.sponsor;
+  assert.equal(sp.sponsorUnitUsd, 45);
+  assert.equal(sp.sponsorTotalUsd, 450);
+  assert.equal(sp.marginUsd, Math.round((450 - quote.body.costs.totalUsd) * 100) / 100);
+  assert.ok(sp.marginUsd > 0, 'the default price covers Fourthwall, fulfillment and shipping');
+});
+
 test('once gear is set up, sponsors can only design gear and colors that can be made', async () => {
   // (The first test set up the hoodie.) An admin turns one color off.
   const off = await api('/api/admin/fourthwall/setup/HOODIE', admin, { colorMap: { SAFETY_ORANGE: '' } });

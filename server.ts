@@ -43,7 +43,7 @@ import { isTraditionId } from './src/data/roscaTraditions';
 import { TREASURY_PROGRAM_ENABLED, sanitizeVoiceGuidePayload } from './src/lib/treasuryClaims';
 import { registerCollection, hydrateFromStorage, isPersistenceEnabled, requestFlush, flushNow, persistNow, startAutoFlush, getPersistenceHealth, onBeforeShutdown } from './src/server/persistence';
 import { sendEmail, getOutboundEmails, setOutboundEmails, getMailerStatus } from './src/server/mailer';
-import { reportIncident, recentIncidents, incidentCounts } from './src/server/alerts';
+import { reportIncident, recentIncidents, incidentCounts, noteAiFailure } from './src/server/alerts';
 import { DEFAULT_REMOVAL_GRACE_MS, PAUSE_VOTE_DEFAULTERS, buildPauseVote, buildReplacementVote, coverShareUsd, defaultingUserIds, isUnsettled, removalDue, resolvePauseVote, resolveReplacementVote, tallyPauseVote, tallyReplacementVote } from './src/server/defaultControls';
 import { normalizeInviteContact } from './src/lib/inviteContacts';
 import { custodyMode, custodyStatus, fundFromBank, handleColumnEvent, initCustody, linkExternalBank, memberBalanceAtColumn, pendingMovements, provisionMemberAccount, recordMovement, rememberEvent, settlePendingMovements, withdrawToBank } from './src/server/custody';
@@ -99,6 +99,7 @@ import { sanitizeArtSpec, GARMENT_HEX } from './src/lib/gearArtSpec';
 import { designVariants } from './src/server/gearArtDirector';
 import { renderDesignPng } from './src/server/gearDesigner';
 import { renderZoneArtwork, catalogZonePixels } from './src/server/gearArtwork';
+import { GEAR_MARKUP, gearPrices, gearUnitCost, gearUnitPrice, orderMargin, parsePriceInput, templateUnitCost } from './src/server/gearPricing';
 import {
   CREATOR_POD_SIZE, CREATOR_MIN_FOLLOWERS, CREATOR_FIRST_POOL_DEPOSITS, CREATOR_LATER_POOL_DEPOSITS, CREATOR_POOL_FOLLOWER_CAP,
   CREATOR_TERMS_VERSION, CREATOR_POOL_AGREEMENT_VERSION, CREATOR_ENROLLMENT_DAYS, FIRST_PAYOUT_HOLD_BUSINESS_DAYS,
@@ -6238,6 +6239,7 @@ Output strictly a JSON object conforming to:
 
         } catch (geminiErr: any) {
           console.warn('Gemini vision evaluation warning, trying Groq fallback:', geminiErr?.message);
+          noteAiFailure('Gemini', 'gear photo checks', geminiErr);
         }
       }
 
@@ -6319,6 +6321,7 @@ Return ONLY a valid JSON object in this exact schema:
           }
         } catch (groqErr: any) {
           console.warn('Groq vision evaluation fallback warning, using smart rule evaluator:', groqErr?.message);
+          noteAiFailure('Groq', 'gear photo checks', groqErr);
         }
       }
 
@@ -13317,6 +13320,8 @@ app.get(['/api/fourthwall/catalog', '/fourthwall/catalog'], (req: Request, res: 
     : null;
   res.json({
     catalog: FOURTHWALL_GEAR_CATALOG,
+    // MutualPool's price per unit for each gear type (Fourthwall's cost stays here).
+    prices: gearPrices(FOURTHWALL_GEAR_CATALOG.map(c => c.type), fourthwallSetups),
     availability,
     provider: 'Fourthwall Platform API',
     printMethod: 'Direct-to-Film (DTF) High-Density Printing',
@@ -13325,8 +13330,13 @@ app.get(['/api/fourthwall/catalog', '/fourthwall/catalog'], (req: Request, res: 
 });
 
 // Sponsors see their own designs; admins see all. Raw Fourthwall API responses stay server-side.
-function toDesignView(design: GearDesignOrder): GearDesignOrder {
+function toDesignView(design: GearDesignOrder, req?: Request): GearDesignOrder {
   const { fourthwallRawResponse: _raw, fourthwallOrderedBy: _by, ...rest } = design;
+  // What MutualPool pays Fourthwall is for admins only.
+  if (!req || !checkIsAdmin(req)) {
+    delete (rest as Partial<GearDesignOrder>).fourthwallUnitCostUsd;
+    delete (rest as Partial<GearDesignOrder>).fourthwallOrderCostUsd;
+  }
   return rest as GearDesignOrder;
 }
 
@@ -13355,7 +13365,7 @@ app.get(['/api/fourthwall/designs', '/fourthwall/designs'], (req: Request, res: 
   }
 
   res.json({
-    designs: results.map(toDesignView),
+    designs: results.map(d => toDesignView(d, req)),
     total: results.length,
   });
 });
@@ -13396,7 +13406,8 @@ app.post(['/api/fourthwall/designs', '/fourthwall/designs'], (req: Request, res:
         return res.status(400).json({ error: 'zones is too large or contains nested arrays' });
       }
     }
-    const unitCost = catalogItem.baseUnitCostUsd;
+    const gearSetup = fourthwallSetups.find(s => s.id === catalogItem.type);
+    const unitPrice = gearUnitPrice(catalogItem.type, gearSetup);
 
     const existing = designData.id ? gearDesigns.find(d => d.id === designData.id) : undefined;
     if (existing) {
@@ -13421,8 +13432,9 @@ app.post(['/api/fourthwall/designs', '/fourthwall/designs'], (req: Request, res:
       gearName: catalogItem.name,
       baseColor: designData.baseColor || 'NEON_LIME',
       quantity: qty,
-      unitCostUsd: unitCost,
-      totalEstimatedCostUsd: unitCost * qty,
+      unitCostUsd: unitPrice,
+      totalEstimatedCostUsd: Math.round(unitPrice * qty * 100) / 100,
+      fourthwallUnitCostUsd: gearUnitCost(catalogItem.type, gearSetup),
       zones: JSON.parse(zonesJson),
       status: 'DRAFT',
       createdAt: existing?.createdAt || nowIso,
@@ -13443,7 +13455,7 @@ app.post(['/api/fourthwall/designs', '/fourthwall/designs'], (req: Request, res:
     }
 
     saveGearDesigns();
-    res.status(201).json({ success: true, design: toDesignView(existing || design) });
+    res.status(201).json({ success: true, design: toDesignView(existing || design, req) });
   } catch (err: any) {
     console.error('[Fourthwall] Error creating gear design:', err);
     res.status(500).json({ error: 'Failed to create gear design' });
@@ -13471,7 +13483,7 @@ app.post(['/api/fourthwall/designs/:id/submit', '/fourthwall/designs/:id/submit'
 
   res.json({
     success: true,
-    design: toDesignView(design),
+    design: toDesignView(design, req),
     message: 'Gear design submitted for review. Once approved, MutualPool orders it from Fourthwall.',
   });
 });
@@ -13519,7 +13531,7 @@ app.post(['/api/fourthwall/designs/:id/approve', '/fourthwall/designs/:id/approv
       { designId: design.id, fourthwallProductId: product.productId });
     res.json({
       success: true,
-      design: toDesignView(design),
+      design: toDesignView(design, req),
       message: 'Design approved. The Fourthwall product is ready (hidden from your shop). Place the order from Admin > Gear approvals.',
     });
   } catch (err: any) {
@@ -13583,6 +13595,8 @@ app.post(['/api/fourthwall/designs/:id/order-quote', '/fourthwall/designs/:id/or
       problems: (check.errors || []).map(explainOrderProblem),
       units: built.units,
       costs: c ? { manufacturingUsd: moneyValue(c.manufacturingCost), fulfillmentUsd: moneyValue(c.fulfillmentFee), shippingUsd: moneyValue(c.shippingCost), totalUsd: moneyValue(c.totalCreatorCost) } : null,
+      // What the sponsor pays for these units against Fourthwall's price.
+      sponsor: c ? orderMargin(design, built.units!, moneyValue(c.totalCreatorCost)) : null,
       delivery: check.estimatedDelivery || null,
       live: api.live,
     });
@@ -13618,7 +13632,7 @@ app.post(['/api/fourthwall/designs/:id/order', '/fourthwall/designs/:id/order'],
       if (earlier) {
         recordOrder(design, earlier);
         saveGearDesigns();
-        return res.json({ success: true, design: toDesignView(design), message: `Fourthwall already has this order (${design.fourthwallOrderNumber}); nothing new was ordered.` });
+        return res.json({ success: true, design: toDesignView(design, req), message: `Fourthwall already has this order (${design.fourthwallOrderNumber}); nothing new was ordered.` });
       }
     }
     const check = await api.validateExternalOrder(built.request!);
@@ -13653,7 +13667,7 @@ app.post(['/api/fourthwall/designs/:id/order', '/fourthwall/designs/:id/order'],
     addAuditLog(undefined, admin.id, admin.displayName, 'PAYOUT_EXECUTED' as any,
       `Ordered ${built.units} x ${design.gearName} for ${design.sponsorBrand} from Fourthwall (order ${design.fourthwallOrderNumber}, $${(design.fourthwallOrderCostUsd || 0).toFixed(2)}).`,
       { designId: design.id, fourthwallOrderId: design.fourthwallOrderId });
-    res.json({ success: true, design: toDesignView(design), message: `Fourthwall order ${design.fourthwallOrderNumber} placed.` });
+    res.json({ success: true, design: toDesignView(design, req), message: `Fourthwall order ${design.fourthwallOrderNumber} placed.` });
   } catch (err) {
     console.error('[Fourthwall] Order error:', err);
     res.status(502).json({ error: 'FOURTHWALL_ERROR', message: fourthwallMessage(err) });
@@ -13682,7 +13696,7 @@ app.post(['/api/fourthwall/designs/:id/refresh-status', '/fourthwall/designs/:id
     }
     design.updatedAt = new Date().toISOString();
     saveGearDesigns();
-    res.json({ design: toDesignView(design) });
+    res.json({ design: toDesignView(design, req) });
   } catch (err) {
     res.status(502).json({ error: 'FOURTHWALL_ERROR', message: fourthwallMessage(err) });
   }
@@ -13702,6 +13716,16 @@ app.get('/api/admin/fourthwall/setup', (req: Request, res: Response) => {
       zones: item.supportedZones.map(z => ({ zone: z.zone, label: z.label })),
       colors: item.availableColors,
       setup: fourthwallSetups.find(x => x.id === item.type) || null,
+      pricing: (() => {
+        const setup = fourthwallSetups.find(x => x.id === item.type);
+        return {
+          unitCostUsd: gearUnitCost(item.type, setup),
+          costIsEstimate: !setup?.unitCostUsd,
+          sponsorPriceUsd: gearUnitPrice(item.type, setup),
+          priceIsDefault: !setup?.sponsorPriceUsd,
+          markupPct: Math.round(GEAR_MARKUP * 100),
+        };
+      })(),
     })),
   });
 });
@@ -13735,6 +13759,24 @@ app.post('/api/admin/fourthwall/setup/:gearType', async (req: Request, res: Resp
   const api = fourthwallApi();
   if (!api) return res.status(503).json({ error: 'FOURTHWALL_NOT_CONFIGURED', message: FOURTHWALL_NOT_SET_UP });
   const existing = fourthwallSetups.find(x => x.id === item.type);
+  const unitCostIn = parsePriceInput(req.body?.unitCostUsd);
+  const sponsorPriceIn = parsePriceInput(req.body?.sponsorPriceUsd);
+  if (unitCostIn === 'invalid' || sponsorPriceIn === 'invalid') return res.status(400).json({ error: 'INVALID_PRICE', message: 'Enter an amount between $0.01 and $1,000, or leave it empty.' });
+  const pricingOnly = (unitCostIn !== undefined || sponsorPriceIn !== undefined) && req.body?.templateId === undefined && req.body?.zoneRegions === undefined && req.body?.colorMap === undefined;
+  if (pricingOnly) {
+    if (!existing) return res.status(400).json({ error: 'TEMPLATE_REQUIRED', message: 'Choose a Fourthwall product first.' });
+    const next: FourthwallGearSetup = { ...existing, updatedAt: new Date().toISOString(), updatedBy: admin.id };
+    if (unitCostIn !== undefined) { if (unitCostIn === null) delete next.unitCostUsd; else next.unitCostUsd = unitCostIn; }
+    if (sponsorPriceIn !== undefined) { if (sponsorPriceIn === null) delete next.sponsorPriceUsd; else next.sponsorPriceUsd = sponsorPriceIn; }
+    const cost = gearUnitCost(item.type, next);
+    const price = gearUnitPrice(item.type, next);
+    if (price <= cost) return res.status(400).json({ error: 'PRICE_BELOW_COST', message: `The sponsor price ($${price.toFixed(2)}) must be more than our cost ($${cost.toFixed(2)}).` });
+    fourthwallSetups = [...fourthwallSetups.filter(x => x.id !== item.type), next];
+    requestFlush();
+    addAuditLog(undefined, admin.id, admin.displayName, 'CAMPAIGN_STATUS_CHANGED' as any,
+      `Set ${item.name} pricing: our cost $${cost.toFixed(2)}/unit, sponsor price $${price.toFixed(2)}/unit.`, { gearType: item.type, unitCostUsd: cost, sponsorPriceUsd: price });
+    return res.json({ setup: next });
+  }
   const templateId = typeof req.body?.templateId === 'string' ? req.body.templateId.trim().slice(0, 100) : existing?.templateId;
   if (!templateId) return res.status(400).json({ error: 'TEMPLATE_REQUIRED', message: 'Choose a Fourthwall product.' });
   try {
@@ -13745,6 +13787,12 @@ app.post('/api/admin/fourthwall/setup/:gearType', async (req: Request, res: Resp
     if (existing && existing.templateId === template.productId) {
       setup.zoneRegions = Object.fromEntries(Object.entries(existing.zoneRegions).filter(([, r]) => setup.regions.some(x => x.region === r)));
       setup.colorMap = Object.fromEntries(Object.entries(existing.colorMap).filter(([, c]) => setup.templateColors.includes(c as string)));
+      if (existing.unitCostUsd) setup.unitCostUsd = existing.unitCostUsd;
+      if (existing.sponsorPriceUsd) setup.sponsorPriceUsd = existing.sponsorPriceUsd;
+    } else {
+      // A new product: start from Fourthwall's price for it (dearest size).
+      const fwCost = templateUnitCost(template, Object.values(setup.colorMap) as string[]);
+      if (fwCost) setup.unitCostUsd = fwCost;
     }
     const problem = applySetupOverrides(setup, { zoneRegions: req.body?.zoneRegions, colorMap: req.body?.colorMap }, item);
     if (problem) return res.status(400).json({ error: 'INVALID_SETUP', message: problem });
@@ -13782,7 +13830,7 @@ app.post(['/api/fourthwall/designs/:id/reject', '/fourthwall/designs/:id/reject'
 
   res.json({
     success: true,
-    design: toDesignView(design),
+    design: toDesignView(design, req),
     message: 'Gear design marked as rejected with feedback.',
   });
 });
@@ -13793,7 +13841,7 @@ app.get(['/api/fourthwall/designs/:id', '/fourthwall/designs/:id'], (req: Reques
   if (!design || !canViewDesign(req, design)) {
     return res.status(404).json({ error: 'Gear design not found' });
   }
-  res.json({ design: toDesignView(design) });
+  res.json({ design: toDesignView(design, req) });
 });
 
 // ---- AI art direction for sponsor apparel (src/server/gearArtDirector.ts) ----
@@ -14785,6 +14833,7 @@ Output MUST be strictly valid JSON matching this schema:
         }
       } catch (geminiError) {
         console.warn('Gemini API call warning in voice guide, using rich local fallback knowledge:', geminiError);
+        noteAiFailure('Gemini', 'Lainie', geminiError);
       }
     }
 
@@ -14819,6 +14868,7 @@ Output MUST be strictly valid JSON matching this schema:
         }
       } catch (groqError) {
         console.warn('Groq fallback warning in voice guide, using local fallback knowledge:', groqError);
+        noteAiFailure('Groq', 'Lainie', groqError);
       }
     }
 
@@ -14912,6 +14962,7 @@ app.post('/api/ai/tts', async (req: Request, res: Response) => {
     res.json({ fallbackToWebSpeech: true, reason: 'Audio modality part not found in response' });
   } catch (err: any) {
     console.warn('Gemini TTS error (falling back to Web Speech):', err?.message);
+    noteAiFailure('Gemini', 'Lainie voice', err);
     console.error('[/api/ai/tts] error:', err?.message);
     res.json({ fallbackToWebSpeech: true, reason: 'Speech synthesis unavailable' });
   }
