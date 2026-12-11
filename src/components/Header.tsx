@@ -196,7 +196,7 @@ export const Header: React.FC<HeaderProps> = ({
           id: 'campaigns',
           label: 'Campaigns & Gear Studio',
           icon: Shirt,
-          description: 'Brand apparel sponsorships & Fourthwall custom gear studio',
+          description: 'Brand apparel sponsorships & custom gear studio',
         },
       ]
     : [

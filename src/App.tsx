@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
+import { campaignActionMessage, type CampaignAction } from './lib/campaignLifecycle';
 import { lazyWithReload } from './lib/lazyWithReload';
 import { User, Pod, isValidPodSize, MAX_POD_SIZE, mergePodObjects, isDemoPod, AdCampaign, CourierCampaignParticipation, CampaignShiftLog, ActiveShiftSession, calculateAccountAgeDays, UserRole, isAdminUser, isAdvertiserUser, isCourierUser, isAdvertiserOrAdmin, PodDetailTab } from './types';
 import { Header } from './components/Header';
@@ -127,6 +128,8 @@ export default function App() {
       // Deep link for the public Creators page (Creator Pools early access).
       if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/creators') return 'CREATORS';
       if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/creator') return 'CREATOR_HUB';
+      // Deep link for the advertiser page (e.g. from the "campaign ended" email).
+      if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/advertise') return 'ADVERTISER';
       if (creatorHandleFromPath()) return 'CREATOR_JOIN';
       return localStorage.getItem('mutualpool_active_user') ? 'DASHBOARD' : 'LANDING';
     } catch {
@@ -409,12 +412,12 @@ export default function App() {
     return created;
   };
 
-  // Owner / admin status changes (pause, resume, complete).
-  const handleChangeCampaignStatus = async (campaignId: string, status: 'paused' | 'active' | 'completed'): Promise<AdCampaign | null> => {
+  // Owner / admin lifecycle: launch, pause, resume, end.
+  const handleChangeCampaignStatus = async (campaignId: string, action: CampaignAction): Promise<AdCampaign | null> => {
     const res = await fetch(`/api/campaigns/${encodeURIComponent(campaignId)}/status`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ action }),
     }).catch(() => null);
     const data = await readJson(res);
     if (!res || !res.ok || !data?.campaign) {
@@ -423,7 +426,7 @@ export default function App() {
     }
     const updated: AdCampaign = data.campaign;
     setCampaigns(prev => prev.map(c => (c.id === updated.id ? updated : c)));
-    toast.success(`Campaign "${updated.title}" is now ${updated.status}.`);
+    toast.success(campaignActionMessage(updated, action));
     return updated;
   };
 
@@ -1901,7 +1904,7 @@ export default function App() {
                   {activeUser.displayName || 'Brand Campaign Sponsor'}
                 </h2>
                 <p className="text-xs sm:text-sm text-gray-600 mt-1 max-w-2xl leading-relaxed">
-                  Manage sponsored courier apparel campaigns, monitor live delivery impressions, allocate escrow budgets, and customize Fourthwall gear for brand ambassadors.
+                  Manage sponsored courier apparel campaigns, monitor live delivery impressions, allocate escrow budgets, and customize gear for brand ambassadors.
                 </p>
               </div>
 
@@ -2429,7 +2432,7 @@ export default function App() {
             </div>
             <h3 className="text-lg font-black text-gray-950 mb-1">Advertiser Role Restriction</h3>
             <p className="text-xs text-gray-600 mb-4 leading-relaxed">
-              As a user with the Advertiser role, your account can only see and access advertising related content: brand apparel campaigns, Fourthwall custom gear studio, and campaign performance analytics.
+              As a user with the Advertiser role, your account can only see and access advertising related content: brand apparel campaigns, the custom gear studio, and campaign performance analytics.
             </p>
             <button
               onClick={() => setActiveTab('campaigns')}

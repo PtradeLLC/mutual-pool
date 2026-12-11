@@ -75,6 +75,34 @@ test('campaigns come from a server catalog: advertisers submit, admins approve, 
   // Advertiser can pause their approved campaign; strangers cannot.
   assert.equal((await api(`/api/campaigns/${id}/status`, { method: 'POST', headers: headers(courier), body: JSON.stringify({ status: 'paused' }) })).status, 403);
   assert.equal((await api(`/api/campaigns/${id}/status`, { method: 'POST', headers: headers(advertiser), body: JSON.stringify({ status: 'paused' }) })).status, 200);
+
+  // The advertiser launches, pauses, resumes and ends it.
+  const act = (action: string, who = advertiser) => api(`/api/campaigns/${id}/status`, { method: 'POST', headers: headers(who), body: JSON.stringify({ action }) });
+  const launched = await act('resume'); // paused before launch: resuming launches it
+  assert.equal(launched.status, 200, JSON.stringify(launched.body));
+  assert.equal(launched.body.campaign.status, 'active');
+  assert.ok(launched.body.campaign.launchedAt && launched.body.campaign.endsAt);
+  const weeks = (new Date(launched.body.campaign.endsAt).getTime() - new Date(launched.body.campaign.launchedAt).getTime()) / (7 * 86_400_000);
+  assert.equal(Math.round(weeks), launched.body.campaign.durationWeeks);
+  assert.equal((await act('launch')).status, 409, 'already live');
+  assert.equal((await act('pause')).body.campaign.status, 'paused');
+  assert.equal((await act('pause')).status, 409);
+  const resumed = await act('resume');
+  assert.equal(resumed.body.campaign.status, 'active');
+  assert.ok(resumed.body.campaign.endsAt >= launched.body.campaign.endsAt, 'paused time moves the end out');
+  assert.equal((await act('end', courier)).status, 403);
+  assert.equal((await act('explode')).status, 400);
+  const ended = await act('end');
+  assert.equal(ended.status, 200, JSON.stringify(ended.body));
+  assert.equal(ended.body.campaign.status, 'completed');
+  assert.equal(ended.body.campaign.endedReason, 'ADVERTISER');
+  assert.ok(ended.body.campaign.endEmailSentAt, 'the advertiser is emailed the results');
+  // Ended is final: it can't be relaunched or resumed, and couriers can't start shifts.
+  assert.equal((await act('resume')).status, 409);
+  assert.equal((await act('launch')).status, 409);
+  assert.equal((await api(`/api/campaigns/${id}/status`, { method: 'POST', headers: headers(advertiser), body: JSON.stringify({ status: 'active' }) })).status, 409);
+  const late = await api('/api/campaigns/shifts/start', { method: 'POST', headers: headers(courier), body: JSON.stringify({ campaignId: id, sampleTag: 'MATCH_ACTIVE_CAMPAIGN' }) });
+  assert.equal(late.status, 400);
 });
 
 test('the contact form stores the message and reaches the admin review queue', async () => {

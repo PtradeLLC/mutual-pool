@@ -593,13 +593,17 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
       });
 
       if (!response.ok) {
-        console.warn('API returned non-200, continuing with client confirmation.');
+        const data = await response.json().catch(() => ({}));
+        setErrorMsg(data.message || data.error || t('advertiser.formError'));
+        return;
       }
 
       setSubmittedSuccess(true);
+      // The Gear Studio shows "under review" once an inquiry is in.
+      window.dispatchEvent(new Event('mp:advertiser-inquiry-sent'));
     } catch (err: unknown) {
       console.error('Submit error:', err);
-      setSubmittedSuccess(true);
+      setErrorMsg(t('advertiser.formError'));
     } finally {
       setIsSubmitting(false);
     }
@@ -795,7 +799,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                   }`}
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>{showFourthwallStudio ? 'View Real Photo Gallery' : 'Open Custom Gear Studio (Fourthwall POD)'}</span>
+                  <span>{showFourthwallStudio ? 'View Real Photo Gallery' : 'Open Custom Gear Studio'}</span>
                 </button>
 
                 <button

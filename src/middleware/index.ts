@@ -147,12 +147,14 @@ export const aiRateLimiter = rateLimit({
 });
 
 // Unauthenticated public forms (e.g. advertiser inquiries).
+// Anonymous submissions are limited per IP; signed-in people get their own
+// budget (several may share one NAT address).
 export const publicFormRateLimiter = rateLimit({
   ...limiterDefaults,
   windowMs: 60 * 60 * 1000,
   max: 10,
   message: { error: 'Too many submissions, please try again later' },
-  keyGenerator: (req) => getClientIp(req),
+  keyGenerator: (req) => getUserOrIpKey(req),
 });
 
 // Money-moving endpoints (deposits, withdrawals, joins).
