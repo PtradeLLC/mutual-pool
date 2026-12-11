@@ -99,6 +99,8 @@ import { sanitizeArtSpec, GARMENT_HEX } from './src/lib/gearArtSpec';
 import { designVariants } from './src/server/gearArtDirector';
 import { renderDesignPng } from './src/server/gearDesigner';
 import { renderZoneArtwork, catalogZonePixels } from './src/server/gearArtwork';
+import { advertiserStatus } from './src/server/advertiserApproval';
+import { actionForStatus, applyCampaignAction, endCampaign, campaignsDueToEnd, campaignResults, campaignEndedEmail, type CampaignAction, type CampaignEndReason, type LifecycleCampaign } from './src/server/campaignLifecycle';
 import { GEAR_MARKUP, gearPrices, gearUnitCost, gearUnitPrice, orderMargin, parsePriceInput, templateUnitCost } from './src/server/gearPricing';
 import {
   CREATOR_POD_SIZE, CREATOR_MIN_FOLLOWERS, CREATOR_FIRST_POOL_DEPOSITS, CREATOR_LATER_POOL_DEPOSITS, CREATOR_POOL_FOLLOWER_CAP,
@@ -1741,6 +1743,14 @@ async function runDelinquencyTick(now: Date = new Date()): Promise<{ removed: nu
   } catch (err) {
     console.error('[Direct Pay] seat tick failed:', err);
   }
+  // Brand campaigns whose run is over end by themselves (the advertiser is emailed).
+  try {
+    const due = campaignsDueToEnd(campaigns as LifecycleCampaign[], now);
+    for (const c of due) campaignEnder?.(c, 'SCHEDULE', now);
+    if (due.length) requestFlush();
+  } catch (err) {
+    console.error('[Campaigns] lifecycle tick failed:', err);
+  }
   for (const d of [...depositDefaults]) {
     if (!removalDue(d, now)) continue;
     // Direct Pay: removal and restriction only. There is no bank collection.
@@ -2491,6 +2501,8 @@ let creatorTaxForms: CreatorTaxForm[] = [];
 // Brand campaigns are a server-side catalog: advertisers submit, MutualPool
 // approves, couriers can only start shifts against approved ones.
 let campaigns: AdCampaign[] = [];
+// Set where the campaign routes are registered; the scheduler tick ends campaigns through it.
+let campaignEnder: ((c: LifecycleCampaign, reason: CampaignEndReason, now: Date) => void) | null = null;
 // Settlement sweep runs by week (src/server/sweepSchedule.ts).
 let sweepRuns: SweepRun[] = [];
 let custodyMovements: CustodyMovement[] = [];
@@ -6538,19 +6550,59 @@ Return ONLY a valid JSON object in this exact schema:
     res.status(201).json({ campaign });
   });
 
-  // Owner (pause/resume/complete) or admin.
+  // A campaign ends once: results to the advertiser by email, with an invitation
+  // to run another (src/server/campaignLifecycle.ts).
+  function finishCampaign(campaign: LifecycleCampaign, reason: CampaignEndReason, now: Date, actor?: { id: string; displayName: string }): void {
+    endCampaign(campaign, reason, now);
+    const results = campaignResults(campaign.id, shifts);
+    addAuditLog(undefined, actor?.id || 'SYSTEM', actor?.displayName || 'Scheduler', 'CAMPAIGN_STATUS_CHANGED' as any,
+      `Campaign "${campaign.title}" ended (${reason === 'SCHEDULE' ? 'its run was over' : reason === 'ADMIN' ? 'by an admin' : 'by the advertiser'}). ${results.shifts} verified shifts, ${results.couriers} couriers.`,
+      { campaignId: campaign.id, reason, ...results });
+    const owner = users.find(u => u.id === campaign.createdByUserId);
+    if (owner) {
+      createNotification({
+        userId: owner.id,
+        type: 'STATUS_CHANGE',
+        title: `Campaign ended: ${campaign.title}`,
+        message: `${results.shifts} verified courier shifts by ${results.couriers} couriers. Start another campaign any time from Campaigns.`,
+        metadata: { campaignId: campaign.id },
+      });
+    }
+    // Campaigns an admin created for a brand have no advertiser inbox to write to.
+    if (owner && !isAdminRole(owner.role) && !owner.isAdmin && owner.email && !campaign.endEmailSentAt) {
+      const mail = campaignEndedEmail(campaign, results, { name: (owner.displayName || '').split(' ')[0] || 'there', appUrl: appUrl() });
+      if (sendEmail({ to: owner.email, kind: 'campaign_ended', subject: mail.subject, text: mail.text, onChange: requestFlush })) {
+        campaign.endEmailSentAt = now.toISOString();
+      }
+    }
+    if (reason !== 'ADMIN') {
+      notifyAdmins({ title: '🏁 Campaign ended', message: `"${campaign.title}" (${campaign.brandName}) ended${reason === 'SCHEDULE' ? ' at the end of its run' : ' by the advertiser'}. ${results.shifts} verified shifts.`, metadata: { campaignId: campaign.id } });
+    }
+  }
+  campaignEnder = (c, reason, now) => finishCampaign(c, reason, now);
+
+
+  // The advertiser who owns the campaign (or an admin) launches, pauses,
+  // resumes or ends it. Body: { action } or the older { status }.
   app.post('/api/campaigns/:id/status', (req: Request, res: Response) => {
     const user = getCurrentUser(req);
     if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
-    const campaign = campaigns.find(c => c.id === req.params.id);
+    const campaign = campaigns.find(c => c.id === req.params.id) as LifecycleCampaign | undefined;
     if (!campaign) return res.status(404).json({ error: 'CAMPAIGN_NOT_FOUND' });
     if (campaign.createdByUserId !== user.id && !checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN' });
-    const status = req.body?.status;
-    if (!['paused', 'active', 'completed'].includes(status)) return res.status(400).json({ error: 'INVALID_STATUS', message: 'status must be paused, active or completed.' });
+    const raw = req.body?.action;
+    const action: CampaignAction | null = ['launch', 'pause', 'resume', 'end'].includes(raw) ? raw : actionForStatus(campaign.status, req.body?.status);
+    if (!action) return res.status(400).json({ error: 'INVALID_ACTION', message: 'Choose launch, pause, resume or end.' });
     if (!campaign.approvedAt) return res.status(409).json({ error: 'NOT_APPROVED', message: 'This campaign has not been approved by MutualPool yet.' });
-    campaign.status = status;
+    const now = new Date();
+    const refused = applyCampaignAction(campaign, action, now);
+    if (refused) return res.status(409).json({ error: 'INVALID_TRANSITION', message: refused });
+    if (action === 'end') {
+      finishCampaign(campaign, checkIsAdmin(req) && campaign.createdByUserId !== user.id ? 'ADMIN' : 'ADVERTISER', now, user);
+    } else {
+      addAuditLog(undefined, user.id, user.displayName, 'CAMPAIGN_STATUS_CHANGED' as any, `Campaign "${campaign.title}": ${action}${campaign.endsAt && action !== 'pause' ? ` (runs until ${campaign.endsAt.slice(0, 10)})` : ''}.`, { campaignId: campaign.id, action, status: campaign.status });
+    }
     requestFlush();
-    addAuditLog(undefined, user.id, user.displayName, 'CAMPAIGN_STATUS_CHANGED' as any, `Campaign "${campaign.title}" set to ${status}.`, { campaignId: campaign.id, status });
     res.json({ campaign });
   });
 
@@ -6567,7 +6619,19 @@ Return ONLY a valid JSON object in this exact schema:
       campaign.approvedAt = new Date().toISOString();
       campaign.approvedByUserId = admin.id;
     }
-    campaign.status = status;
+    const lc = campaign as LifecycleCampaign;
+    const now = new Date();
+    if (status === 'completed' && campaign.status !== 'completed') {
+      finishCampaign(lc, 'ADMIN', now, admin);
+    } else if (status === 'active' && (campaign.status === 'recruiting' || campaign.status === 'paused') && campaign.approvedAt) {
+      if (campaign.status === 'recruiting' && !lc.launchedAt) applyCampaignAction(lc, 'launch', now);
+      else if (campaign.status === 'paused') applyCampaignAction(lc, 'resume', now);
+      else campaign.status = status;
+    } else if (status === 'paused' && (campaign.status === 'active' || campaign.status === 'recruiting')) {
+      applyCampaignAction(lc, 'pause', now);
+    } else {
+      campaign.status = status;
+    }
     requestFlush();
     addAuditLog(undefined, admin.id, admin.displayName, 'CAMPAIGN_STATUS_CHANGED' as any, `Admin set campaign "${campaign.title}" to ${status}${status === 'rejected' ? `: ${campaign.rejectionReason}` : ''}.`, { campaignId: campaign.id, status });
     if (campaign.createdByUserId) {
@@ -10006,8 +10070,11 @@ app.post('/api/campaigns/advertiser-inquiry', async (req: Request, res: Response
       return res.status(400).json({ error: 'One or more fields are too long or invalid.' });
     }
 
+    const sender = getCurrentUser(req);
     const newInquiry = {
       id: `inq_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      // Signed in: the approval applies to this account (see advertiserApproval.ts).
+      ...(sender && sender.id !== 'usr_guest' ? { userId: sender.id } : {}),
       brandName: String(brandName).trim(),
       contactName: String(contactName || 'Partner').trim(),
       contactEmail: String(contactEmail).trim(),
@@ -10028,6 +10095,12 @@ app.post('/api/campaigns/advertiser-inquiry', async (req: Request, res: Response
     saveAdvertiserInquiries(advertiserInquiries);
 
     console.log(`[Advertiser Inquiry] New campaign lead ${newInquiry.id}`);
+    notifyAdmins({
+      type: 'STATUS_CHANGE',
+      title: '📣 New advertiser inquiry',
+      message: `${newInquiry.brandName} (${newInquiry.contactName}, ${newInquiry.contactEmail}) asked to launch a campaign. Approve or decline it in Admin Ops > Advertiser inquiries.`,
+      metadata: { advertiserInquiryId: newInquiry.id },
+    });
 
     res.json({
       success: true,
@@ -13258,7 +13331,58 @@ app.get('/api/campaigns/advertiser-inquiries', (req: Request, res: Response) => 
   if (!checkIsAdmin(req)) {
     return res.status(403).json({ error: 'Access denied. Administrator role required.' });
   }
-  res.json({ inquiries: advertiserInquiries });
+  // Which inquiries are tied to an account (sent signed in, or a verified email match).
+  const accountFor = (i: any) => users.find(u => u.id === i.userId) || users.find(u => u.emailVerified && u.email && u.email.trim().toLowerCase() === String(i.contactEmail || '').trim().toLowerCase());
+  res.json({ inquiries: advertiserInquiries.map(i => { const u = accountFor(i); return { ...i, linkedAccount: u ? { id: u.id, name: u.displayName } : null }; }) });
+});
+
+// Whether the signed-in user may send gear designs for printing.
+app.get('/api/advertiser/status', (req: Request, res: Response) => {
+  const user = getCurrentUser(req);
+  if (!user || user.id === 'usr_guest') return res.json({ status: 'NONE', signedIn: false });
+  res.json({ ...advertiserStatus(user, advertiserInquiries, checkIsAdmin(req)), signedIn: true });
+});
+
+// Admin approves or declines an advertiser inquiry.
+app.post('/api/admin/advertiser-inquiries/:id/review', (req: Request, res: Response) => {
+  const admin = getCurrentUser(req);
+  if (!admin || !checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  const inquiry = advertiserInquiries.find(i => i.id === req.params.id);
+  if (!inquiry) return res.status(404).json({ error: 'NOT_FOUND', message: 'Inquiry not found.' });
+  const decision = req.body?.decision;
+  if (decision !== 'APPROVE' && decision !== 'DECLINE') return res.status(400).json({ error: 'INVALID_DECISION', message: 'Choose approve or decline.' });
+  const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : '';
+  inquiry.status = decision === 'APPROVE' ? 'APPROVED' : 'DECLINED';
+  inquiry.reviewedAt = new Date().toISOString();
+  inquiry.reviewedBy = admin.id;
+  if (note) inquiry.reviewNote = note; else delete inquiry.reviewNote;
+  saveAdvertiserInquiries(advertiserInquiries);
+  addAuditLog(undefined, admin.id, admin.displayName, 'CAMPAIGN_STATUS_CHANGED' as any,
+    `${decision === 'APPROVE' ? 'Approved' : 'Declined'} advertiser inquiry from ${inquiry.brandName} (${inquiry.contactEmail}).`, { advertiserInquiryId: inquiry.id });
+
+  const approved = decision === 'APPROVE';
+  const account = users.find(u => u.id === inquiry.userId) || users.find(u => u.emailVerified && u.email && u.email.trim().toLowerCase() === String(inquiry.contactEmail || '').trim().toLowerCase());
+  if (account) {
+    createNotification({
+      userId: account.id,
+      type: 'STATUS_CHANGE',
+      title: approved ? 'Your brand is approved to advertise' : 'Your campaign inquiry was not approved',
+      message: approved
+        ? `${inquiry.brandName} is approved. You can now submit gear designs from the Custom Gear Studio.`
+        : `We couldn't approve ${inquiry.brandName} for a campaign right now.${note ? ` ${note}` : ''}`,
+      metadata: { advertiserInquiryId: inquiry.id },
+    });
+  }
+  sendEmail({
+    to: inquiry.contactEmail,
+    kind: approved ? 'advertiser_approved' : 'advertiser_declined',
+    subject: approved ? `${inquiry.brandName} is approved to advertise on MutualPool` : `Your MutualPool campaign inquiry`,
+    text: approved
+      ? `Hi ${inquiry.contactName || 'there'},\n\n${inquiry.brandName} is approved to run campaigns on MutualPool. Sign in with this email address (${inquiry.contactEmail}) and open the Custom Gear Studio on the advertiser page to design your courier gear and submit it.\n\n${note ? `${note}\n\n` : ''}The MutualPool team\n${appUrl()}`
+      : `Hi ${inquiry.contactName || 'there'},\n\nThanks for your interest in advertising with MutualPool. We aren't able to approve a campaign for ${inquiry.brandName} right now.${note ? `\n\n${note}` : ''}\n\nYou're welcome to send a new inquiry later.\n\nThe MutualPool team\n${appUrl()}`,
+    onChange: requestFlush,
+  });
+  res.json({ inquiry: { ...inquiry, linkedAccount: account ? { id: account.id, name: account.displayName } : null } });
 });
 
 // --- FOURTHWALL PRINT-ON-DEMAND GEAR STORAGE & API ---
@@ -13323,9 +13447,6 @@ app.get(['/api/fourthwall/catalog', '/fourthwall/catalog'], (req: Request, res: 
     // MutualPool's price per unit for each gear type (Fourthwall's cost stays here).
     prices: gearPrices(FOURTHWALL_GEAR_CATALOG.map(c => c.type), fourthwallSetups),
     availability,
-    provider: 'Fourthwall Platform API',
-    printMethod: 'Direct-to-Film (DTF) High-Density Printing',
-    documentationUrl: 'https://docs.fourthwall.com/quickstart',
   });
 });
 
@@ -13475,6 +13596,16 @@ app.post(['/api/fourthwall/designs/:id/submit', '/fourthwall/designs/:id/submit'
   if (design.status !== 'DRAFT' && design.status !== 'REJECTED') {
     return res.status(400).json({ error: 'Only draft or rejected designs can be submitted.' });
   }
+  const approval = advertiserStatus(user, advertiserInquiries, checkIsAdmin(req));
+  if (approval.status !== 'APPROVED') {
+    return res.status(403).json({
+      error: 'ADVERTISER_NOT_APPROVED',
+      status: approval.status,
+      message: approval.status === 'PENDING'
+        ? 'Your campaign inquiry is being reviewed. You can submit gear designs once MutualPool approves your brand.'
+        : 'Submit a campaign inquiry first. You can submit gear designs once MutualPool approves your brand.',
+    });
+  }
 
   design.status = 'PENDING_APPROVAL';
   design.submittedAt = new Date().toISOString();
@@ -13484,7 +13615,7 @@ app.post(['/api/fourthwall/designs/:id/submit', '/fourthwall/designs/:id/submit'
   res.json({
     success: true,
     design: toDesignView(design, req),
-    message: 'Gear design submitted for review. Once approved, MutualPool orders it from Fourthwall.',
+    message: 'Gear design submitted for review. Once approved, MutualPool sends it to print.',
   });
 });
 

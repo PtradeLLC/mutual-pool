@@ -44,6 +44,25 @@ test('a sponsor design is approved onto a Fourthwall product, priced, ordered on
   });
   assert.equal(created.status, 201);
   const id = created.body.design.id;
+
+  // Only approved advertisers can send a design for printing.
+  assert.deepEqual((await api('/api/advertiser/status', sponsor)).body, { status: 'NONE', signedIn: true });
+  const refused = await api(`/api/fourthwall/designs/${id}/submit`, sponsor, {});
+  assert.equal(refused.status, 403);
+  assert.equal(refused.body.error, 'ADVERTISER_NOT_APPROVED');
+  const inquiry = await api('/api/campaigns/advertiser-inquiry', sponsor, { brandName: 'TestBrand', contactName: 'Gear Tester', contactEmail: 'brand@example.test' });
+  assert.equal(inquiry.status, 200, JSON.stringify(inquiry.body));
+  assert.equal((await api('/api/advertiser/status', sponsor)).body.status, 'PENDING');
+  const stillRefused = await api(`/api/fourthwall/designs/${id}/submit`, sponsor, {});
+  assert.equal(stillRefused.status, 403);
+  assert.equal(stillRefused.body.status, 'PENDING');
+  assert.equal((await api(`/api/admin/advertiser-inquiries/${inquiry.body.inquiry.id}/review`, sponsor, { decision: 'APPROVE' })).status, 403);
+  const list = await api('/api/campaigns/advertiser-inquiries', admin);
+  assert.equal(list.body.inquiries.find((i: any) => i.id === inquiry.body.inquiry.id)?.linkedAccount?.id, sponsor['x-user-id']);
+  const approvedInq = await api(`/api/admin/advertiser-inquiries/${inquiry.body.inquiry.id}/review`, admin, { decision: 'APPROVE', note: 'Welcome aboard' });
+  assert.equal(approvedInq.status, 200, JSON.stringify(approvedInq.body));
+  assert.equal(approvedInq.body.inquiry.status, 'APPROVED');
+  assert.equal((await api('/api/advertiser/status', sponsor)).body.status, 'APPROVED');
   assert.equal((await api(`/api/fourthwall/designs/${id}/submit`, sponsor, {})).status, 200);
 
   assert.equal((await api(`/api/fourthwall/designs/${id}/approve`, sponsor, {})).status, 403);
@@ -149,6 +168,40 @@ test('sponsors pay MutualPool\'s price, never Fourthwall\'s cost, and admins see
   assert.equal(sp.sponsorTotalUsd, 450);
   assert.equal(sp.marginUsd, Math.round((450 - quote.body.costs.totalUsd) * 100) / 100);
   assert.ok(sp.marginUsd > 0, 'the default price covers Fourthwall, fulfillment and shipping');
+});
+
+test('advertiser approval: other accounts stay unapproved, declines and revokes block submissions', async () => {
+  const other = user(`usr_gear_other_${stamp}`);
+  const zones = { FRONT_CHEST: { zone: 'FRONT_CHEST', label: 'Front', sponsorMessage: 'OTHER', fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: true } };
+  const made = await api('/api/fourthwall/designs', other, { sponsorBrand: 'OtherBrand', gearType: 'HOODIE', baseColor: 'BLACK', quantity: 5, zones });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const id = made.body.design.id;
+  // The first test approved the sponsor's brand; that doesn't carry over to other accounts.
+  assert.equal((await api('/api/advertiser/status', other)).body.status, 'NONE');
+  assert.equal((await api(`/api/fourthwall/designs/${id}/submit`, other, {})).status, 403);
+
+  const inq = await api('/api/campaigns/advertiser-inquiry', other, { brandName: 'OtherBrand', contactEmail: 'other@example.test' });
+  const declined = await api(`/api/admin/advertiser-inquiries/${inq.body.inquiry.id}/review`, admin, { decision: 'DECLINE', note: 'Not a fit yet' });
+  assert.equal(declined.status, 200);
+  const status = (await api('/api/advertiser/status', other)).body;
+  assert.equal(status.status, 'DECLINED');
+  assert.equal(status.note, 'Not a fit yet');
+  assert.equal((await api(`/api/fourthwall/designs/${id}/submit`, other, {})).status, 403);
+  assert.equal((await api(`/api/admin/advertiser-inquiries/${inq.body.inquiry.id}/review`, admin, { decision: 'MAYBE' })).status, 400);
+
+  // Approved, then revoked.
+  await api(`/api/admin/advertiser-inquiries/${inq.body.inquiry.id}/review`, admin, { decision: 'APPROVE' });
+  assert.equal((await api('/api/advertiser/status', other)).body.status, 'APPROVED');
+  await api(`/api/admin/advertiser-inquiries/${inq.body.inquiry.id}/review`, admin, { decision: 'DECLINE' });
+  assert.equal((await api(`/api/fourthwall/designs/${id}/submit`, other, {})).status, 403);
+
+  // Signed out: no status, no submissions.
+  assert.equal((await api('/api/advertiser/status', { 'content-type': 'application/json' })).body.status, 'NONE');
+  // Admins are always allowed.
+  assert.equal((await api('/api/advertiser/status', admin)).body.status, 'APPROVED');
+  // The public catalog doesn't name the print provider.
+  const catalog = await api('/api/fourthwall/catalog', other);
+  assert.ok(!/fourthwall/i.test(JSON.stringify({ ...catalog.body, catalog: undefined })));
 });
 
 test('once gear is set up, sponsors can only design gear and colors that can be made', async () => {

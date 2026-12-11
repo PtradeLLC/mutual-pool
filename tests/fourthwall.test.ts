@@ -385,3 +385,70 @@ test('AI billing and quota refusals are recognised, other errors are not', async
   assert.equal(aiBillingProblem(new Error('The model did not return JSON.')), null);
   assert.equal(aiBillingProblem(Object.assign(new Error('timeout'), { status: 504 })), null);
 });
+
+test('advertiser status: approved beats pending beats declined; email links only when verified', async () => {
+  const { advertiserStatus } = await import('../src/server/advertiserApproval');
+  const me = { id: 'u1', email: 'Brand@Example.test', emailVerified: true };
+  const inq = (id: string, status: string, extra: Record<string, unknown> = {}) => ({ id, brandName: `B${id}`, contactEmail: 'x@example.test', status, submittedAt: `2026-12-0${id}T00:00:00Z`, ...extra });
+  assert.equal(advertiserStatus(me, []).status, 'NONE');
+  assert.equal(advertiserStatus(null, [inq('1', 'APPROVED', { userId: 'u1' })]).status, 'NONE');
+  assert.equal(advertiserStatus(me, [], true).status, 'APPROVED', 'admins');
+  assert.equal(advertiserStatus(me, [inq('1', 'NEW', { userId: 'u1' })]).status, 'PENDING');
+  assert.equal(advertiserStatus(me, [inq('1', 'DECLINED', { userId: 'u1', reviewNote: 'no' })]).note, 'no');
+  assert.equal(advertiserStatus(me, [inq('1', 'DECLINED', { userId: 'u1' }), inq('2', 'NEW', { userId: 'u1' })]).status, 'PENDING');
+  assert.equal(advertiserStatus(me, [inq('1', 'APPROVED', { userId: 'u1' }), inq('2', 'NEW', { userId: 'u1' })]).status, 'APPROVED');
+  assert.equal(advertiserStatus(me, [inq('1', 'APPROVED', { userId: 'u2' })]).status, 'NONE', "someone else's inquiry");
+  // Matched by email (case-insensitive) only when the user's email is verified.
+  const byEmail = [inq('1', 'APPROVED', { contactEmail: ' brand@example.TEST ' })];
+  assert.equal(advertiserStatus(me, byEmail).status, 'APPROVED');
+  assert.equal(advertiserStatus({ ...me, emailVerified: false }, byEmail).status, 'NONE');
+});
+
+test('campaign lifecycle: launch starts the clock, pauses push the end out, the run ends by itself, and the email invites a new campaign', async () => {
+  const { applyCampaignAction, campaignsDueToEnd, endCampaign, campaignResults, campaignEndedEmail, actionForStatus } = await import('../src/server/campaignLifecycle');
+  const DAY = 86_400_000;
+  const t0 = new Date('2027-01-04T15:00:00Z');
+  const c: any = { id: 'camp_1', title: 'Morning Rush', brandName: 'Example Coffee', status: 'pending', durationWeeks: 2, gearRequired: [], requirements: [] };
+  assert.match(applyCampaignAction(c, 'launch', t0)!, /not approved/);
+  c.status = 'recruiting';
+  assert.equal(applyCampaignAction(c, 'resume', t0), 'Only a paused campaign can be resumed.');
+  assert.equal(applyCampaignAction(c, 'launch', t0), null);
+  assert.equal(c.status, 'active');
+  assert.equal(new Date(c.endsAt).getTime(), t0.getTime() + 14 * DAY);
+
+  // Paused for 3 days: the end moves 3 days later.
+  assert.equal(applyCampaignAction(c, 'pause', new Date(t0.getTime() + 5 * DAY)), null);
+  assert.deepEqual(campaignsDueToEnd([c], new Date(t0.getTime() + 30 * DAY)), [], 'paused campaigns never end by themselves');
+  assert.equal(applyCampaignAction(c, 'resume', new Date(t0.getTime() + 8 * DAY)), null);
+  assert.equal(new Date(c.endsAt).getTime(), t0.getTime() + 17 * DAY);
+  assert.deepEqual(campaignsDueToEnd([c], new Date(t0.getTime() + 16 * DAY)), []);
+  assert.deepEqual(campaignsDueToEnd([c], new Date(t0.getTime() + 17 * DAY)), [c]);
+
+  endCampaign(c, 'SCHEDULE', new Date(t0.getTime() + 17 * DAY));
+  assert.equal(c.status, 'completed');
+  assert.match(applyCampaignAction(c, 'launch', t0)!, /can't be launched/);
+  assert.match(applyCampaignAction(c, 'end', t0)!, /can't be ended/);
+
+  const shifts = [
+    { campaign: { id: 'camp_1' }, status: 'COMPLETED', payoutEligible: true, courierId: 'a', payoutAmountUsd: 80 },
+    { campaign: { id: 'camp_1' }, status: 'COMPLETED', payoutEligible: true, courierId: 'a', payoutAmountUsd: 80 },
+    { campaign: { id: 'camp_1' }, status: 'COMPLETED', payoutEligible: true, courierId: 'b', payoutAmountUsd: 80 },
+    { campaign: { id: 'camp_1' }, status: 'COMPLETED', payoutEligible: false, courierId: 'c', payoutAmountUsd: 0 },
+    { campaign: { id: 'camp_1' }, status: 'ACTIVE', courierId: 'd' },
+    { campaign: { id: 'other' }, status: 'COMPLETED', payoutEligible: true, courierId: 'e', payoutAmountUsd: 80 },
+  ];
+  const r = campaignResults('camp_1', shifts);
+  assert.deepEqual(r, { shifts: 3, couriers: 2, shiftPayUsd: 240, estimatedImpressions: 4350 });
+  const mail = campaignEndedEmail(c, r, { name: 'Dana', appUrl: 'https://app.example.test' });
+  assert.equal(mail.subject, 'Your campaign "Morning Rush" has ended');
+  assert.match(mail.text, /end of its 2-week run/);
+  assert.match(mail.text, /Verified courier shifts: 3/);
+  assert.match(mail.text, /run another campaign/);
+  assert.match(mail.text, /https:\/\/app\.example\.test\/advertise/);
+
+  // The older { status } requests map onto actions.
+  assert.equal(actionForStatus('recruiting', 'active'), 'launch');
+  assert.equal(actionForStatus('paused', 'active'), 'resume');
+  assert.equal(actionForStatus('active', 'completed'), 'end');
+  assert.equal(actionForStatus('active', 'rejected'), null);
+});

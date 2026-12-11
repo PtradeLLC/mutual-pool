@@ -1534,6 +1534,14 @@ export interface AdCampaign {
   approvedAt?: string;
   approvedByUserId?: string;
   rejectionReason?: string;
+  // Lifecycle (src/server/campaignLifecycle.ts): the advertiser launches,
+  // pauses, resumes and ends the campaign; it ends by itself at endsAt.
+  launchedAt?: string;
+  endsAt?: string;
+  pausedAt?: string;
+  completedAt?: string;
+  endedReason?: 'ADVERTISER' | 'ADMIN' | 'SCHEDULE';
+  endEmailSentAt?: string;
   /** Shift pay the advertiser has funded, recorded by an admin. Couriers are paid
    *  by Stripe transfer only up to this amount (src/server/shiftPayouts.ts). */
   payoutBudgetUsd?: number;

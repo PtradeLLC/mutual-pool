@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { campaignScheduleLabel, type CampaignAction } from '../lib/campaignLifecycle';
 import {
   Megaphone,
   Sparkles,
@@ -44,7 +45,7 @@ interface CampaignsPageProps {
   onOpenAdvertiser: (tab?: 'metrics' | 'media-kit') => void;
   onOpenCreateCampaign?: () => void;
   // Owner/admin status changes (POST /api/campaigns/:id/status), performed by App.
-  onChangeCampaignStatus?: (campaignId: string, status: 'paused' | 'active' | 'completed') => Promise<AdCampaign | null>;
+  onChangeCampaignStatus?: (campaignId: string, action: CampaignAction) => Promise<AdCampaign | null>;
   onStartPod?: () => void;
 }
 
@@ -102,11 +103,12 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
   });
 
   const [statusChanging, setStatusChanging] = useState<string | null>(null);
-  const handleStatusChange = async (camp: AdCampaign, status: 'paused' | 'active' | 'completed') => {
+  const handleStatusChange = async (camp: AdCampaign, action: CampaignAction) => {
     if (!onChangeCampaignStatus || statusChanging) return;
+    if (action === 'end' && !window.confirm(`End "${camp.title}" now? Couriers stop taking shifts for it and this can't be undone. We'll email you the results.`)) return;
     setStatusChanging(camp.id);
     try {
-      await onChangeCampaignStatus(camp.id, status);
+      await onChangeCampaignStatus(camp.id, action);
     } finally {
       setStatusChanging(null);
     }
@@ -545,35 +547,31 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                     </div>
 
                     {/* Owner / admin controls */}
-                    {canManageCampaign(camp) && onChangeCampaignStatus && camp.status !== 'pending' && camp.status !== 'rejected' && camp.status !== 'completed' && (
-                      <div className="absolute top-11 right-3 flex items-center gap-1.5">
-                        {camp.status === 'paused' ? (
-                          <button
-                            type="button"
-                            disabled={statusChanging === camp.id}
-                            onClick={() => handleStatusChange(camp, 'active')}
-                            className="px-2 py-1 rounded-md bg-white/90 text-slate-900 text-[10px] font-bold hover:bg-white disabled:opacity-60 cursor-pointer"
-                          >
-                            Resume
+                    {canManageCampaign(camp) && onChangeCampaignStatus && (camp.status === 'recruiting' || camp.status === 'active' || camp.status === 'paused') && (
+                      <div className="absolute top-11 right-3 flex flex-col items-end gap-1">
+                        <div className="flex items-center gap-1.5">
+                          {camp.status === 'recruiting' && (
+                            <button type="button" disabled={statusChanging === camp.id} onClick={() => handleStatusChange(camp, 'launch')} className="px-2 py-1 rounded-md bg-emerald-500 text-white text-[10px] font-bold hover:bg-emerald-600 disabled:opacity-60 cursor-pointer">
+                              Launch
+                            </button>
+                          )}
+                          {camp.status === 'active' && (
+                            <button type="button" disabled={statusChanging === camp.id} onClick={() => handleStatusChange(camp, 'pause')} className="px-2 py-1 rounded-md bg-white/90 text-slate-900 text-[10px] font-bold hover:bg-white disabled:opacity-60 cursor-pointer">
+                              Pause
+                            </button>
+                          )}
+                          {camp.status === 'paused' && (
+                            <button type="button" disabled={statusChanging === camp.id} onClick={() => handleStatusChange(camp, 'resume')} className="px-2 py-1 rounded-md bg-white/90 text-slate-900 text-[10px] font-bold hover:bg-white disabled:opacity-60 cursor-pointer">
+                              Resume
+                            </button>
+                          )}
+                          <button type="button" disabled={statusChanging === camp.id} onClick={() => handleStatusChange(camp, 'end')} className="px-2 py-1 rounded-md bg-white/90 text-rose-700 text-[10px] font-bold hover:bg-white disabled:opacity-60 cursor-pointer">
+                            End
                           </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={statusChanging === camp.id}
-                            onClick={() => handleStatusChange(camp, 'paused')}
-                            className="px-2 py-1 rounded-md bg-white/90 text-slate-900 text-[10px] font-bold hover:bg-white disabled:opacity-60 cursor-pointer"
-                          >
-                            Pause
-                          </button>
+                        </div>
+                        {campaignScheduleLabel(camp) && (
+                          <span className="px-2 py-0.5 rounded bg-black/60 text-white text-[10px]">{campaignScheduleLabel(camp)}</span>
                         )}
-                        <button
-                          type="button"
-                          disabled={statusChanging === camp.id}
-                          onClick={() => handleStatusChange(camp, 'completed')}
-                          className="px-2 py-1 rounded-md bg-white/90 text-slate-900 text-[10px] font-bold hover:bg-white disabled:opacity-60 cursor-pointer"
-                        >
-                          Complete
-                        </button>
                       </div>
                     )}
                     {camp.status === 'rejected' && camp.rejectionReason && canManageCampaign(camp) && (

@@ -252,7 +252,7 @@ export const ApparelSleeveMockup: React.FC<ApparelSleeveMockupProps> = ({
               </span>
               <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
                 <Check className="w-2.5 h-2.5" />
-                Fourthwall Compliant
+                Print-Ready
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -711,7 +711,7 @@ export const ApparelSleeveMockup: React.FC<ApparelSleeveMockupProps> = ({
               <div className="flex items-center justify-between text-slate-200 font-bold">
                 <span className="flex items-center gap-1.5 text-blue-400">
                   <ShieldCheck className="w-4 h-4" />
-                  <span>Fourthwall Print Standards</span>
+                  <span>Print Standards</span>
                 </span>
                 <span className="text-[10px] font-mono text-slate-400">DTG / Poly-Screen</span>
               </div>

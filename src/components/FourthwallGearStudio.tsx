@@ -30,7 +30,8 @@ import {
   RotateCw,
   QrCode,
   Scan,
-  Megaphone
+  Megaphone,
+  Clock
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { SleeveQRGenerator } from './SleeveQRGenerator';
@@ -130,6 +131,25 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
       })
       .catch(() => {});
   }, []);
+  // Only approved advertisers can send designs for printing (admins always can).
+  const [advertiser, setAdvertiser] = useState<{ status: 'APPROVED' | 'PENDING' | 'DECLINED' | 'NONE' | 'LOADING'; signedIn?: boolean; note?: string }>({ status: isAdmin ? 'APPROVED' : 'LOADING' });
+  useEffect(() => {
+    if (isAdmin) return;
+    const load = () => fetch('/api/advertiser/status')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => setAdvertiser(data?.status ? data : { status: 'NONE' }))
+      .catch(() => setAdvertiser({ status: 'NONE' }));
+    load();
+    // The inquiry form on the advertiser page tells us when an inquiry was sent.
+    window.addEventListener('mp:advertiser-inquiry-sent', load);
+    return () => window.removeEventListener('mp:advertiser-inquiry-sent', load);
+  }, [isAdmin]);
+  const canSubmitDesigns = isAdmin || advertiser.status === 'APPROVED';
+  const goToCampaignInquiry = () => {
+    const form = document.getElementById('launch-form');
+    if (form) form.scrollIntoView({ behavior: 'smooth' });
+    else toast.info('Open the advertiser page and send a campaign inquiry from "Launch Your Partner Campaign".', { title: 'Campaign inquiry' });
+  };
   const priceLabel = (n: number | undefined) => (typeof n === 'number' ? `$${n.toFixed(2)}` : '…');
   const offeredCatalog = availability ? FOURTHWALL_GEAR_CATALOG.filter(i => availability[i.type]?.length) : FOURTHWALL_GEAR_CATALOG;
   const offeredColors = availability ? currentCatalogItem.availableColors.filter(c => availability[selectedGearType]?.includes(c)) : currentCatalogItem.availableColors;
@@ -322,21 +342,16 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
     try {
       // 1. Persist design to server backend
       let serverDesign = newDesignOrder;
-      try {
-        const createRes = await fetch('/api/fourthwall/designs', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(newDesignOrder),
-        });
-        if (createRes.ok) {
-          const createData = await createRes.json();
-          if (createData.design) {
-            serverDesign = createData.design;
-          }
-        }
-      } catch (err) {
-        console.warn('Backend save warning:', err);
+      const createRes = await fetch('/api/fourthwall/designs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newDesignOrder),
+      });
+      const createData = await createRes.json().catch(() => ({}));
+      if (!createRes.ok || !createData.design) {
+        throw new Error(createData.message || createData.error || 'Your design could not be saved.');
       }
+      serverDesign = createData.design;
 
       if (isAdmin) {
         // Admin direct approval & dispatch to Fourthwall API
@@ -363,24 +378,22 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
           { title: 'Fourthwall product ready' }
         );
       } else {
-        // Submit for stewardship review
-        try {
-          const submitRes = await fetch(`/api/fourthwall/designs/${serverDesign.id}/submit`, {
-            method: 'POST',
-          });
-          if (submitRes.ok) {
-            const submitData = await submitRes.json();
-            if (submitData.design) {
-              serverDesign = submitData.design;
-            }
+        // Submit for review (approved advertisers only; the server checks).
+        const submitRes = await fetch(`/api/fourthwall/designs/${serverDesign.id}/submit`, { method: 'POST' });
+        const submitData = await submitRes.json().catch(() => ({}));
+        if (!submitRes.ok || !submitData.design) {
+          if (submitData.error === 'ADVERTISER_NOT_APPROVED') {
+            setAdvertiser(a => ({ ...a, status: submitData.status || 'NONE' }));
+            toast.error(submitData.message, { title: 'Approval needed' });
+            return;
           }
-        } catch (err) {
-          console.warn('Submit warning:', err);
+          throw new Error(submitData.message || submitData.error || 'Your design could not be submitted.');
         }
+        serverDesign = submitData.design;
 
         setDispatchedOrder(serverDesign);
         toast.success(
-          `Design for ${quantity}x ${currentCatalogItem.name} submitted for review. Upon approval, it will transmit to Fourthwall for print production.`,
+          `Design for ${quantity}x ${currentCatalogItem.name} submitted for review. Once approved, MutualPool sends it to print.`,
           { title: 'Design Submitted for Approval' }
         );
       }
@@ -404,8 +417,6 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
       <div className="px-6 py-5 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-50/50">
         <div>
           <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
-            <span>Fourthwall Platform API</span>
-            <span aria-hidden="true">·</span>
             <span>Direct-to-Film Print Pipeline</span>
             <span aria-hidden="true">·</span>
             <span>Certified Courier Gear</span>
@@ -1422,27 +1433,54 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
 
               {/* Action Buttons */}
               <div className="space-y-2 pt-2">
-                <button
-                  type="button"
-                  onClick={handleSubmitForApproval}
-                  disabled={submitting}
-                  className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all"
-                >
-                  {submitting ? (
-                    <>
-                      <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>Transmitting Order to Fourthwall...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Send className="w-4 h-4" />
-                      <span>{isAdmin ? 'Approve & Dispatch Order to Fourthwall' : 'Submit Gear Design for Approval'}</span>
-                    </>
-                  )}
-                </button>
+                {canSubmitDesigns ? (
+                  <button
+                    type="button"
+                    onClick={handleSubmitForApproval}
+                    disabled={submitting}
+                    className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all"
+                  >
+                    {submitting ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>{isAdmin ? 'Sending to Fourthwall...' : 'Submitting...'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-4 h-4" />
+                        <span>{isAdmin ? 'Approve & Dispatch Order to Fourthwall' : 'Submit Gear Design for Approval'}</span>
+                      </>
+                    )}
+                  </button>
+                ) : advertiser.status === 'PENDING' ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full py-3 px-4 rounded-xl bg-slate-200 text-slate-600 font-bold text-sm flex items-center justify-center gap-2 cursor-not-allowed"
+                  >
+                    <Clock className="w-4 h-4" />
+                    <span>Campaign Inquiry Under Review</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={goToCampaignInquiry}
+                    disabled={advertiser.status === 'LOADING'}
+                    className="w-full py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>Submit Campaign Inquiry</span>
+                  </button>
+                )}
 
                 <p className="text-[11px] text-slate-500 text-center leading-relaxed">
-                  Once approved, the artwork is put on a Fourthwall product and MutualPool places the print order with Fourthwall. Prices are per unit and confirmed by MutualPool before printing.
+                  {canSubmitDesigns
+                    ? 'Once approved, MutualPool sends your design to print and ships the gear. Prices are per unit and confirmed by MutualPool before printing.'
+                    : advertiser.status === 'PENDING'
+                    ? 'Thanks! We are reviewing your campaign inquiry. Once your brand is approved you can submit gear designs here. You can keep designing in the meantime.'
+                    : advertiser.status === 'DECLINED'
+                    ? `Your last campaign inquiry wasn't approved${advertiser.note ? `: ${advertiser.note}` : '.'} You can send a new one.`
+                    : `Gear designs can be submitted by approved advertisers. Send a campaign inquiry first${advertiser.signedIn === false ? ' (sign in, or use the email address you sign in with, so we can link your approval)' : ''}; you can keep designing in the meantime.`}
                 </p>
               </div>
 
@@ -1453,9 +1491,9 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                     <span className="font-bold text-sm text-emerald-800 flex items-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                       {dispatchedOrder.fourthwallOrderNumber
-                        ? 'Ordered from Fourthwall'
+                        ? (isAdmin ? 'Ordered from Fourthwall' : 'Sent to print')
                         : dispatchedOrder.status === 'APPROVED'
-                        ? 'Approved: Fourthwall product ready'
+                        ? (isAdmin ? 'Approved: Fourthwall product ready' : 'Approved')
                         : 'Design submitted for review'}
                     </span>
                     <span className="font-mono text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold">
@@ -1466,17 +1504,17 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                   {dispatchedOrder.fourthwallOrderNumber && (
                     <div className="grid grid-cols-2 gap-2 pt-1 font-mono text-[11px]">
                       <div className="bg-white p-2 rounded-lg border border-emerald-200">
-                        <span className="text-[10px] text-slate-500 block font-sans">Fourthwall Order #</span>
+                        <span className="text-[10px] text-slate-500 block font-sans">{isAdmin ? 'Fourthwall Order #' : 'Print order #'}</span>
                         <strong className="text-slate-900">{dispatchedOrder.fourthwallOrderNumber}</strong>
                       </div>
                       <div className="bg-white p-2 rounded-lg border border-emerald-200">
-                        <span className="text-[10px] text-slate-500 block font-sans">Fourthwall status</span>
+                        <span className="text-[10px] text-slate-500 block font-sans">{isAdmin ? 'Fourthwall status' : 'Print status'}</span>
                         <strong className="text-emerald-700">{(dispatchedOrder.fourthwallOrderStatus || 'CONFIRMED').replace(/_/g, ' ').toLowerCase()}</strong>
                       </div>
                     </div>
                   )}
 
-                  {dispatchedOrder.status === 'APPROVED' && !dispatchedOrder.fourthwallOrderNumber && (
+                  {isAdmin && dispatchedOrder.status === 'APPROVED' && !dispatchedOrder.fourthwallOrderNumber && (
                     <p className="text-[11px] text-emerald-800">Place the order from Admin &gt; Gear approvals: choose sizes and the shipping address, check Fourthwall's price, then order.</p>
                   )}
                 </div>

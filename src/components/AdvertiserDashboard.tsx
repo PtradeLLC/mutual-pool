@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { campaignActionMessage, campaignScheduleLabel, type CampaignAction } from '../lib/campaignLifecycle';
 import { AdCampaign, CampaignShiftLog, User, isAdminUser } from '../types';
 import { CLIENT_DEMO_MODE } from '../lib/demoMode';
 import { avatarUrlFor } from '../utils/avatar';
@@ -42,14 +43,15 @@ export const AdvertiserDashboard: React.FC<AdvertiserDashboardProps> = ({
   const [statusChanging, setStatusChanging] = useState<string | null>(null);
 
   // Owner/admin status changes go to the server; the result is the server's campaign.
-  const changeStatus = async (c: AdCampaign, status: 'paused' | 'active' | 'completed') => {
+  const changeStatus = async (c: AdCampaign, action: CampaignAction) => {
     if (statusChanging) return;
+    if (action === 'end' && !window.confirm(`End "${c.title}" now? Couriers stop taking shifts for it and this can't be undone. We'll email you the results.`)) return;
     setStatusChanging(c.id);
     try {
       const res = await fetch(`/api/campaigns/${encodeURIComponent(c.id)}/status`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ action }),
       });
       const text = await res.text().catch(() => '');
       let data: any = {};
@@ -58,7 +60,7 @@ export const AdvertiserDashboard: React.FC<AdvertiserDashboardProps> = ({
         toast.error(data.message || data.error || `Could not update the campaign (HTTP ${res.status}).`, { title: 'Update failed' });
         return;
       }
-      toast.success(`Campaign "${data.campaign.title}" is now ${data.campaign.status}.`);
+      toast.success(campaignActionMessage(data.campaign, action));
       onCampaignUpdated?.(data.campaign);
       if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('mutualpool_campaigns_changed'));
     } catch {
@@ -460,14 +462,20 @@ export const AdvertiserDashboard: React.FC<AdvertiserDashboardProps> = ({
             {selectedCampaign.status === 'rejected' && selectedCampaign.rejectionReason && (
               <span className="text-rose-700">Reason: {selectedCampaign.rejectionReason}</span>
             )}
-            {(selectedCampaign.status === 'active' || selectedCampaign.status === 'recruiting') && (
-              <button type="button" disabled={statusChanging === selectedCampaign.id} onClick={() => changeStatus(selectedCampaign, 'paused')} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-bold hover:bg-slate-50 disabled:opacity-60 cursor-pointer">Pause</button>
+            {selectedCampaign.status === 'recruiting' && (
+              <button type="button" disabled={statusChanging === selectedCampaign.id} onClick={() => changeStatus(selectedCampaign, 'launch')} className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-60 cursor-pointer">Launch</button>
+            )}
+            {selectedCampaign.status === 'active' && (
+              <button type="button" disabled={statusChanging === selectedCampaign.id} onClick={() => changeStatus(selectedCampaign, 'pause')} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-bold hover:bg-slate-50 disabled:opacity-60 cursor-pointer">Pause</button>
             )}
             {selectedCampaign.status === 'paused' && (
-              <button type="button" disabled={statusChanging === selectedCampaign.id} onClick={() => changeStatus(selectedCampaign, 'active')} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-bold hover:bg-slate-50 disabled:opacity-60 cursor-pointer">Resume</button>
+              <button type="button" disabled={statusChanging === selectedCampaign.id} onClick={() => changeStatus(selectedCampaign, 'resume')} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-bold hover:bg-slate-50 disabled:opacity-60 cursor-pointer">Resume</button>
             )}
             {(selectedCampaign.status === 'active' || selectedCampaign.status === 'recruiting' || selectedCampaign.status === 'paused') && (
-              <button type="button" disabled={statusChanging === selectedCampaign.id} onClick={() => changeStatus(selectedCampaign, 'completed')} className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-bold hover:bg-slate-800 disabled:opacity-60 cursor-pointer">Mark complete</button>
+              <button type="button" disabled={statusChanging === selectedCampaign.id} onClick={() => changeStatus(selectedCampaign, 'end')} className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-bold hover:bg-slate-800 disabled:opacity-60 cursor-pointer">End campaign</button>
+            )}
+            {campaignScheduleLabel(selectedCampaign) && (
+              <span className="text-slate-600">{campaignScheduleLabel(selectedCampaign)}</span>
             )}
           </div>
         )}

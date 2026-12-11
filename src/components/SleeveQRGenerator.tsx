@@ -365,7 +365,7 @@ export const SleeveQRGenerator: React.FC<SleeveQRGeneratorProps> = ({
             <div className="p-3 rounded-xl bg-blue-950/40 border border-blue-800/60 text-xs">
               <div className="flex items-center gap-2 text-blue-300 font-bold mb-1">
                 <Sparkles className="w-4 h-4 text-blue-400" />
-                <span>Fourthwall DTG & Screen-Print Specification Verified</span>
+                <span>DTG & Screen-Print Specification Verified</span>
               </div>
               <p className="text-[11px] text-blue-200/80 leading-relaxed">
                 High-contrast white border ensures 100% optical readability under sunlight, rain, and street lighting. Configured for 300 DPI direct-to-garment (DTG) print on hoodies, windbreakers, and fleet polos.
