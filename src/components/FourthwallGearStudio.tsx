@@ -302,7 +302,14 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
     });
   };
   // The chosen AI artwork for a zone on the mockup, if any.
-  const aiArt = (zone: string) => (zoneConfigs[zone]?.artDirection && aiPreviews[zone]) || null;
+  const aiArt = (zone: string) => ((zoneConfigs[zone]?.artDirection || zoneConfigs[zone]?.illustrationId) && aiPreviews[zone]) || null;
+  const setIllustration = (zone: string, illustrationId: string | null) => {
+    setZoneConfigs(prev => {
+      if (!prev[zone]) return prev;
+      const { illustrationId: _old, ...rest } = prev[zone];
+      return { ...prev, [zone]: (illustrationId ? { ...rest, illustrationId } : rest) as GearDesignZoneConfig };
+    });
+  };
 
   // Pricing & Metrics Calculations
   // The server sets the price that is saved; this is for display.
@@ -1223,6 +1230,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                 onApplyWording={applyAiWording}
                 onClear={clearAiDesign}
                 onPreviews={setAiPreviews}
+                onSetIllustration={setIllustration}
               />
 
               {/* Live Zone Editor Box */}

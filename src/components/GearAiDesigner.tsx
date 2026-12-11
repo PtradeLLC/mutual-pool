@@ -1,8 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Sparkles, Loader2, Check, Wand2, X, AlertTriangle } from 'lucide-react';
+import { Sparkles, Loader2, Check, Wand2, X, AlertTriangle, Image as ImageIcon } from 'lucide-react';
 import type { GearColor, GearDesignZoneConfig, GearProductType } from '../types';
 import { GARMENT_HEX, type ZoneArtSpec } from '../lib/gearArtSpec';
 import { useToast } from '../context/ToastContext';
+import { FOURTHWALL_GEAR_CATALOG } from '../services/fourthwall';
+
+// Print areas big enough for an AI illustration (shorter side, px; matches
+// MIN_ILLUSTRATION_SIDE in src/server/gearIllustration.ts).
+const MIN_ILLUSTRATION_SIDE = 1200;
+const zonePixels = (dimensions: string) => {
+  const m = /\((\d+)\s*x\s*(\d+)\s*px\)/i.exec(dimensions || '');
+  return m ? { width: Number(m[1]), height: Number(m[2]) } : null;
+};
+interface IllustrationOption { id: string; preview: string; note: string | null }
 
 // Gear Studio: the AI art director (src/server/gearArtDirector.ts). It designs
 // the advertiser's exact words in three styles; the advertiser picks one, and
@@ -32,9 +42,11 @@ interface Props {
   onClear: () => void;
   /** Transparent artwork per zone, for the garment mockup. */
   onPreviews: (previews: Record<string, string>) => void;
+  /** Sets (or clears) the AI illustration printed in a zone. */
+  onSetIllustration: (zone: string, illustrationId: string | null) => void;
 }
 
-export const GearAiDesigner: React.FC<Props> = ({ gearType, baseColor, brandName, campaignTitle, zones, onApply, onApplyWording, onClear, onPreviews }) => {
+export const GearAiDesigner: React.FC<Props> = ({ gearType, baseColor, brandName, campaignTitle, zones, onApply, onApplyWording, onClear, onPreviews, onSetIllustration }) => {
   const toast = useToast();
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
@@ -46,7 +58,42 @@ export const GearAiDesigner: React.FC<Props> = ({ gearType, baseColor, brandName
   const timer = useRef<number | null>(null);
 
   const activeZones = Object.values(zones).filter(z => z && z.active && String(z.sponsorMessage || '').trim());
-  const designed = activeZones.filter(z => z.artDirection);
+  // Zones drawn by the server (AI design and/or illustration): previewed live.
+  const designed = activeZones.filter(z => z.artDirection || z.illustrationId);
+
+  // AI illustrations: only on print areas big enough for a picture and words.
+  const catalogItem = FOURTHWALL_GEAR_CATALOG.find(c => c.type === gearType);
+  const illustratable = activeZones.filter(z => {
+    const px = zonePixels(catalogItem?.supportedZones.find(s => s.zone === z.zone)?.dimensions || '');
+    return px && Math.min(px.width, px.height) >= MIN_ILLUSTRATION_SIDE;
+  });
+  const [illusZone, setIllusZone] = useState<string>('');
+  const [idea, setIdea] = useState('');
+  const [illusLoading, setIllusLoading] = useState(false);
+  const [illusOptions, setIllusOptions] = useState<IllustrationOption[]>([]);
+  const [remaining, setRemaining] = useState<number | null>(null);
+  const targetZone = illustratable.find(z => z.zone === illusZone) || illustratable[0];
+
+  const illustrate = async () => {
+    if (!targetZone) return;
+    setIllusLoading(true);
+    setIllusOptions([]);
+    try {
+      const res = await fetch('/api/ai/gear-illustrations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gearType, baseColor, zone: targetZone, idea }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.message || 'The illustrator could not finish. Please try again.');
+      setIllusOptions(body.options || []);
+      if (typeof body.remainingToday === 'number') setRemaining(body.remainingToday);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'The illustrator could not finish.');
+    } finally {
+      setIllusLoading(false);
+    }
+  };
   const garmentHex = GARMENT_HEX[baseColor];
 
   const generate = async () => {
@@ -70,7 +117,7 @@ export const GearAiDesigner: React.FC<Props> = ({ gearType, baseColor, brandName
   };
 
   // Live print previews of the chosen design, redrawn as the wording changes.
-  const key = JSON.stringify({ baseColor, gearType, zones: designed.map(z => [z.zone, z.sponsorMessage, z.subMessage, z.artDirection, z.qrCodeEnabled, z.qrCodeUrl, z.qrCodePosition]) });
+  const key = JSON.stringify({ baseColor, gearType, zones: designed.map(z => [z.zone, z.sponsorMessage, z.subMessage, z.artDirection, z.illustrationId, z.qrCodeEnabled, z.qrCodeUrl, z.qrCodePosition]) });
   useEffect(() => {
     if (!designed.length) { setLive({}); onPreviews({}); return; }
     if (timer.current) window.clearTimeout(timer.current);
@@ -169,6 +216,60 @@ export const GearAiDesigner: React.FC<Props> = ({ gearType, baseColor, brandName
           ))}
         </div>
       )}
+
+      {/* AI illustration */}
+      <div className="pt-3 border-t border-violet-200 space-y-2">
+        <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5"><ImageIcon className="w-4 h-4 text-violet-600" /> AI illustration</span>
+        {illustratable.length === 0 ? (
+          <p className="text-[11px] text-slate-600">Add a headline to a large print area (such as the back) to add an illustration.</p>
+        ) : (
+          <>
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+              Describe a picture and get two illustrations made for this garment color, printed with your exact words. Pictures never include text or logos.
+            </p>
+            {illustratable.length > 1 && (
+              <select value={targetZone?.zone || ''} onChange={e => { setIllusZone(e.target.value); setIllusOptions([]); }}
+                className="w-full text-xs px-2 py-1.5 rounded-lg border border-slate-300 bg-white">
+                {illustratable.map(z => <option key={z.zone} value={z.zone}>{z.label}</option>)}
+              </select>
+            )}
+            <textarea
+              value={idea}
+              onChange={e => setIdea(e.target.value.slice(0, 400))}
+              rows={2}
+              placeholder="e.g. 'a steaming coffee cup in front of a city skyline at sunrise'"
+              className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-violet-400"
+            />
+            <button type="button" onClick={illustrate} disabled={illusLoading || idea.trim().length < 3 || !targetZone}
+              className="w-full py-2.5 rounded-lg bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer">
+              {illusLoading ? <><Loader2 className="w-4 h-4 animate-spin" /> Illustrating… (about 40 seconds)</> : <><Wand2 className="w-4 h-4" /> {illusOptions.length ? 'Illustrate again' : 'Create illustrations'}</>}
+            </button>
+            {remaining !== null && <p className="text-[10.5px] text-slate-500">{remaining} illustrations left today.</p>}
+            {targetZone?.illustrationId && (
+              <button type="button" onClick={() => onSetIllustration(targetZone.zone, null)} className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 flex items-center gap-1 cursor-pointer">
+                <X className="w-3 h-3" /> Remove the illustration from {targetZone.label}
+              </button>
+            )}
+            {illusOptions.length > 0 && targetZone && (
+              <div className="grid grid-cols-2 gap-2">
+                {illusOptions.map((o, i) => {
+                  const chosen = targetZone.illustrationId === o.id;
+                  return (
+                    <div key={o.id} className={`rounded-lg border bg-white p-1.5 space-y-1.5 ${chosen ? 'border-violet-500 ring-2 ring-violet-200' : 'border-slate-200'}`}>
+                      <img src={o.preview} alt={`Illustration option ${i + 1}`} className="w-full h-auto rounded" />
+                      {o.note && <p className="text-[10px] text-amber-700 flex gap-1"><AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" /> {o.note}</p>}
+                      <button type="button" onClick={() => { onSetIllustration(targetZone.zone, o.id); toast.success('Illustration added. This is what will be printed.'); }}
+                        className={`w-full py-1 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer ${chosen ? 'bg-violet-100 text-violet-800' : 'bg-slate-900 hover:bg-slate-800 text-white'}`}>
+                        {chosen ? <><Check className="w-3.5 h-3.5" /> Using this</> : 'Use this illustration'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+      </div>
 
       {designed.length > 0 && Object.keys(live).length > 0 && (
         <div className="space-y-1.5">

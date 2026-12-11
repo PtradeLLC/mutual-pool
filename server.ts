@@ -98,7 +98,8 @@ import sharp from 'sharp';
 import { sanitizeArtSpec, GARMENT_HEX } from './src/lib/gearArtSpec';
 import { designVariants } from './src/server/gearArtDirector';
 import { renderDesignPng } from './src/server/gearDesigner';
-import { renderZoneArtwork, catalogZonePixels } from './src/server/gearArtwork';
+import { renderZoneArtwork, renderZoneImage, catalogZonePixels } from './src/server/gearArtwork';
+import { makeIllustrations, storableIllustration, setIllustrationResolver, illustrationsEnabled, canIllustrate, IllustrationError, ILLUSTRATION_MODEL } from './src/server/gearIllustration';
 import { advertiserStatus } from './src/server/advertiserApproval';
 import { parseGearDetails, applyGearUpdate, courierEnrollmentView, trackingUrl, type CampaignEnrollment } from './src/server/campaignGear';
 import { actionForStatus, applyCampaignAction, endCampaign, campaignsDueToEnd, campaignResults, campaignEndedEmail, type CampaignAction, type CampaignEndReason, type LifecycleCampaign } from './src/server/campaignLifecycle';
@@ -13528,6 +13529,50 @@ function loadGearDesigns(): GearDesignOrder[] {
 }
 
 let gearDesigns: GearDesignOrder[] = loadGearDesigns();
+
+// AI illustrations made in Gear Studio (src/server/gearIllustration.ts), one
+// document each (WebP, a few hundred KB). Ones no design uses are removed
+// after 14 days.
+interface GearIllustrationAsset {
+  id: string;
+  ownerUserId: string;
+  gearType: string;
+  zone: string;
+  garment: GearColor;
+  idea: string;
+  prompt: string;
+  model: string;
+  clash: number;
+  mimeType: 'image/webp';
+  width: number;
+  height: number;
+  bytes: number;
+  dataBase64: string;
+  createdAt: string;
+}
+let gearIllustrations: GearIllustrationAsset[] = [];
+setIllustrationResolver(id => {
+  const a = gearIllustrations.find(x => x.id === id);
+  return a ? Buffer.from(a.dataBase64, 'base64') : null;
+});
+const ILLUSTRATION_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
+/** Illustrations per user per 24 hours: approved advertisers, others, admins. */
+const ILLUSTRATION_DAILY = { approved: 24, other: 6, admin: 80 };
+
+/** The illustration id if it exists and this user may use it (theirs, or any for admins). */
+function usableIllustrationId(raw: unknown, userId: string | undefined, isAdmin: boolean): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const a = gearIllustrations.find(x => x.id === raw);
+  return a && (isAdmin || (userId && a.ownerUserId === userId)) ? a.id : undefined;
+}
+
+function pruneGearIllustrations(now = Date.now()): void {
+  const used = new Set<string>();
+  for (const d of gearDesigns) for (const z of Object.values(d.zones || {})) if (z?.illustrationId) used.add(z.illustrationId);
+  const before = gearIllustrations.length;
+  gearIllustrations = gearIllustrations.filter(a => used.has(a.id) || now - new Date(a.createdAt).getTime() < ILLUSTRATION_KEEP_MS);
+  if (gearIllustrations.length !== before) requestFlush();
+}
 // Gear type -> Fourthwall product template (Admin > Fourthwall setup).
 let fourthwallSetups: FourthwallGearSetup[] = [];
 
@@ -13688,7 +13733,9 @@ app.post(['/api/fourthwall/designs', '/fourthwall/designs'], (req: Request, res:
     // AI art direction is re-checked here: only known templates, fonts, icons
     // and readable colors are stored, whatever the browser sent.
     for (const z of Object.values(design.zones || {})) {
-      if (!z || typeof z !== 'object' || !z.artDirection) continue;
+      if (!z || typeof z !== 'object') continue;
+      if (z.illustrationId !== undefined && !usableIllustrationId(z.illustrationId, user.id, checkIsAdmin(req))) delete z.illustrationId;
+      if (!z.artDirection) continue;
       const spec = sanitizeArtSpec(z.artDirection, z, design.baseColor);
       if (spec) z.artDirection = spec; else delete z.artDirection;
     }
@@ -14113,7 +14160,7 @@ function gearZonePixels(gearType: string, zone: string): { width: number; height
 }
 
 // Only the fields the artwork uses, cleaned.
-function cleanGearZone(raw: any, label: string): GearDesignZoneConfig | null {
+function cleanGearZone(raw: any, label: string, who?: { userId?: string; isAdmin: boolean }): GearDesignZoneConfig | null {
   if (!raw || typeof raw !== 'object') return null;
   const text = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
   const sponsorMessage = text(raw.sponsorMessage, 120);
@@ -14131,6 +14178,7 @@ function cleanGearZone(raw: any, label: string): GearDesignZoneConfig | null {
     qrCodeUrl: typeof raw.qrCodeUrl === 'string' ? raw.qrCodeUrl.slice(0, 500) : undefined,
     qrCodePosition: ['NEXT_TO_TEXT', 'ABOVE_TEXT', 'BELOW_TEXT'].includes(raw.qrCodePosition) ? raw.qrCodePosition : 'NEXT_TO_TEXT',
     ...(raw.artDirection ? { artDirection: raw.artDirection } : {}),
+    ...(who && usableIllustrationId(raw.illustrationId, who.userId, who.isAdmin) ? { illustrationId: raw.illustrationId } : {}),
   };
 }
 
@@ -14150,7 +14198,7 @@ app.post('/api/ai/gear-design', async (req: Request, res: Response) => {
   for (const z of item.supportedZones) {
     const raw = b.zones && typeof b.zones === 'object' ? b.zones[z.zone] : null;
     if (!raw || raw.active === false) continue;
-    const zone = cleanGearZone({ ...raw, zone: z.zone }, z.label);
+    const zone = cleanGearZone({ ...raw, zone: z.zone }, z.label, { userId: user.id, isAdmin: checkIsAdmin(req) });
     if (!zone) continue;
     const px = gearZonePixels(item.type, z.zone);
     zones.push({ zone, widthPx: px.width, heightPx: px.height, maxCharacters: z.maxCharacters });
@@ -14172,6 +14220,77 @@ app.post('/api/ai/gear-design', async (req: Request, res: Response) => {
   }
 });
 
+// AI illustrations for one print zone: two options, each previewed with the
+// zone's words on the garment color. Under /api/ai/ so the AI rate limit and
+// daily AI budget apply; per-user daily limits on top (each picture costs money).
+app.post('/api/ai/gear-illustrations', async (req: Request, res: Response) => {
+  const user = getCurrentUser(req);
+  if (!user || user.id === 'usr_guest') return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+  if (!illustrationsEnabled()) return res.status(503).json({ error: 'ILLUSTRATIONS_OFF', message: 'Illustrations are not available right now.' });
+  const b = req.body || {};
+  const item = FOURTHWALL_GEAR_CATALOG.find(c => c.type === b.gearType);
+  const zoneInfo = item?.supportedZones.find(z => z.zone === b.zone?.zone);
+  if (!item || !zoneInfo) return res.status(400).json({ error: 'UNKNOWN_ZONE', message: 'Choose a print area.' });
+  const baseColor: GearColor = GEAR_COLORS.includes(b.baseColor) ? b.baseColor : 'BLACK';
+  const px = gearZonePixels(item.type, zoneInfo.zone);
+  if (!canIllustrate(px.width, px.height)) return res.status(400).json({ error: 'ZONE_TOO_SMALL', message: `${zoneInfo.label} is too small for an illustration. Choose a larger print area.` });
+  const idea = String(b.idea || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 400);
+  if (idea.length < 3) return res.status(400).json({ error: 'IDEA_REQUIRED', message: 'Describe the picture you want.' });
+
+  const isAdmin = checkIsAdmin(req);
+  const limit = isAdmin ? ILLUSTRATION_DAILY.admin : advertiserStatus(user, advertiserInquiries, false).status === 'APPROVED' ? ILLUSTRATION_DAILY.approved : ILLUSTRATION_DAILY.other;
+  const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+  const madeToday = gearIllustrations.filter(a => a.ownerUserId === user.id && new Date(a.createdAt).getTime() > dayAgo).length;
+  const count = 2;
+  if (madeToday + count > limit) {
+    return res.status(429).json({ error: 'ILLUSTRATION_LIMIT', message: `You've made ${madeToday} illustrations in the last 24 hours (limit ${limit}). Try again tomorrow${limit === ILLUSTRATION_DAILY.other ? ', or get your brand approved for more' : ''}.` });
+  }
+  pruneGearIllustrations();
+
+  try {
+    const options = await makeIllustrations({ idea, gearName: item.name, garment: baseColor, zoneWidth: px.width, zoneHeight: px.height, count });
+    const zone = cleanGearZone({ ...b.zone, zone: zoneInfo.zone }, zoneInfo.label, { userId: user.id, isAdmin });
+    const spec = zone?.artDirection ? sanitizeArtSpec(zone.artDirection, zone, baseColor) : null;
+    const out = [];
+    for (const o of options) {
+      const stored = await storableIllustration(o.png);
+      const asset: GearIllustrationAsset = {
+        id: `gill_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+        ownerUserId: user.id,
+        gearType: item.type,
+        zone: zoneInfo.zone,
+        garment: baseColor,
+        idea,
+        prompt: o.prompt,
+        model: ILLUSTRATION_MODEL(),
+        clash: o.clash,
+        mimeType: 'image/webp',
+        width: stored.width,
+        height: stored.height,
+        bytes: stored.data.length,
+        dataBase64: stored.data.toString('base64'),
+        createdAt: new Date().toISOString(),
+      };
+      gearIllustrations.push(asset);
+      // Preview with the zone's words (or the picture alone if there are none yet).
+      const previewZone: GearDesignZoneConfig = { ...(zone || { zone: zoneInfo.zone, label: zoneInfo.label, sponsorMessage: ' ', fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: true }), illustrationId: asset.id };
+      const r = await renderZoneImage(previewZone, spec, px.width, px.height, { garment: baseColor, background: true, maxSide: 640 });
+      out.push({
+        id: asset.id,
+        preview: `data:image/jpeg;base64,${(await sharp(r.png).jpeg({ quality: 86 }).toBuffer()).toString('base64')}`,
+        note: o.clash > 0.25 ? `Parts of this picture blend into the ${baseColor.replace(/_/g, ' ').toLowerCase()} fabric. Another color may suit it better.` : null,
+      });
+    }
+    requestFlush();
+    addAuditLog(undefined, user.id, user.displayName, 'CAMPAIGN_STATUS_CHANGED' as any, `Made ${options.length} AI illustrations for ${item.name} (${zoneInfo.label}).`, { gearType: item.type, zone: zoneInfo.zone, ids: out.map(o => o.id) });
+    res.json({ options: out, remainingToday: Math.max(0, limit - madeToday - options.length) });
+  } catch (err) {
+    const status = err instanceof IllustrationError ? err.status : 502;
+    if (status >= 500) console.error('[gear illustration] failed:', err);
+    res.status(status).json({ error: 'ILLUSTRATION_FAILED', message: err instanceof IllustrationError ? err.message : 'The illustrator could not finish. Please try again.' });
+  }
+});
+
 // Live preview of one zone (on the garment color) while editing in Gear Studio.
 app.post('/api/gear/artwork-preview', async (req: Request, res: Response) => {
   const user = getCurrentUser(req);
@@ -14181,24 +14300,16 @@ app.post('/api/gear/artwork-preview', async (req: Request, res: Response) => {
   const zoneInfo = item?.supportedZones.find(z => z.zone === b.zone?.zone);
   if (!item || !zoneInfo) return res.status(400).json({ error: 'UNKNOWN_ZONE', message: 'Unknown print area.' });
   const baseColor: GearColor = GEAR_COLORS.includes(b.baseColor) ? b.baseColor : 'BLACK';
-  const zone = cleanGearZone(b.zone, zoneInfo.label);
+  const zone = cleanGearZone(b.zone, zoneInfo.label, { userId: user.id, isAdmin: checkIsAdmin(req) });
   if (!zone) return res.status(400).json({ error: 'NO_TEXT', message: 'Add a headline first.' });
   const spec = zone.artDirection ? sanitizeArtSpec(zone.artDirection, zone, baseColor) : null;
   const px = gearZonePixels(item.type, zoneInfo.zone);
   try {
     // transparent: a PNG of just the artwork (to lay over the garment mockup).
     const transparent = b.transparent === true;
-    let png: Buffer;
-    let metrics: unknown = null;
-    if (spec) {
-      const r = await renderDesignPng(zone, spec, px.width, px.height, { garment: baseColor, background: !transparent, maxSide: 720 });
-      png = r.png;
-      metrics = r.metrics;
-    } else {
-      const art = await renderZoneArtwork(zone, px.width, px.height);
-      png = await sharp(art.png).resize({ width: 720, height: 720, fit: 'inside' }).png().toBuffer();
-      if (!transparent) png = await sharp(png).flatten({ background: GARMENT_HEX[baseColor] }).png().toBuffer();
-    }
+    const r = await renderZoneImage(zone, spec, px.width, px.height, { garment: baseColor, background: !transparent, maxSide: 720 });
+    const png = r.png;
+    const metrics: unknown = r.metrics;
     const image = transparent
       ? `data:image/png;base64,${png.toString('base64')}`
       : `data:image/jpeg;base64,${(await sharp(png).jpeg({ quality: 88 }).toBuffer()).toString('base64')}`;
@@ -15335,6 +15446,7 @@ function registerPersistentState(): void {
   registerCollection({ collection: 'achCollections', get: () => achCollections, set: docs => { achCollections = docs; } });
   registerCollection({ collection: 'campaigns', get: () => campaigns, set: docs => { campaigns = docs; } });
   registerCollection({ collection: 'campaignEnrollments', get: () => campaignEnrollments, set: docs => { campaignEnrollments = docs; } });
+  registerCollection({ collection: 'gearIllustrations', get: () => gearIllustrations, set: docs => { gearIllustrations = docs; } });
   registerCollection({ collection: 'sweepRuns', get: () => sweepRuns, set: docs => { sweepRuns = docs; } });
   registerCollection({ collection: 'custodyMovements', get: () => custodyMovements, set: docs => { custodyMovements = docs; } });
   registerCollection({ collection: 'custodySettings', get: () => (custodySettings ? [custodySettings] : []), set: docs => { custodySettings = (docs && docs[0]) || null; } });

@@ -31,6 +31,10 @@ const serverEnv: NodeJS.ProcessEnv = {
   CRON_SECRET: 'test-cron-secret',
   GEMINI_API_KEY: '',
   GROQ_API_KEY: '',
+  OPENAI_API_KEY: '',
+  RUNWAY_API_KEY: '',
+  // Gear Studio illustrations: an offline stand-in picture, never a paid call.
+  GEAR_ILLUSTRATIONS: 'stub',
   FOURTHWALL_API_USERNAME: '',
   FOURTHWALL_API_PASSWORD: '',
   FOURTHWALL_WEBHOOK_SECRET: 'fw_test_secret',
