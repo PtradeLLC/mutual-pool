@@ -16,7 +16,8 @@
 // Copy and images each try their providers in order and move to the next when
 // one fails. Copy: Gemini, then Groq. Images: OpenAI, then Gemini, then Runway.
 // HERO_TEXT_PROVIDER / HERO_IMAGE_PROVIDER can name another to go first.
-// Trend discovery needs search, so it is Gemini only.
+// Trend discovery needs web search: OpenAI (web_search tool), then Gemini
+// (Google Search grounding).
 //
 // Every function either returns clean data or throws; callers record the
 // failure and the hero keeps showing what it showed before.
@@ -65,6 +66,8 @@ function providerOrder(preferred: string | undefined, available: Array<[string, 
 const copyProviders = () => providerOrder(process.env.HERO_TEXT_PROVIDER, [['gemini', Boolean(process.env.GEMINI_API_KEY)], ['groq', Boolean(process.env.GROQ_API_KEY)]]);
 const imageProviders = () => providerOrder(process.env.HERO_IMAGE_PROVIDER, [['openai', Boolean(process.env.OPENAI_API_KEY)], ['gemini', Boolean(process.env.GEMINI_API_KEY)], ['runway', Boolean(process.env.RUNWAY_API_KEY)]]);
 const OPENAI_HERO_MODEL = () => process.env.HERO_OPENAI_IMAGE_MODEL || 'gpt-image-2.5-sunburst';
+const OPENAI_TEXT_MODEL = () => process.env.HERO_OPENAI_TEXT_MODEL || 'gpt-5.5';
+const discoveryProviders = () => providerOrder(process.env.HERO_DISCOVERY_PROVIDER, [['openai', Boolean(process.env.OPENAI_API_KEY)], ['gemini', Boolean(process.env.GEMINI_API_KEY)]]);
 
 export interface HeroAiStatus {
   provider: string;
@@ -86,7 +89,7 @@ export function heroAiStatus(isProduction: boolean): HeroAiStatus {
   return {
     provider: configured ? `copy: ${copy.join(' then ')}; images: ${image.join(' then ')}` : 'none',
     configured,
-    discovery: Boolean(process.env.GEMINI_API_KEY),
+    discovery: discoveryProviders().length > 0,
     textModel: copy.map(modelOf).join(' then ') || 'none',
     imageModel: image.map(imageModelOf).join(' then ') || 'none',
   };
@@ -125,8 +128,8 @@ export function getHeroAiProvider(isProduction: boolean): HeroAiProvider | null 
   return {
     name: status.provider,
     discoverTrends(settings, now) {
-      if (!status.discovery) throw new Error('Finding trends needs web search, which only Gemini provides here. Set GEMINI_API_KEY, or add a trend yourself.');
-      return gemini.discoverTrends(settings, now);
+      if (!status.discovery) throw new Error('Finding trends needs web search (OpenAI or Gemini). Set OPENAI_API_KEY or GEMINI_API_KEY, or add a trend yourself.');
+      return firstThatWorks('trends', discoveryProviders(), name => (name === 'openai' ? openaiDiscoverTrends(settings, now) : gemini.discoverTrends(settings, now)));
     },
     generateConcepts(trend, settings) {
       return firstThatWorks('copy', copyProviders(), name => (name === 'groq' ? groqConcepts(trend, settings) : gemini.generateConcepts(trend, settings)));
@@ -270,6 +273,22 @@ function gemini(): GoogleGenAI {
 // What the AI may say about MutualPool: the shared fact sheet (src/lib/heroCampaigns.ts).
 const BRAND_BRIEF = `MutualPool is a community savings app.\n\n${PRODUCT_FACTS}`;
 
+// --- Trend discovery prompts (shared by Gemini and OpenAI) ---
+
+function trendSearchPrompt(settings: HeroSettings, now: Date, searchTool: string): string {
+  const today = now.toISOString().slice(0, 10);
+  const categories = settings.categories.map(c => `- ${HERO_CATEGORY_LABELS[c]}`).join('\n');
+  return `Today is ${today}. Use ${searchTool} to find what people in ${settings.region} are talking about right now or will be in the next two weeks, in these areas:\n${categories}\n\nList up to ${settings.maxTrendsPerRun + 4} distinct items. For each give: a short title, two sentences on what is happening and why it matters now, when it was reported, the date of the event or release if there is one, and any sign of how popular it is. ${settings.discoveryCadence === 'TWICE_MONTHLY' ? 'The result will be featured for about two weeks, so prefer things that stay timely that long (a season, an upcoming holiday, a multi-week event, a release with a long tail) over one-day news. ' : ''}Only include things you found in current search results. Skip rumours, leaks and anything you cannot date. Skip tragedies, crime, politics and disasters.`;
+}
+
+function trendStructurePrompt(now: Date, sources: TrendSource[], findings: string): string {
+  const today = now.toISOString().slice(0, 10);
+  return `${BRAND_BRIEF}\n\nToday is ${today}. Below are search findings and the numbered sources they came from. Turn them into a JSON list of trends.\n\nRules:\n- Use only what the findings say. Do not add facts, dates or numbers.\n- sourceIndexes: the numbers of the sources that support the item. Leave it empty if none clearly does.\n- Dates in ISO 8601. Leave publishedAt or eventDate empty when unknown.\n- relevanceScore 0-100: how naturally this connects to people saving up together for something (a purchase, a trip, an event, a shared goal, a business, a season of spending). Score low when the only link would be inserting the brand name.\n- sensitivity: HIGH for tragedy, crime, politics, religion, health scares, gambling, alcohol or drugs, investing or anything divisive; MEDIUM when unsure; LOW only for plainly positive mainstream topics.\n- speculative: true for rumours, leaks or unconfirmed reports.\n- brandsMentioned: every company, product, franchise, team, league, show, artist or celebrity named.\n- suggestedExpiresAt: when the topic stops being timely.\n- category: one of ${HERO_CATEGORIES.join(', ')}.\n\nSOURCES:\n${sources.map((s, i) => `${i + 1}. ${s.title || 'source'} (${s.url.slice(0, 120)})`).join('\n')}\n\nFINDINGS:\n${findings.slice(0, 12_000)}`;
+}
+
+const TREND_JSON_SHAPE = `Reply with one JSON object and nothing else, in this shape:
+{"trends":[{"title":"","description":"","category":"","sourceIndexes":[1],"publishedAt":"","eventDate":"","region":"","popularity":"","relevanceScore":0,"relevanceReason":"","suggestedExpiresAt":"","sensitivity":"LOW","speculative":false,"brandsMentioned":[]}]}`;
+
 function trendJsonSchema() {
   return {
     type: Type.OBJECT,
@@ -367,12 +386,10 @@ function geminiProvider(): HeroAiProvider {
     name: 'gemini',
 
     async discoverTrends(settings, now) {
-      const today = now.toISOString().slice(0, 10);
-      const categories = settings.categories.map(c => `- ${HERO_CATEGORY_LABELS[c]}`).join('\n');
       // Step 1: search. The sources come from the search service, not the model.
       const search = await gemini().models.generateContent({
         model: TEXT_MODEL(),
-        contents: `Today is ${today}. Use Google Search to find what people in ${settings.region} are talking about right now or will be in the next two weeks, in these areas:\n${categories}\n\nList up to ${settings.maxTrendsPerRun + 4} distinct items. For each give: a short title, two sentences on what is happening and why it matters now, when it was reported, the date of the event or release if there is one, and any sign of how popular it is. ${settings.discoveryCadence === 'TWICE_MONTHLY' ? 'The result will be featured for about two weeks, so prefer things that stay timely that long (a season, an upcoming holiday, a multi-week event, a release with a long tail) over one-day news. ' : ''}Only include things you found in current search results. Skip rumours, leaks and anything you cannot date. Skip tragedies, crime, politics and disasters.`,
+        contents: trendSearchPrompt(settings, now, 'Google Search'),
         config: { tools: [{ googleSearch: {} }] },
       });
       const candidate: any = search.candidates?.[0];
@@ -387,7 +404,7 @@ function geminiProvider(): HeroAiProvider {
       // Step 2: structure and score, citing only the numbered sources above.
       const structured = await gemini().models.generateContent({
         model: TEXT_MODEL(),
-        contents: `${BRAND_BRIEF}\n\nToday is ${today}. Below are search findings and the numbered sources they came from. Turn them into a JSON list of trends.\n\nRules:\n- Use only what the findings say. Do not add facts, dates or numbers.\n- sourceIndexes: the numbers of the sources that support the item. Leave it empty if none clearly does.\n- Dates in ISO 8601. Leave publishedAt or eventDate empty when unknown.\n- relevanceScore 0-100: how naturally this connects to people saving up together for something (a purchase, a trip, an event, a shared goal, a business, a season of spending). Score low when the only link would be inserting the brand name.\n- sensitivity: HIGH for tragedy, crime, politics, religion, health scares, gambling, alcohol or drugs, investing or anything divisive; MEDIUM when unsure; LOW only for plainly positive mainstream topics.\n- speculative: true for rumours, leaks or unconfirmed reports.\n- brandsMentioned: every company, product, franchise, team, league, show, artist or celebrity named.\n- suggestedExpiresAt: when the topic stops being timely.\n- category: one of ${HERO_CATEGORIES.join(', ')}.\n\nSOURCES:\n${sources.map((s, i) => `${i + 1}. ${s.title || 'source'} (${s.url.slice(0, 120)})`).join('\n')}\n\nFINDINGS:\n${findings.slice(0, 12_000)}`,
+        contents: trendStructurePrompt(now, sources, findings),
         config: { responseMimeType: 'application/json', responseSchema: trendJsonSchema() },
       });
       return normalizeTrends(parseJson(structured.text), sources, settings, now);
@@ -440,6 +457,71 @@ function geminiProvider(): HeroAiProvider {
       return { data: Buffer.from(image.inlineData.data, 'base64'), mimeType: image.inlineData.mimeType || 'image/png', model };
     },
   };
+}
+
+// --- OpenAI (trend discovery) ---
+
+async function openaiFetch(path: string, body: unknown, timeoutMs = AI_TIMEOUT_MS): Promise<any> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(`https://api.openai.com/v1/${path}`, {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+      body: JSON.stringify(body),
+    });
+    const j: any = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`OpenAI ${r.status}: ${String(j?.error?.message || 'request failed').slice(0, 300)}`);
+    return j;
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw new Error(`OpenAI took longer than ${Math.round(timeoutMs / 1000)} seconds.`);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Searching the web across every category takes a few minutes.
+const SEARCH_TIMEOUT_MS = 300_000;
+
+// OpenAI marks links it found by search with utm_source=openai; drop it.
+const cleanSourceUrl = (url: string) => url.replace(/([?&])utm_source=openai(&|$)/, (_m, a, b) => (b ? a : '')).replace(/[?&]$/, '');
+
+/** Same two steps as Gemini: search the web (sources come from the search tool), then structure. */
+async function openaiDiscoverTrends(settings: HeroSettings, now: Date): Promise<DiscoveredTrend[]> {
+  const search = await openaiFetch('responses', {
+    model: OPENAI_TEXT_MODEL(),
+    tools: [{ type: 'web_search' }],
+    include: ['web_search_call.action.sources'],
+    reasoning: { effort: 'low' },
+    input: trendSearchPrompt(settings, now, 'web search'),
+  }, SEARCH_TIMEOUT_MS);
+  const output: any[] = Array.isArray(search?.output) ? search.output : [];
+  const message = output.filter(o => o?.type === 'message').pop();
+  const parts: any[] = (message?.content || []).filter((c: any) => c?.type === 'output_text');
+  const findings = parts.map(c => String(c.text || '')).join('\n');
+  const seen = new Set<string>();
+  const rawSources: TrendSource[] = [];
+  const add = (url: unknown, title: unknown) => {
+    if (typeof url !== 'string' || !/^https?:\/\//.test(url)) return;
+    const u = cleanSourceUrl(url);
+    if (seen.has(u)) return;
+    seen.add(u);
+    rawSources.push({ title: clean(title, 120), url: u });
+  };
+  // Cited links first (they back the findings), then everything the search visited.
+  for (const c of parts) for (const a of c.annotations || []) if (a?.type === 'url_citation') add(a.url, a.title);
+  for (const o of output) if (o?.type === 'web_search_call') for (const src of o?.action?.sources || []) add(src?.url, src?.title);
+  if (!findings.trim() || !rawSources.length) throw new Error('Trend search returned no sourced results.');
+  const sources = rawSources.slice(0, 40);
+
+  const structured = await openaiFetch('chat/completions', {
+    model: OPENAI_TEXT_MODEL(),
+    response_format: { type: 'json_object' },
+    messages: [{ role: 'user', content: `${trendStructurePrompt(now, sources, findings)}\n\n${TREND_JSON_SHAPE}` }],
+  });
+  return normalizeTrends(parseJson(structured?.choices?.[0]?.message?.content || undefined), sources, settings, now);
 }
 
 // --- Groq (copy only) ---
