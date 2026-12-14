@@ -302,3 +302,32 @@ test('the AI designer returns three designs, previews them, and the chosen one i
   assert.equal(img.headers.get('content-type'), 'image/jpeg');
   assert.equal((await fetch(`${BASE_URL}/api/fourthwall/designs/${design.id}/zones/BACK_FULL/preview`, { headers: user(`usr_gear_other_${stamp}`) })).status, 404);
 });
+
+test("the sleeve QR is MutualPool's: sponsors can't change it, admins can, and scans are counted per design", async () => {
+  const sleeve = (url: string) => ({
+    FRONT_CHEST: { zone: 'FRONT_CHEST', label: 'Front', sponsorMessage: 'SLEEVE TEST', fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: true },
+    LEFT_SLEEVE: { zone: 'LEFT_SLEEVE', label: 'Sleeve', sponsorMessage: 'ADVERTISE WITH US', fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: true, qrCodeEnabled: true, qrCodeUrl: url },
+  });
+  const mine = await api('/api/fourthwall/designs', sponsor, { sponsorBrand: 'SleeveBrand', gearType: 'HOODIE', baseColor: 'BLACK', quantity: 5, zones: sleeve('https://my-own-site.example/') });
+  assert.equal(mine.status, 201, JSON.stringify(mine.body));
+  const url = new URL(mine.body.design.zones.LEFT_SLEEVE.qrCodeUrl);
+  assert.notEqual(url.hostname, 'my-own-site.example', "a sponsor's own address is replaced");
+  assert.equal(url.searchParams.get('ref'), 'sleeve_qr');
+  assert.equal(url.searchParams.get('utm_content'), mine.body.design.id, 'tagged with the design');
+  const byAdmin = await api('/api/fourthwall/designs', admin, { sponsorBrand: 'SleeveBrand', gearType: 'HOODIE', baseColor: 'BLACK', quantity: 5, zones: sleeve('https://partners.example/sleeve') });
+  assert.equal(byAdmin.body.design.zones.LEFT_SLEEVE.qrCodeUrl, 'https://partners.example/sleeve', 'admins can point it elsewhere');
+
+  // Scans: once per visitor and design every 12 hours; admins see the totals.
+  const scan = (designId: string) => api('/api/track/sleeve-scan', { 'content-type': 'application/json' }, { designId });
+  assert.equal((await scan(mine.body.design.id)).body.counted, true);
+  assert.equal((await scan(mine.body.design.id)).body.counted, false, 'not counted twice');
+  assert.equal((await scan('not-a-design')).body.counted, true, 'untagged scans still count');
+  assert.equal((await api('/api/admin/sleeve-scans', sponsor)).status, 403);
+  const summary = (await api('/api/admin/sleeve-scans', admin)).body;
+  assert.ok(summary.total >= 2 && summary.last7Days >= 2);
+  assert.equal(summary.days.length, 30);
+  assert.ok(summary.untagged >= 1);
+  const row = summary.designs.find((d: any) => d.designId === mine.body.design.id);
+  assert.equal(row?.scans, 1);
+  assert.equal(row?.sponsorBrand, 'SleeveBrand');
+});

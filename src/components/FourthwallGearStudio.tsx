@@ -1072,7 +1072,9 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
             fabricColor={fabricHex}
             accentColor="#FACC15"
             targetUrl={sleeveQrUrl}
+            editable={isAdmin}
             onUrlChange={(url) => {
+              if (!isAdmin) return;
               setSleeveQrUrl(url);
               updateActiveZoneField('qrCodeUrl', url);
             }}
@@ -1222,21 +1224,27 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                       <label className="text-[10.5px] font-bold text-slate-300">
                         Destination Website URL (When Scanned)
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSleeveQrUrl(defaultSleeveUrl);
-                          updateActiveZoneField('qrCodeUrl', defaultSleeveUrl);
-                        }}
-                        className="text-[10px] text-amber-400 hover:text-amber-300 font-medium cursor-pointer"
-                      >
-                        Reset Default URL
-                      </button>
+                      {isAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSleeveQrUrl(defaultSleeveUrl);
+                            updateActiveZoneField('qrCodeUrl', defaultSleeveUrl);
+                          }}
+                          className="text-[10px] text-amber-400 hover:text-amber-300 font-medium cursor-pointer"
+                        >
+                          Reset Default URL
+                        </button>
+                      ) : (
+                        <span className="text-[10px] text-slate-400">Set by MutualPool</span>
+                      )}
                     </div>
                     <input
                       type="text"
                       value={sleeveQrUrl}
+                      readOnly={!isAdmin}
                       onChange={(e) => {
+                        if (!isAdmin) return;
                         setSleeveQrUrl(e.target.value);
                         updateActiveZoneField('qrCodeUrl', e.target.value);
                       }}
