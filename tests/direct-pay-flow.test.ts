@@ -140,6 +140,17 @@ test('Direct Pay: invite-only pods, members pay each other, weekly safety-net fe
   const ok = await api(`/api/direct-pay/payments/${pay1.id}/received`, { method: 'POST', headers: headers(recipient), body: '{}' });
   assert.equal(ok.body.payment.status, 'CONFIRMED');
 
+  // Each step is also emailed: the week opening (payment due / payout week),
+  // "I paid" to the recipient, and the confirmation to the payer.
+  await new Promise(r => setTimeout(r, 2500));
+  const kindsTo = async (u: TestUser) => (await api(`/api/admin/emails?to=${encodeURIComponent(`${u.id}@example.test`)}`, { headers: headers(makeUser('Admin'), { 'x-user-role': 'Admin' }) })).body.emails as Array<{ kind: string; subject: string }>;
+  const p1Mail = await kindsTo(payer1);
+  assert.ok(p1Mail.some(m => m.kind === 'notify_deposit_due' && /^Week 1: pay /.test(m.subject)), 'payment due: ' + JSON.stringify(p1Mail.map(m => m.subject)));
+  assert.ok(p1Mail.some(m => m.kind === 'notify_deposit_confirmed' && /confirmed your payment/.test(m.subject)), 'payment confirmed');
+  const recMail = await kindsTo(recipient);
+  assert.ok(recMail.some(m => m.kind === 'notify_payout_ready'), 'payout week');
+  assert.ok(recMail.some(m => m.kind === 'notify_deposit_confirmed' && /says they paid you/.test(m.subject)), '"I paid" reaches the recipient');
+
   // Each payer owes the 5% safety-net fee on this week's payment ($1); the recipient the 10% platform fee ($2).
   await tick(new Date());
   assert.equal((await feesOf(payer1)).unbilledUsd, 1);
@@ -173,6 +184,11 @@ test('Direct Pay: invite-only pods, members pay each other, weekly safety-net fe
   const pod = (await api(`/api/pods/${podId}`, { headers: headers(recipient) })).body;
   const podObj = pod.pod || pod;
   assert.equal(podObj.members.some((m: { userId: string }) => m.userId === payer2.id), false, 'removed after the grace period');
+  // The member who missed is emailed (late, then removed and restricted).
+  await new Promise(r => setTimeout(r, 2500));
+  const p2Mail = (await api(`/api/admin/emails?to=${encodeURIComponent(`${payer2.id}@example.test`)}`, { headers: headers(makeUser('Admin'), { 'x-user-role': 'Admin' }) })).body.emails as Array<{ kind: string; subject: string }>;
+  assert.ok(p2Mail.some(m => /late|missed/i.test(m.subject) || /missed/.test(m.kind)), 'late or missed payment email: ' + JSON.stringify(p2Mail.map(m => `${m.kind}: ${m.subject}`)));
+  assert.ok(p2Mail.some(m => /restricted|removed/i.test(m.subject)), 'removal or restriction email');
   const recSide = await viewOf(recipient);
   assert.equal(recSide.safetyNet.covered.length, 1);
   assert.equal(recSide.safetyNet.covered[0].netUsd, 18);

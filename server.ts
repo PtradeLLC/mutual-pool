@@ -492,7 +492,91 @@ function isNotificationForUser(n: AppNotification, user: User): boolean {
   return false;
 }
 
-function createNotification(notif: Omit<AppNotification, 'id' | 'createdAt' | 'isRead'>): AppNotification {
+// --- Notification emails ---
+// Important notifications are also emailed (money, pod membership, account
+// status, swaps and votes). GENERAL ones are in-app only unless the caller asks.
+// Callers that send their own, richer email for the same event don't double up:
+// the copy is sent a moment later and skipped if the member was already
+// emailed just then. The same message to the same member goes at most once
+// every 6 hours (e.g. repeated payment nudges).
+const EMAILED_NOTIFICATION_TYPES = new Set<string>([
+  'SWAP_EXECUTED', 'SWAP_REQUESTED', 'SWAP_ACCEPTED', 'SWAP_DECLINED',
+  'HARDSHIP_REQUESTED', 'HARDSHIP_APPROVED', 'HARDSHIP_REJECTED',
+  'POD_JOINED', 'PAYOUT_READY', 'PAYOUT_RECEIVED',
+  'DEPOSIT_REMINDER', 'DEPOSIT_DUE', 'DEPOSIT_CONFIRMED', 'PAYMENT_FAILED', 'POD_MEMBER_DEFAULT',
+  'ACCOUNT_RESTRICTED', 'ACCOUNT_RESTORED',
+  'POD_PAUSE_VOTE', 'POD_PAUSED', 'POD_RESUMED', 'POD_REPLACEMENT_VOTE', 'POD_COMPLETED',
+  'STATUS_CHANGE',
+]);
+const NOTIFICATION_EMAIL_DELAY_MS = 1500;
+const NOTIFICATION_EMAIL_REPEAT_MS = 6 * 60 * 60 * 1000;
+const notificationEmailSentAt = new Map<string, number>();
+
+/** The member a notification is for (some pod notifications are addressed to the membership id). */
+function notificationRecipient(n: AppNotification): User | undefined {
+  const direct = users.find(u => u.id === n.userId);
+  if (direct) return direct;
+  const pod = n.podId ? pods.find(p => p.id === n.podId) : undefined;
+  const member = pod?.members?.find(m => m.id === n.userId);
+  return member ? users.find(u => u.id === member.userId) : undefined;
+}
+
+/** Subject lines without the in-app emoji. */
+const plainSubject = (title: string) => title.replace(/^[^\p{L}\p{N}"'(]+/u, '').trim() || 'MutualPool update';
+
+function scheduleNotificationEmail(n: AppNotification, mode: 'auto' | 'force'): void {
+  if (mode === 'auto' && !EMAILED_NOTIFICATION_TYPES.has(n.type)) return;
+  const queuedAt = Date.now();
+  setTimeout(() => {
+    try {
+      const user = notificationRecipient(n);
+      if (!user?.email || user.id === 'usr_guest') return;
+      const address = user.email.trim().toLowerCase();
+      // The caller already sent its own email about this just now (automatic
+      // copies of other notifications don't count: those are separate events).
+      // A caller sends its own email in the same request: just before or after.
+      const recent = getOutboundEmails().some(m => !m.kind.startsWith('notify_') && m.kind !== 'welcome' && m.to.trim().toLowerCase() === address && new Date(m.createdAt).getTime() >= queuedAt - 250);
+      if (recent) return;
+      const subject = plainSubject(n.title);
+      const key = `${user.id}|${subject}`;
+      const last = notificationEmailSentAt.get(key) || 0;
+      if (Date.now() - last < NOTIFICATION_EMAIL_REPEAT_MS) return;
+      notificationEmailSentAt.set(key, Date.now());
+      const first = (user.displayName || '').split(' ')[0] || 'there';
+      sendEmail({
+        to: user.email,
+        kind: `notify_${n.type.toLowerCase()}`,
+        subject,
+        text: `Hi ${first},\n\n${n.message}${n.podName ? `\n\nPod: ${n.podName}` : ''}\n\nOpen MutualPool: ${appUrl()}\n\nYou're getting this email because it's about your MutualPool account.`,
+        onChange: requestFlush,
+      });
+    } catch (err) {
+      console.warn('[notification email]', err);
+    }
+  }, NOTIFICATION_EMAIL_DELAY_MS).unref?.();
+}
+
+/** First sign-in: what MutualPool is and how to get started. */
+function sendWelcomeEmail(user: User): void {
+  if (!user.email) return;
+  const first = (user.displayName || '').split(' ')[0] || 'there';
+  const weekly = directPayEnabled()
+    ? "Each week one member receives the pot, and everyone else pays them directly with Cash App, Venmo, PayPal or Zelle. MutualPool keeps track, reminds everyone, and its safety net pays the recipient if someone misses a payment."
+    : 'Each week everyone contributes and one member receives the pot, on a fixed rotation.';
+  sendEmail({
+    to: user.email,
+    kind: 'welcome',
+    subject: 'Welcome to MutualPool',
+    text: `Hi ${first},\n\nWelcome to MutualPool, the easy way to save together with people you trust.\n\nHow to get started:\n1. Verify your identity in the app (a few minutes, through Stripe).\n2. Start a Trusted Circle and share its invite code with the people you're saving with, or join one with a code someone sent you.\n3. ${weekly}\n\nQuestions? Ask Lainie, the assistant in the app, or contact us from the Help Center.\n\nThe MutualPool team\n${appUrl()}`,
+    onChange: requestFlush,
+  });
+}
+
+/**
+ * In-app notification (and, for important types, an email: see above).
+ * opts.email: false = in-app only; true = email even if the type usually isn't.
+ */
+function createNotification(notif: Omit<AppNotification, 'id' | 'createdAt' | 'isRead'>, opts: { email?: boolean } = {}): AppNotification {
   const newNotif: AppNotification = {
     ...notif,
     id: `notif_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
@@ -503,6 +587,9 @@ function createNotification(notif: Omit<AppNotification, 'id' | 'createdAt' | 'i
   saveNotificationsToDisk();
   // The app polls notifications (and the member's balance) slowly; tell it now.
   pushToUser(newNotif.userId, { type: 'REFRESH', scope: 'notifications' });
+  const metaEmail = (newNotif.metadata as Record<string, unknown> | undefined)?.email;
+  const wanted = opts.email ?? (typeof metaEmail === 'boolean' ? metaEmail : undefined);
+  if (wanted !== false) scheduleNotificationEmail(newNotif, wanted === true ? 'force' : 'auto');
   return newNotif;
 }
 
@@ -966,7 +1053,7 @@ function notifyAdmins(input: { title: string; message: string; podId?: string; p
         podId: input.podId,
         podName: input.podName,
         metadata: input.metadata,
-      });
+      }, { email: false });
     } catch (err) {
       console.warn('[notifyAdmins]', err);
     }
@@ -1158,7 +1245,7 @@ function notifyPodMembers(pod: Pod, input: {
 }): void {
   for (const u of podMemberUsers(pod, input.excludeUserId)) {
     try {
-      createNotification({ userId: u.id, type: input.type, title: input.title, message: input.message, podId: pod.id, podName: pod.name, metadata: input.metadata });
+      createNotification({ userId: u.id, type: input.type, title: input.title, message: input.message, podId: pod.id, podName: pod.name, metadata: input.metadata }, { email: input.email ? false : undefined });
       if (input.email) {
         sendEmail({
           to: u.email,
@@ -3121,6 +3208,7 @@ app.use(async (req: Request, res: Response, next) => {
       found.emailVerified = emailVerified;
       users.push(found);
       saveUsersToDisk();
+      sendWelcomeEmail(found);
     } else if (email && (found.email !== email || found.emailVerified !== emailVerified)) {
       // An unverified address must not be able to claim another member's invites.
       found.email = email;
@@ -4276,6 +4364,16 @@ app.get(['/api/health', '/health'], (req, res) => {
     savePodsToDisk();
     saveUsersToDisk();
     for (const ic of newPod.invitedContacts) sendPodInvitationEmail(newPod, ic);
+    const invitedCount = (newPod.invitedContacts || []).length;
+    createNotification({
+      userId: user.id,
+      type: 'STATUS_CHANGE',
+      title: `Your pod "${newPod.name}" is ready`,
+      message: `${newPod.sizeTier} members at $${newPod.depositTier} a week. Share invite code ${newPod.inviteCode} with the people you're saving with${invitedCount ? ` (we've emailed the ${invitedCount} ${invitedCount === 1 ? 'person' : 'people'} you invited)` : ''}. We'll let you know as members join and when the pod starts.`,
+      podId: newPod.id,
+      podName: newPod.name,
+      metadata: { podId: newPod.id },
+    });
 
     const policyLabel = requestedActivationPolicy === 'WHEN_FULL' 
       ? 'Wait Until 100% Full Capacity' 
@@ -4641,6 +4739,32 @@ app.get(['/api/health', '/health'], (req, res) => {
         );
       } catch (auditErr) {
         console.warn('[Join Pod] addAuditLog error:', auditErr);
+      }
+
+      try {
+        const joinedCount = pod.members.length;
+        createNotification({
+          userId: user.id,
+          type: 'POD_JOINED',
+          title: `You're in "${pod.name}"`,
+          message: `You joined "${pod.name}" (${joinedCount} of ${pod.sizeTier} members). ${joinOnDirectPay ? "Nothing is charged now. Once the pod starts, each week you pay that week's recipient directly, and we'll remind you when a payment is due." : 'Weekly contributions start once the pod starts.'}`,
+          podId: pod.id,
+          podName: pod.name,
+        });
+        // Ordinary pods record their creator as createdBy; creator-pool pods as creatorId.
+        const podCreatorId = pod.createdBy || pod.creatorId;
+        if (podCreatorId && podCreatorId !== user.id) {
+          createNotification({
+            userId: podCreatorId,
+            type: 'POD_JOINED',
+            title: `${user.displayName || 'A new member'} joined "${pod.name}"`,
+            message: `${joinedCount} of ${pod.sizeTier} members have joined "${pod.name}".`,
+            podId: pod.id,
+            podName: pod.name,
+          });
+        }
+      } catch (notifyErr) {
+        console.warn('[Join Pod] notify error:', notifyErr);
       }
 
       return res.json({
@@ -6641,6 +6765,13 @@ Return ONLY a valid JSON object in this exact schema:
     }
     requestFlush();
     if (isNew) {
+      createNotification({
+        userId: user.id,
+        type: 'STATUS_CHANGE',
+        title: `You're enrolled: ${campaign.brandName}`,
+        message: `You're enrolled in "${campaign.title}". We'll ship your campaign gear to ${enrollment.shipTo?.city || 'the address you gave'} and tell you when it ships. Once it arrives, start shifts from Campaigns wearing it.`,
+        metadata: { campaignId: campaign.id, enrollmentId: enrollment.id },
+      });
       notifyAdmins({ title: '📦 Campaign gear to ship', message: `${user.displayName} enrolled in "${campaign.title}" (${campaign.brandName}). Ship their gear from Admin Ops > Campaign gear shipping.`, metadata: { campaignId: campaign.id, enrollmentId: enrollment.id } });
     }
     res.json({ enrollment: courierEnrollmentView(enrollment, campaign) });
@@ -8611,7 +8742,11 @@ Return ONLY a valid JSON object in this exact schema:
     const target = users.find(u => u?.treasury?.stripeAccountId === account?.id);
     if (!target) return;
     const ready = Boolean(account.details_submitted && account.payouts_enabled && account.capabilities?.transfers === 'active');
+    const wasVerified = target.kycStatus === 'VERIFIED';
     target.kycStatus = ready ? 'VERIFIED' : (account.details_submitted ? 'PENDING' : target.kycStatus);
+    if (ready && !wasVerified) {
+      createNotification({ userId: target.id, type: 'STATUS_CHANGE', title: 'Your identity is verified', message: "Thanks: your identity is verified. You can now create and join pods on MutualPool." });
+    }
     if (ready && !target.kycVerifiedAt) target.kycVerifiedAt = new Date().toISOString();
     target.treasury.status = (ready ? 'ACTIVE' : 'PENDING_REQUIREMENTS') as User['treasury']['status'];
     target.treasury.fdicPassThroughEligible = false;
@@ -10217,6 +10352,13 @@ app.post('/api/campaigns/advertiser-inquiry', async (req: Request, res: Response
     };
 
     advertiserInquiries.unshift(newInquiry);
+    sendEmail({
+      to: newInquiry.contactEmail,
+      kind: 'advertiser_inquiry_received',
+      subject: `We received your campaign inquiry for ${newInquiry.brandName}`,
+      text: `Hi ${newInquiry.contactName},\n\nThanks for your interest in running a campaign with MutualPool. We received your inquiry for ${newInquiry.brandName} and will review it shortly. We'll email you at this address once your brand is approved, so you can design courier gear and launch your campaign.\n\nThe MutualPool team\n${appUrl()}/advertise`,
+      onChange: requestFlush,
+    });
     saveAdvertiserInquiries(advertiserInquiries);
 
     console.log(`[Advertiser Inquiry] New campaign lead ${newInquiry.id}`);
@@ -10281,6 +10423,13 @@ app.post('/api/partners/inquiry', publicFormRateLimiter, (req: Request, res: Res
       metadata: { partnerInquiryId: inquiry.id },
     });
     console.log(`[Partner Inquiry] ${inquiry.id} ${inquiry.orgName} (${inquiry.orgType})`);
+    sendEmail({
+      to: contactEmail,
+      kind: 'partner_inquiry_received',
+      subject: 'We received your MutualPool pilot request',
+      text: `Hi ${contactName},\n\nThanks for your interest in bringing MutualPool to ${orgName}. We received your pilot request and will be in touch shortly to talk through next steps.\n\nThe MutualPool team\n${appUrl()}/partners`,
+      onChange: requestFlush,
+    });
     res.json({ success: true, inquiry: { id: inquiry.id, submittedAt: inquiry.submittedAt } });
   } catch (err: any) {
     console.error('Error submitting partner inquiry:', err);
@@ -10528,6 +10677,19 @@ function loadClientSourceMap(file: string) {
   sourceMapCache.set(file, consumer);
   return consumer;
 }
+
+// Email log for admins: what MutualPool sent (or tried to), newest first.
+// ?to= filters by address; ?kind= by type. Bodies are not included.
+app.get('/api/admin/emails', (req: Request, res: Response) => {
+  if (!getCurrentUser(req) || !checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  const to = typeof req.query.to === 'string' ? req.query.to.trim().toLowerCase() : '';
+  const kind = typeof req.query.kind === 'string' ? req.query.kind.trim() : '';
+  const list = getOutboundEmails()
+    .filter(m => (!to || m.to.toLowerCase().includes(to)) && (!kind || m.kind === kind || m.kind.startsWith(kind)))
+    .slice(0, 300)
+    .map(m => ({ id: m.id, to: m.to, subject: m.subject, kind: m.kind, status: m.status, error: m.error || null, createdAt: m.createdAt, sentAt: m.sentAt || null }));
+  res.json({ status: getMailerStatus(), emails: list });
+});
 
 app.get('/api/admin/app-health', (req: Request, res: Response) => {
   if (!checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
@@ -13831,6 +13993,9 @@ app.post(['/api/fourthwall/designs/:id/approve', '/fourthwall/designs/:id/approv
     addAuditLog(undefined, admin.id, admin.displayName, 'CAMPAIGN_STATUS_CHANGED' as any,
       `Approved gear design ${design.id} (${design.sponsorBrand} ${design.gearName}); Fourthwall product ${product.productId} created.`,
       { designId: design.id, fourthwallProductId: product.productId });
+    if (design.ownerUserId && design.ownerUserId !== admin.id) {
+      createNotification({ userId: design.ownerUserId, type: 'STATUS_CHANGE', title: 'Your gear design is approved', message: `Your ${design.gearName} design for ${design.sponsorBrand} is approved. MutualPool will send it to print and let you know when it's on its way.`, metadata: { designId: design.id } });
+    }
     res.json({
       success: true,
       design: toDesignView(design, req),
@@ -13965,6 +14130,9 @@ app.post(['/api/fourthwall/designs/:id/order', '/fourthwall/designs/:id/order'],
       return res.status(failed.status).json({ error: failed.unclear ? 'ORDER_UNCONFIRMED' : 'ORDER_REFUSED', message: failed.message });
     }
     recordOrder(design, (result as Extract<typeof result, { ok: true }>).order);
+    if (design.ownerUserId && design.ownerUserId !== admin.id) {
+      createNotification({ userId: design.ownerUserId, type: 'STATUS_CHANGE', title: 'Your gear is being printed', message: `${built.units} ${design.gearName} for ${design.sponsorBrand} went to print. We'll let you know when it ships.`, metadata: { designId: design.id } });
+    }
     saveGearDesigns();
     addAuditLog(undefined, admin.id, admin.displayName, 'PAYOUT_EXECUTED' as any,
       `Ordered ${built.units} x ${design.gearName} for ${design.sponsorBrand} from Fourthwall (order ${design.fourthwallOrderNumber}, $${(design.fourthwallOrderCostUsd || 0).toFixed(2)}).`,
@@ -14129,6 +14297,9 @@ app.post(['/api/fourthwall/designs/:id/reject', '/fourthwall/designs/:id/reject'
   design.adminNotes = (typeof adminNotes === 'string' ? adminNotes.slice(0, 2000) : '') || 'Design requires adjustments to comply with courier safety guidelines.';
   design.updatedAt = new Date().toISOString();
   saveGearDesigns();
+  if (design.ownerUserId) {
+    createNotification({ userId: design.ownerUserId, type: 'STATUS_CHANGE', title: 'Your gear design needs changes', message: `Your ${design.gearName} design for ${design.sponsorBrand} wasn't approved yet: ${design.adminNotes} Update it in the Custom Gear Studio and submit it again.`, metadata: { designId: design.id } });
+  }
 
   res.json({
     success: true,

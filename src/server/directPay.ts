@@ -578,7 +578,8 @@ export function directPayTick(now: Date = new Date()): { weeksClosed: number; re
       } else if (t >= due - 39 * HOUR_MS && remind(p, 'due_tomorrow')) {
         reminders += 1;
         d.notify(p.payerUserId, pod, 'DEPOSIT_REMINDER', `Due tomorrow: ${money(p.amountUsd)} to ${p.recipientName}`,
-          `Your week ${p.cycleWeek} payment in "${p.podName}" is due by ${dueLabel(p.dueAt)}.`, { paymentId: p.id });
+          // In-app only: payers are emailed when the week opens and on the day it's due.
+          `Your week ${p.cycleWeek} payment in "${p.podName}" is due by ${dueLabel(p.dueAt)}.`, { paymentId: p.id, email: false });
       }
     }
     if (p.status === 'SENT' && p.sentAt) {
