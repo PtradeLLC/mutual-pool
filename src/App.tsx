@@ -564,6 +564,22 @@ export default function App() {
       toast.error(err instanceof Error ? err.message : 'Bank payment setup is not available right now.', { title: 'Bank payments' });
     }
   };
+  // Arrived from the "Advertise with us" QR code on a courier sleeve: count the
+  // visit (once per browser session and design). See /api/track/sleeve-scan.
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('ref') !== 'sleeve_qr' && params.get('utm_source') !== 'apparel_sleeve') return;
+      const designId = params.get('utm_content') || '';
+      const key = `mp_sleeve_scan_${designId || 'any'}`;
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, '1');
+      fetch('/api/track/sleeve-scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ designId }) }).catch(() => {});
+    } catch {
+      // storage or network unavailable: not counted
+    }
+  }, []);
+
   // Back from Astra.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);

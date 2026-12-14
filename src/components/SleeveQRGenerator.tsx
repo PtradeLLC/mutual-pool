@@ -13,6 +13,8 @@ interface SleeveQRGeneratorProps {
   onUrlChange?: (url: string) => void;
   onOpenScanner?: () => void;
   className?: string;
+  /** false: the address is MutualPool's (sponsors); only admins can change it. */
+  editable?: boolean;
 }
 
 export const SleeveQRGenerator: React.FC<SleeveQRGeneratorProps> = ({
@@ -24,6 +26,7 @@ export const SleeveQRGenerator: React.FC<SleeveQRGeneratorProps> = ({
   onUrlChange,
   onOpenScanner,
   className = '',
+  editable = true,
 }) => {
   const toast = useToast();
   const inputId = useId();
@@ -311,7 +314,7 @@ export const SleeveQRGenerator: React.FC<SleeveQRGeneratorProps> = ({
                   <span>Destination Website URL (When Scanned)</span>
                   <span className="text-amber-400 text-[10px] font-normal">• Brings users back to the site</span>
                 </label>
-                <div className="flex items-center gap-1.5">
+                <div className={`flex items-center gap-1.5 ${editable ? '' : 'hidden'}`}>
                   <button
                     type="button"
                     onClick={() => handleUrlChange(defaultUrl)}
@@ -328,7 +331,8 @@ export const SleeveQRGenerator: React.FC<SleeveQRGeneratorProps> = ({
                   id={inputId}
                   type="text"
                   value={currentUrl}
-                  onChange={(e) => handleUrlChange(e.target.value)}
+                  readOnly={!editable}
+                  onChange={(e) => { if (editable) handleUrlChange(e.target.value); }}
                   placeholder="https://yourwebsite.com/advertise"
                   className="w-full px-3.5 py-2.5 pr-20 text-xs font-mono bg-slate-950 border border-slate-700 rounded-xl text-slate-100 placeholder:text-slate-600 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
@@ -342,7 +346,9 @@ export const SleeveQRGenerator: React.FC<SleeveQRGeneratorProps> = ({
                 </button>
               </div>
               <p className="text-[11px] text-slate-400 mt-1.5 leading-relaxed">
-                When pedestrians scan a courier's sleeve in foot traffic, their phone opens this URL instantly. It is pre-configured with campaign tracking parameters to measure courier impression conversions.
+                {editable
+                  ? "When pedestrians scan a courier's sleeve in foot traffic, their phone opens this URL instantly. It is pre-configured with campaign tracking parameters to measure courier impression conversions."
+                  : "Set by MutualPool: the sleeve QR code brings new advertisers to MutualPool and is printed on every courier sleeve. Your brand's message goes on the chest, back and other print areas."}
               </p>
             </div>
 

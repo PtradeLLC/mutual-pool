@@ -98,7 +98,7 @@ import sharp from 'sharp';
 import { sanitizeArtSpec, GARMENT_HEX } from './src/lib/gearArtSpec';
 import { designVariants } from './src/server/gearArtDirector';
 import { renderDesignPng } from './src/server/gearDesigner';
-import { renderZoneArtwork, renderZoneImage, catalogZonePixels } from './src/server/gearArtwork';
+import { renderZoneArtwork, renderZoneImage, catalogZonePixels, isPrintableQrUrl } from './src/server/gearArtwork';
 import { makeIllustrations, storableIllustration, setIllustrationResolver, illustrationsEnabled, canIllustrate, IllustrationError, ILLUSTRATION_MODEL } from './src/server/gearIllustration';
 import { advertiserStatus } from './src/server/advertiserApproval';
 import { parseGearDetails, applyGearUpdate, courierEnrollmentView, trackingUrl, type CampaignEnrollment } from './src/server/campaignGear';
@@ -10678,6 +10678,42 @@ function loadClientSourceMap(file: string) {
   return consumer;
 }
 
+// A visitor arrived from a sleeve QR code. Counted once per visitor and design
+// every 12 hours; nothing about the visitor is stored.
+app.post('/api/track/sleeve-scan', (req: Request, res: Response) => {
+  const raw = typeof req.body?.designId === 'string' ? req.body.designId : '';
+  const designId = /^gdes_[A-Za-z0-9_]{4,80}$/.test(raw) ? raw : '';
+  const key = `${req.ip || 'unknown'}|${designId}`;
+  const now = Date.now();
+  if (now - (recentSleeveScans.get(key) || 0) < SLEEVE_SCAN_REPEAT_MS) return res.json({ counted: false });
+  recentSleeveScans.set(key, now);
+  if (recentSleeveScans.size > 20_000) for (const [k, t] of recentSleeveScans) if (now - t > SLEEVE_SCAN_REPEAT_MS) recentSleeveScans.delete(k);
+  const st = sleeveStats();
+  const day = new Date(now).toISOString().slice(0, 10);
+  st.total += 1;
+  st.byDay[day] = (st.byDay[day] || 0) + 1;
+  if (designId && gearDesigns.some(d => d.id === designId)) st.byDesign[designId] = (st.byDesign[designId] || 0) + 1;
+  else st.untagged += 1;
+  st.updatedAt = new Date(now).toISOString();
+  requestFlush();
+  res.json({ counted: true });
+});
+
+app.get('/api/admin/sleeve-scans', (req: Request, res: Response) => {
+  if (!getCurrentUser(req) || !checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  const st = sleeveStats();
+  const since = (days: number) => {
+    const cutoff = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+    return Object.entries(st.byDay).filter(([d]) => d > cutoff).reduce((a, [, n]) => a + n, 0);
+  };
+  const days = Array.from({ length: 30 }, (_, i) => new Date(Date.now() - (29 - i) * 86_400_000).toISOString().slice(0, 10)).map(d => ({ day: d, scans: st.byDay[d] || 0 }));
+  const designs = Object.entries(st.byDesign).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([id, scans]) => {
+    const d = gearDesigns.find(x => x.id === id);
+    return { designId: id, scans, sponsorBrand: d?.sponsorBrand || 'Deleted design', gearName: d?.gearName || '', status: d?.status || null };
+  });
+  res.json({ total: st.total, last7Days: since(7), last30Days: since(30), untagged: st.untagged, days, designs });
+});
+
 // Email log for admins: what MutualPool sent (or tried to), newest first.
 // ?to= filters by address; ?kind= by type. Bodies are not included.
 app.get('/api/admin/emails', (req: Request, res: Response) => {
@@ -13692,6 +13728,35 @@ function loadGearDesigns(): GearDesignOrder[] {
 
 let gearDesigns: GearDesignOrder[] = loadGearDesigns();
 
+// The "Advertise with us" QR code on every apparel sleeve (left forearm) brings
+// new advertisers to MutualPool. Its address is MutualPool's, tagged with the
+// design (utm_content) so scans can be counted per design; only admins can
+// point it elsewhere.
+const APPAREL_SLEEVE_GEAR = new Set<string>(['WINDBREAKER', 'HOODIE', 'FLEET_POLO']);
+function sleeveQrUrlFor(designId?: string): string {
+  const q = new URLSearchParams({ ref: 'sleeve_qr', utm_source: 'apparel_sleeve', utm_medium: 'courier_qr', utm_campaign: 'advertise_with_us' });
+  if (designId) q.set('utm_content', designId);
+  return `${appUrl()}/?${q.toString()}`;
+}
+/** Sets the sleeve QR to MutualPool's address, unless an admin chose a valid one. */
+function lockSleeveQr(design: GearDesignOrder, adminChose: boolean): void {
+  if (!APPAREL_SLEEVE_GEAR.has(design.gearType)) return;
+  const z = design.zones?.LEFT_SLEEVE;
+  if (!z || typeof z !== 'object') return;
+  if (adminChose && isPrintableQrUrl(z.qrCodeUrl)) return;
+  z.qrCodeUrl = sleeveQrUrlFor(design.id);
+}
+
+// Sleeve QR scans: one aggregate document (totals per day and per design).
+interface SleeveScanStats { id: 'sleeve_scans'; total: number; byDay: Record<string, number>; byDesign: Record<string, number>; untagged: number; updatedAt: string }
+let sleeveScanStats: SleeveScanStats[] = [];
+const recentSleeveScans = new Map<string, number>();
+const SLEEVE_SCAN_REPEAT_MS = 12 * 60 * 60 * 1000;
+function sleeveStats(): SleeveScanStats {
+  if (!sleeveScanStats[0]) sleeveScanStats = [{ id: 'sleeve_scans', total: 0, byDay: {}, byDesign: {}, untagged: 0, updatedAt: new Date().toISOString() }];
+  return sleeveScanStats[0];
+}
+
 // AI illustrations made in Gear Studio (src/server/gearIllustration.ts), one
 // document each (WebP, a few hundred KB). Ones no design uses are removed
 // after 14 days.
@@ -13901,6 +13966,7 @@ app.post(['/api/fourthwall/designs', '/fourthwall/designs'], (req: Request, res:
       const spec = sanitizeArtSpec(z.artDirection, z, design.baseColor);
       if (spec) z.artDirection = spec; else delete z.artDirection;
     }
+    lockSleeveQr(design, checkIsAdmin(req));
 
     if (existing) {
       Object.assign(existing, design);
@@ -13979,6 +14045,8 @@ app.post(['/api/fourthwall/designs/:id/approve', '/fourthwall/designs/:id/approv
 
   designsBeingDispatched.add(design.id);
   try {
+    const owner = users.find(u => u.id === design.ownerUserId);
+    lockSleeveQr(design, Boolean(owner && (owner.isAdmin || isAdminRole(owner.role))));
     const product = await createProductForDesign(api, design, item!, setup!);
     const { adminNotes } = req.body || {};
     design.status = 'APPROVED';
@@ -15618,6 +15686,7 @@ function registerPersistentState(): void {
   registerCollection({ collection: 'campaigns', get: () => campaigns, set: docs => { campaigns = docs; } });
   registerCollection({ collection: 'campaignEnrollments', get: () => campaignEnrollments, set: docs => { campaignEnrollments = docs; } });
   registerCollection({ collection: 'gearIllustrations', get: () => gearIllustrations, set: docs => { gearIllustrations = docs; } });
+  registerCollection({ collection: 'sleeveScanStats', get: () => sleeveScanStats, set: docs => { sleeveScanStats = docs; } });
   registerCollection({ collection: 'sweepRuns', get: () => sweepRuns, set: docs => { sweepRuns = docs; } });
   registerCollection({ collection: 'custodyMovements', get: () => custodyMovements, set: docs => { custodyMovements = docs; } });
   registerCollection({ collection: 'custodySettings', get: () => (custodySettings ? [custodySettings] : []), set: docs => { custodySettings = (docs && docs[0]) || null; } });

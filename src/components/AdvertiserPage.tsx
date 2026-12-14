@@ -15,7 +15,6 @@ import {
   BadgePercent, Percent, Printer, Scan
 } from 'lucide-react';
 import { FourthwallGearStudio } from './FourthwallGearStudio';
-import { SleeveQRGenerator } from './SleeveQRGenerator';
 import { SleeveQRScannerModal } from './SleeveQRScannerModal';
 import { ApparelSleeveMockup } from './ApparelSleeveMockup';
 
@@ -980,14 +979,6 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
 
                 </div>
 
-                {/* Default Sleeve QR Code Generator & Print Specification Card */}
-                <div className="pt-2">
-                  <SleeveQRGenerator
-                    brandName={formData.brandName || 'MutualPool Fleet'}
-                    sleeveText="ADVERTISE WITH US"
-                    onOpenScanner={() => setShowScannerModal(true)}
-                  />
-                </div>
               </div>
             ) : previewTab === 'front' ? (
               <div className="max-w-2xl mx-auto rounded-2xl overflow-hidden border border-slate-200 bg-slate-950">
@@ -1045,8 +1036,8 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                   onOpenScanner={() => setShowScannerModal(true)}
                 />
 
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start pt-2">
-                  <div className="lg:col-span-5 rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 shadow-xl relative">
+                <div className="pt-2">
+                  <div className="max-w-md mx-auto rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 shadow-xl relative">
                     <div className="absolute top-4 left-4 z-10 flex flex-col gap-1.5">
                       <span className="px-3 py-1 rounded-md bg-black/80 backdrop-blur-md text-white font-mono font-bold text-xs tracking-wider border border-white/20 uppercase">
                         Sleeve Forearm Print
@@ -1061,14 +1052,6 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                       <h3 className="font-bold text-white text-base">{t('advertiser.sleeveViewDetailTitle')}</h3>
                       <p className="text-xs text-slate-300 mt-1">{t('advertiser.sleeveViewDetailDesc')}</p>
                     </div>
-                  </div>
-
-                  <div className="lg:col-span-7">
-                    <SleeveQRGenerator
-                      brandName={formData.brandName || 'MutualPool Fleet'}
-                      sleeveText="ADVERTISE WITH US"
-                      onOpenScanner={() => setShowScannerModal(true)}
-                    />
                   </div>
                 </div>
               </div>
