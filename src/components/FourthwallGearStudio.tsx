@@ -38,7 +38,8 @@ import { SleeveQRGenerator } from './SleeveQRGenerator';
 import { SleeveQRScannerModal } from './SleeveQRScannerModal';
 import { getSleeveQrUrl } from '../utils/siteUrl';
 import { GearAiDesigner } from './GearAiDesigner';
-import type { ZoneArtSpec } from '../lib/gearArtSpec';
+import { GarmentMockup, type MockupOverlay } from './GarmentMockup';
+import { GARMENT_HEX, type ZoneArtSpec } from '../lib/gearArtSpec';
 
 interface FourthwallGearStudioProps {
   sponsorBrand?: string;
@@ -303,6 +304,35 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
   };
   // The chosen AI artwork for a zone on the mockup, if any.
   const aiArt = (zone: string) => ((zoneConfigs[zone]?.artDirection || zoneConfigs[zone]?.illustrationId) && aiPreviews[zone]) || null;
+  // Print areas on the garment photo (src/components/GarmentMockup.tsx): the
+  // AI artwork when there is one, otherwise the words in the chosen style.
+  const MOCKUP_ZONE_ORDER: GearPrintZone[] = ['FRONT_CHEST', 'BACK_FULL', 'FRONT_FLAP', 'CROWN'];
+  const mockupOverlays: MockupOverlay[] = MOCKUP_ZONE_ORDER.filter(z => zoneConfigs[z]?.active).map(z => {
+    const cfg = zoneConfigs[z];
+    const art = aiArt(z);
+    const small = z === 'FRONT_CHEST' && selectedGearType !== 'HOODIE';
+    const boxed = cfg.badgeStyle === 'HIGH_VIS_BOX';
+    return {
+      zone: z,
+      label: currentCatalogItem.supportedZones.find(s => s.zone === z)?.label || z,
+      active: activeZone === z,
+      onSelect: () => { setActiveZone(z); setActiveStep('design'); },
+      content: art ? (
+        <img src={art} alt="" className="w-full h-full object-contain" draggable={false} />
+      ) : (
+        <div className="w-full h-full flex flex-col items-center justify-center text-center leading-tight px-0.5">
+          <span
+            style={{ color: boxed ? '#0f172a' : cfg.textColor }}
+            className={`font-black uppercase break-words ${small ? 'text-[7px]' : 'text-[13px]'} ${boxed ? 'bg-amber-400 px-1.5 py-0.5 rounded' : cfg.badgeStyle === 'REFLECTIVE_SHIELD' ? 'border border-slate-200 px-1.5 py-0.5 rounded bg-slate-900/70' : ''}`}
+          >
+            {cfg.sponsorMessage || brandName}
+          </span>
+          {cfg.subMessage && !small && <span style={{ color: cfg.textColor }} className="text-[9px] font-semibold mt-0.5 opacity-90">{cfg.subMessage}</span>}
+        </div>
+      ),
+    };
+  });
+
   const setIllustration = (zone: string, illustrationId: string | null) => {
     setZoneConfigs(prev => {
       if (!prev[zone]) return prev;
@@ -647,329 +677,337 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                 </div>
               </div>
             ) : (
-              /* Garment SVG Vector Canvas */
-              <div className="relative w-full max-w-sm sm:max-w-md h-full flex flex-col items-center justify-center">
-                <svg 
-                  viewBox="0 0 400 400" 
-                  className="w-full h-full drop-shadow-2xl transition-all duration-300"
-                >
-                <defs>
-                  {/* Real Fabric 3D Texture & Shadow Gradients */}
-                  <linearGradient id="fabricShading3D" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#ffffff" stopOpacity="0.2" />
-                    <stop offset="35%" stopColor="#ffffff" stopOpacity="0.05" />
-                    <stop offset="70%" stopColor="#000000" stopOpacity="0.1" />
-                    <stop offset="100%" stopColor="#000000" stopOpacity="0.45" />
-                  </linearGradient>
-
-                  <linearGradient id="sleeveShade" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stopColor="#000000" stopOpacity="0.25" />
-                    <stop offset="50%" stopColor="#ffffff" stopOpacity="0.08" />
-                    <stop offset="100%" stopColor="#000000" stopOpacity="0.3" />
-                  </linearGradient>
-
-                  {/* 3M Scotchlite Reflective Pattern */}
-                  <pattern id="reflectivePattern" width="10" height="10" patternUnits="userSpaceOnUse">
-                    <rect width="10" height="10" fill="#e2e8f0" />
-                    <circle cx="5" cy="5" r="1.5" fill="#94a3b8" />
-                  </pattern>
-                </defs>
-
-                {/* 1. WINDBREAKER SILHOUETTE */}
-                {selectedGearType === 'WINDBREAKER' && (
-                  <g>
-                    {/* Sleeves */}
-                    <path d="M 120 70 L 30 140 L 70 190 L 115 160 Z" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="2" />
-                    <path d="M 280 70 L 370 140 L 330 190 L 285 160 Z" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="2" />
-                    {/* Body Torso */}
-                    <path
-                      d="M 120 70 L 160 50 L 240 50 L 280 70 L 285 360 L 115 360 Z"
-                      fill={fabricHex}
-                      stroke="#475569"
-                      strokeWidth="2.5"
-                    />
-                    <path
-                      d="M 120 70 L 160 50 L 240 50 L 280 70 L 285 360 L 115 360 Z"
-                      fill="url(#fabricShading3D)"
-                    />
-                    {/* Storm Flap Center Zipper (Front) */}
-                    {activeView === 'front' ? (
-                      <>
-                        <line x1="200" y1="50" x2="200" y2="360" stroke="#0f172a" strokeWidth="4.5" />
-                        <rect x="196" y="70" width="8" height="14" rx="2" fill="#94a3b8" />
-                      </>
-                    ) : (
-                      /* Back Seam */
-                      <line x1="200" y1="50" x2="200" y2="360" stroke="#000000" strokeWidth="1.5" opacity="0.3" strokeDasharray="3 3" />
-                    )}
-                    {/* 3M Reflective Safety Bands */}
-                    <path d="M 115 165 L 285 165 L 285 180 L 115 180 Z" fill="url(#reflectivePattern)" opacity="0.9" />
-                    <path d="M 115 325 L 285 325 L 285 338 L 115 338 Z" fill="url(#reflectivePattern)" opacity="0.9" />
-                    {/* Sleeve Reflective Accents */}
-                    <path d="M 45 155 L 75 180" stroke="#f8fafc" strokeWidth="6" strokeDasharray="4 2" />
-                    <path d="M 355 155 L 325 180" stroke="#f8fafc" strokeWidth="6" strokeDasharray="4 2" />
-                  </g>
-                )}
-
-                {/* 2. HOODIE SILHOUETTE */}
-                {selectedGearType === 'HOODIE' && (
-                  <g>
-                    {/* Hood Silhouette */}
-                    <path d="M 145 60 C 145 15, 255 15, 255 60 Z" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="2.5" />
-                    {activeView === 'front' && (
-                      <path d="M 175 60 C 175 40, 225 40, 225 60 Z" fill="#000000" fillOpacity="0.4" />
-                    )}
-                    {/* Sleeves */}
-                    <path d="M 115 80 L 30 155 L 65 195 L 110 165 Z" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="2" />
-                    <path d="M 285 80 L 370 155 L 335 195 L 290 165 Z" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="2" />
-                    {/* Body */}
-                    <path
-                      d="M 115 80 L 150 60 L 250 60 L 285 80 L 290 365 L 110 365 Z"
-                      fill={fabricHex}
-                      stroke="#475569"
-                      strokeWidth="2.5"
-                    />
-                    <path
-                      d="M 115 80 L 150 60 L 250 60 L 285 80 L 290 365 L 110 365 Z"
-                      fill="url(#fabricShading3D)"
-                    />
-                    {/* Front Kangaroo Pocket */}
-                    {activeView === 'front' && (
-                      <path d="M 140 265 L 260 265 L 245 340 L 155 340 Z" fill="#000000" fillOpacity="0.18" stroke="#475569" strokeWidth="1.5" />
-                    )}
-                    {/* Ribbed Bottom Hem */}
-                    <rect x="110" y="350" width="180" height="15" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="1.5" />
-                  </g>
-                )}
-
-                {/* 3. COMMERCIAL 40L DELIVERY BAG */}
-                {selectedGearType === 'DELIVERY_BAG' && (
-                  <g>
-                    {/* Rigid Thermal Box Body */}
-                    <rect x="90" y="80" width="220" height="260" rx="14" fill={fabricHex} stroke="#475569" strokeWidth="3" />
-                    <rect x="90" y="80" width="220" height="260" rx="14" fill="url(#fabricShading3D)" />
-                    {/* Flap Closure Edge */}
-                    <path d="M 90 135 L 310 135" stroke="#0f172a" strokeWidth="4" />
-                    <rect x="110" y="150" width="180" height="145" rx="8" fill="#ffffff" fillOpacity="0.05" stroke="#cbd5e1" strokeWidth="1.5" strokeDasharray="5 3" />
-                    {/* Top Carry Handle */}
-                    <path d="M 160 80 C 160 45, 240 45, 240 80" fill="none" stroke="#0f172a" strokeWidth="9" />
-                    {/* High-Vis Reflective Strips */}
-                    <rect x="90" y="305" width="220" height="16" fill="url(#reflectivePattern)" />
-                    <rect x="90" y="90" width="220" height="10" fill="url(#reflectivePattern)" opacity="0.6" />
-                  </g>
-                )}
-
-                {/* 4. TECHNICAL FLEET POLO */}
-                {selectedGearType === 'FLEET_POLO' && (
-                  <g>
-                    {/* Sleeves */}
-                    <path d="M 125 70 L 40 130 L 70 170 L 115 145 Z" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="2" />
-                    <path d="M 275 70 L 360 130 L 330 170 L 285 145 Z" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="2" />
-                    {/* Body */}
-                    <path
-                      d="M 125 70 L 160 55 L 240 55 L 275 70 L 285 360 L 115 360 Z"
-                      fill={fabricHex}
-                      stroke="#475569"
-                      strokeWidth="2.5"
-                    />
-                    <path
-                      d="M 125 70 L 160 55 L 240 55 L 275 70 L 285 360 L 115 360 Z"
-                      fill="url(#fabricShading3D)"
-                    />
-                    {/* Ribbed Collar */}
-                    <path d="M 160 55 L 180 115 L 200 130 L 220 115 L 240 55 Z" fill="#0f172a" stroke="#475569" strokeWidth="1.5" />
-                    {activeView === 'front' && (
-                      <g>
-                        <line x1="200" y1="130" x2="200" y2="185" stroke="#475569" strokeWidth="2" />
-                        <circle cx="200" cy="145" r="2.5" fill="#f8fafc" />
-                        <circle cx="200" cy="165" r="2.5" fill="#f8fafc" />
-                      </g>
-                    )}
-                  </g>
-                )}
-
-                {/* 5. COURIER CAP */}
-                {selectedGearType === 'COURIER_CAP' && (
-                  <g>
-                    {/* Structured Crown */}
-                    <path d="M 120 220 C 120 105, 280 105, 280 220 Z" fill={fabricHex} stroke="#475569" strokeWidth="2.5" />
-                    <path d="M 120 220 C 120 105, 280 105, 280 220 Z" fill="url(#fabricShading3D)" />
-                    {/* Eyelets */}
-                    <circle cx="160" cy="160" r="3" fill="#0f172a" />
-                    <circle cx="240" cy="160" r="3" fill="#0f172a" />
-                    {/* Curved Visor */}
-                    <path d="M 105 218 C 105 255, 295 255, 295 218 Z" fill="#0f172a" stroke="#cbd5e1" strokeWidth="2" />
-                    <path d="M 120 234 C 140 246, 260 246, 280 234" fill="none" stroke="url(#reflectivePattern)" strokeWidth="4.5" />
-                  </g>
-                )}
-              </svg>
-
-              {/* OVERLAY: Interactive Placement Hotspots & Live Rendered Typography */}
-              
-              {/* FRONT VIEW PLACEMENTS */}
-              {activeView === 'front' && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                  {/* Front Chest Zone */}
-                  {(selectedGearType === 'WINDBREAKER' || selectedGearType === 'HOODIE' || selectedGearType === 'FLEET_POLO') && zoneConfigs['FRONT_CHEST']?.active && (
-                    <div 
-                      onClick={() => {
-                        setActiveZone('FRONT_CHEST');
-                        setActiveStep('design');
-                      }}
-                      className={`pointer-events-auto absolute transition-all duration-200 cursor-pointer ${
-                        selectedGearType === 'HOODIE' 
-                          ? 'top-[36%] w-52 text-center py-2' 
-                          : 'top-[28%] left-[32%] w-36 text-left p-2'
-                      } ${
-                        activeZone === 'FRONT_CHEST' 
-                          ? 'ring-2 ring-blue-400 bg-blue-500/20 rounded-xl shadow-lg' 
-                          : 'hover:ring-1 hover:ring-amber-300 rounded-lg'
-                      }`}
-                    >
-                      {aiArt('FRONT_CHEST') ? (
-                        <img src={aiArt('FRONT_CHEST')!} alt="Front chest artwork" className="w-full h-auto max-h-28 object-contain" />
+              /* Garment photo recolored to the garment color; the drawn garment is the fallback */
+              <GarmentMockup
+                gearType={selectedGearType}
+                view={activeView === 'back' ? 'back' : 'front'}
+                color={GARMENT_HEX[selectedColor] || fabricHex}
+                overlays={mockupOverlays}
+                fallback={
+                <div className="relative w-full max-w-sm sm:max-w-md h-full flex flex-col items-center justify-center">
+                  <svg 
+                    viewBox="0 0 400 400" 
+                    className="w-full h-full drop-shadow-2xl transition-all duration-300"
+                  >
+                  <defs>
+                    {/* Real Fabric 3D Texture & Shadow Gradients */}
+                    <linearGradient id="fabricShading3D" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#ffffff" stopOpacity="0.2" />
+                      <stop offset="35%" stopColor="#ffffff" stopOpacity="0.05" />
+                      <stop offset="70%" stopColor="#000000" stopOpacity="0.1" />
+                      <stop offset="100%" stopColor="#000000" stopOpacity="0.45" />
+                    </linearGradient>
+  
+                    <linearGradient id="sleeveShade" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stopColor="#000000" stopOpacity="0.25" />
+                      <stop offset="50%" stopColor="#ffffff" stopOpacity="0.08" />
+                      <stop offset="100%" stopColor="#000000" stopOpacity="0.3" />
+                    </linearGradient>
+  
+                    {/* 3M Scotchlite Reflective Pattern */}
+                    <pattern id="reflectivePattern" width="10" height="10" patternUnits="userSpaceOnUse">
+                      <rect width="10" height="10" fill="#e2e8f0" />
+                      <circle cx="5" cy="5" r="1.5" fill="#94a3b8" />
+                    </pattern>
+                  </defs>
+  
+                  {/* 1. WINDBREAKER SILHOUETTE */}
+                  {selectedGearType === 'WINDBREAKER' && (
+                    <g>
+                      {/* Sleeves */}
+                      <path d="M 120 70 L 30 140 L 70 190 L 115 160 Z" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="2" />
+                      <path d="M 280 70 L 370 140 L 330 190 L 285 160 Z" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="2" />
+                      {/* Body Torso */}
+                      <path
+                        d="M 120 70 L 160 50 L 240 50 L 280 70 L 285 360 L 115 360 Z"
+                        fill={fabricHex}
+                        stroke="#475569"
+                        strokeWidth="2.5"
+                      />
+                      <path
+                        d="M 120 70 L 160 50 L 240 50 L 280 70 L 285 360 L 115 360 Z"
+                        fill="url(#fabricShading3D)"
+                      />
+                      {/* Storm Flap Center Zipper (Front) */}
+                      {activeView === 'front' ? (
+                        <>
+                          <line x1="200" y1="50" x2="200" y2="360" stroke="#0f172a" strokeWidth="4.5" />
+                          <rect x="196" y="70" width="8" height="14" rx="2" fill="#94a3b8" />
+                        </>
                       ) : (
-                      <div className="flex flex-col items-center justify-center text-center">
-                        <span 
-                          style={{ color: zoneConfigs['FRONT_CHEST'].textColor }}
-                          className={`font-black uppercase tracking-tight block ${
-                            fontFamilyMode === 'CONDENSED' ? 'tracking-wider font-extrabold' : 
-                            fontFamilyMode === 'MINIMAL' ? 'tracking-widest font-bold text-xs' : 'font-black'
-                          } ${
-                            zoneConfigs['FRONT_CHEST'].fontSize === 'xl' ? 'text-sm font-black' : 
-                            zoneConfigs['FRONT_CHEST'].fontSize === 'lg' ? 'text-xs font-black' : 
-                            'text-[11px] font-bold'
-                          } ${
-                            zoneConfigs['FRONT_CHEST'].badgeStyle === 'HIGH_VIS_BOX' 
-                              ? 'bg-amber-400 text-slate-950 px-2 py-0.5 rounded shadow' :
-                            zoneConfigs['FRONT_CHEST'].badgeStyle === 'REFLECTIVE_SHIELD'
-                              ? 'border-2 border-slate-200 px-2 py-0.5 rounded bg-slate-900/70 shadow' : ''
-                          }`}
-                        >
-                          {zoneConfigs['FRONT_CHEST'].sponsorMessage || brandName}
-                        </span>
-                        {zoneConfigs['FRONT_CHEST'].subMessage && (
+                        /* Back Seam */
+                        <line x1="200" y1="50" x2="200" y2="360" stroke="#000000" strokeWidth="1.5" opacity="0.3" strokeDasharray="3 3" />
+                      )}
+                      {/* 3M Reflective Safety Bands */}
+                      <path d="M 115 165 L 285 165 L 285 180 L 115 180 Z" fill="url(#reflectivePattern)" opacity="0.9" />
+                      <path d="M 115 325 L 285 325 L 285 338 L 115 338 Z" fill="url(#reflectivePattern)" opacity="0.9" />
+                      {/* Sleeve Reflective Accents */}
+                      <path d="M 45 155 L 75 180" stroke="#f8fafc" strokeWidth="6" strokeDasharray="4 2" />
+                      <path d="M 355 155 L 325 180" stroke="#f8fafc" strokeWidth="6" strokeDasharray="4 2" />
+                    </g>
+                  )}
+  
+                  {/* 2. HOODIE SILHOUETTE */}
+                  {selectedGearType === 'HOODIE' && (
+                    <g>
+                      {/* Hood Silhouette */}
+                      <path d="M 145 60 C 145 15, 255 15, 255 60 Z" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="2.5" />
+                      {activeView === 'front' && (
+                        <path d="M 175 60 C 175 40, 225 40, 225 60 Z" fill="#000000" fillOpacity="0.4" />
+                      )}
+                      {/* Sleeves */}
+                      <path d="M 115 80 L 30 155 L 65 195 L 110 165 Z" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="2" />
+                      <path d="M 285 80 L 370 155 L 335 195 L 290 165 Z" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="2" />
+                      {/* Body */}
+                      <path
+                        d="M 115 80 L 150 60 L 250 60 L 285 80 L 290 365 L 110 365 Z"
+                        fill={fabricHex}
+                        stroke="#475569"
+                        strokeWidth="2.5"
+                      />
+                      <path
+                        d="M 115 80 L 150 60 L 250 60 L 285 80 L 290 365 L 110 365 Z"
+                        fill="url(#fabricShading3D)"
+                      />
+                      {/* Front Kangaroo Pocket */}
+                      {activeView === 'front' && (
+                        <path d="M 140 265 L 260 265 L 245 340 L 155 340 Z" fill="#000000" fillOpacity="0.18" stroke="#475569" strokeWidth="1.5" />
+                      )}
+                      {/* Ribbed Bottom Hem */}
+                      <rect x="110" y="350" width="180" height="15" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="1.5" />
+                    </g>
+                  )}
+  
+                  {/* 3. COMMERCIAL 40L DELIVERY BAG */}
+                  {selectedGearType === 'DELIVERY_BAG' && (
+                    <g>
+                      {/* Rigid Thermal Box Body */}
+                      <rect x="90" y="80" width="220" height="260" rx="14" fill={fabricHex} stroke="#475569" strokeWidth="3" />
+                      <rect x="90" y="80" width="220" height="260" rx="14" fill="url(#fabricShading3D)" />
+                      {/* Flap Closure Edge */}
+                      <path d="M 90 135 L 310 135" stroke="#0f172a" strokeWidth="4" />
+                      <rect x="110" y="150" width="180" height="145" rx="8" fill="#ffffff" fillOpacity="0.05" stroke="#cbd5e1" strokeWidth="1.5" strokeDasharray="5 3" />
+                      {/* Top Carry Handle */}
+                      <path d="M 160 80 C 160 45, 240 45, 240 80" fill="none" stroke="#0f172a" strokeWidth="9" />
+                      {/* High-Vis Reflective Strips */}
+                      <rect x="90" y="305" width="220" height="16" fill="url(#reflectivePattern)" />
+                      <rect x="90" y="90" width="220" height="10" fill="url(#reflectivePattern)" opacity="0.6" />
+                    </g>
+                  )}
+  
+                  {/* 4. TECHNICAL FLEET POLO */}
+                  {selectedGearType === 'FLEET_POLO' && (
+                    <g>
+                      {/* Sleeves */}
+                      <path d="M 125 70 L 40 130 L 70 170 L 115 145 Z" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="2" />
+                      <path d="M 275 70 L 360 130 L 330 170 L 285 145 Z" fill={fabricSecondaryHex} stroke="#475569" strokeWidth="2" />
+                      {/* Body */}
+                      <path
+                        d="M 125 70 L 160 55 L 240 55 L 275 70 L 285 360 L 115 360 Z"
+                        fill={fabricHex}
+                        stroke="#475569"
+                        strokeWidth="2.5"
+                      />
+                      <path
+                        d="M 125 70 L 160 55 L 240 55 L 275 70 L 285 360 L 115 360 Z"
+                        fill="url(#fabricShading3D)"
+                      />
+                      {/* Ribbed Collar */}
+                      <path d="M 160 55 L 180 115 L 200 130 L 220 115 L 240 55 Z" fill="#0f172a" stroke="#475569" strokeWidth="1.5" />
+                      {activeView === 'front' && (
+                        <g>
+                          <line x1="200" y1="130" x2="200" y2="185" stroke="#475569" strokeWidth="2" />
+                          <circle cx="200" cy="145" r="2.5" fill="#f8fafc" />
+                          <circle cx="200" cy="165" r="2.5" fill="#f8fafc" />
+                        </g>
+                      )}
+                    </g>
+                  )}
+  
+                  {/* 5. COURIER CAP */}
+                  {selectedGearType === 'COURIER_CAP' && (
+                    <g>
+                      {/* Structured Crown */}
+                      <path d="M 120 220 C 120 105, 280 105, 280 220 Z" fill={fabricHex} stroke="#475569" strokeWidth="2.5" />
+                      <path d="M 120 220 C 120 105, 280 105, 280 220 Z" fill="url(#fabricShading3D)" />
+                      {/* Eyelets */}
+                      <circle cx="160" cy="160" r="3" fill="#0f172a" />
+                      <circle cx="240" cy="160" r="3" fill="#0f172a" />
+                      {/* Curved Visor */}
+                      <path d="M 105 218 C 105 255, 295 255, 295 218 Z" fill="#0f172a" stroke="#cbd5e1" strokeWidth="2" />
+                      <path d="M 120 234 C 140 246, 260 246, 280 234" fill="none" stroke="url(#reflectivePattern)" strokeWidth="4.5" />
+                    </g>
+                  )}
+                </svg>
+  
+                {/* OVERLAY: Interactive Placement Hotspots & Live Rendered Typography */}
+                
+                {/* FRONT VIEW PLACEMENTS */}
+                {activeView === 'front' && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    {/* Front Chest Zone */}
+                    {(selectedGearType === 'WINDBREAKER' || selectedGearType === 'HOODIE' || selectedGearType === 'FLEET_POLO') && zoneConfigs['FRONT_CHEST']?.active && (
+                      <div 
+                        onClick={() => {
+                          setActiveZone('FRONT_CHEST');
+                          setActiveStep('design');
+                        }}
+                        className={`pointer-events-auto absolute transition-all duration-200 cursor-pointer ${
+                          selectedGearType === 'HOODIE' 
+                            ? 'top-[36%] w-52 text-center py-2' 
+                            : 'top-[28%] left-[32%] w-36 text-left p-2'
+                        } ${
+                          activeZone === 'FRONT_CHEST' 
+                            ? 'ring-2 ring-blue-400 bg-blue-500/20 rounded-xl shadow-lg' 
+                            : 'hover:ring-1 hover:ring-amber-300 rounded-lg'
+                        }`}
+                      >
+                        {aiArt('FRONT_CHEST') ? (
+                          <img src={aiArt('FRONT_CHEST')!} alt="Front chest artwork" className="w-full h-auto max-h-28 object-contain" />
+                        ) : (
+                        <div className="flex flex-col items-center justify-center text-center">
                           <span 
                             style={{ color: zoneConfigs['FRONT_CHEST'].textColor }}
-                            className="text-[8.5px] font-medium opacity-90 block mt-0.5"
+                            className={`font-black uppercase tracking-tight block ${
+                              fontFamilyMode === 'CONDENSED' ? 'tracking-wider font-extrabold' : 
+                              fontFamilyMode === 'MINIMAL' ? 'tracking-widest font-bold text-xs' : 'font-black'
+                            } ${
+                              zoneConfigs['FRONT_CHEST'].fontSize === 'xl' ? 'text-sm font-black' : 
+                              zoneConfigs['FRONT_CHEST'].fontSize === 'lg' ? 'text-xs font-black' : 
+                              'text-[11px] font-bold'
+                            } ${
+                              zoneConfigs['FRONT_CHEST'].badgeStyle === 'HIGH_VIS_BOX' 
+                                ? 'bg-amber-400 text-slate-950 px-2 py-0.5 rounded shadow' :
+                              zoneConfigs['FRONT_CHEST'].badgeStyle === 'REFLECTIVE_SHIELD'
+                                ? 'border-2 border-slate-200 px-2 py-0.5 rounded bg-slate-900/70 shadow' : ''
+                            }`}
                           >
-                            {zoneConfigs['FRONT_CHEST'].subMessage}
+                            {zoneConfigs['FRONT_CHEST'].sponsorMessage || brandName}
                           </span>
+                          {zoneConfigs['FRONT_CHEST'].subMessage && (
+                            <span 
+                              style={{ color: zoneConfigs['FRONT_CHEST'].textColor }}
+                              className="text-[8.5px] font-medium opacity-90 block mt-0.5"
+                            >
+                              {zoneConfigs['FRONT_CHEST'].subMessage}
+                            </span>
+                          )}
+                        </div>
                         )}
                       </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Delivery Bag Front Flap */}
-                  {selectedGearType === 'DELIVERY_BAG' && zoneConfigs['FRONT_FLAP']?.active && (
-                    <div 
-                      onClick={() => {
-                        setActiveZone('FRONT_FLAP');
-                        setActiveStep('design');
-                      }}
-                      className={`pointer-events-auto absolute top-[36%] w-48 p-3 text-center transition-all cursor-pointer ${
-                        activeZone === 'FRONT_FLAP'
-                          ? 'ring-2 ring-blue-400 bg-blue-500/20 rounded-xl'
-                          : 'hover:ring-1 hover:ring-amber-300 rounded-lg'
-                      }`}
-                    >
-                      {aiArt('FRONT_FLAP') ? (
-                        <img src={aiArt('FRONT_FLAP')!} alt="Bag flap artwork" className="w-full h-auto max-h-32 object-contain" />
-                      ) : (
-                      <span 
-                        style={{ color: zoneConfigs['FRONT_FLAP'].textColor }}
-                        className="font-black text-xs uppercase tracking-wider block bg-black/40 px-3 py-1.5 rounded border border-white/20 shadow"
+                    )}
+  
+                    {/* Delivery Bag Front Flap */}
+                    {selectedGearType === 'DELIVERY_BAG' && zoneConfigs['FRONT_FLAP']?.active && (
+                      <div 
+                        onClick={() => {
+                          setActiveZone('FRONT_FLAP');
+                          setActiveStep('design');
+                        }}
+                        className={`pointer-events-auto absolute top-[36%] w-48 p-3 text-center transition-all cursor-pointer ${
+                          activeZone === 'FRONT_FLAP'
+                            ? 'ring-2 ring-blue-400 bg-blue-500/20 rounded-xl'
+                            : 'hover:ring-1 hover:ring-amber-300 rounded-lg'
+                        }`}
                       >
-                        {zoneConfigs['FRONT_FLAP'].sponsorMessage || brandName}
-                      </span>
-                      )}
-                      {!aiArt('FRONT_FLAP') && zoneConfigs['FRONT_FLAP'].subMessage && (
+                        {aiArt('FRONT_FLAP') ? (
+                          <img src={aiArt('FRONT_FLAP')!} alt="Bag flap artwork" className="w-full h-auto max-h-32 object-contain" />
+                        ) : (
                         <span 
                           style={{ color: zoneConfigs['FRONT_FLAP'].textColor }}
-                          className="text-[9px] font-bold block mt-1"
+                          className="font-black text-xs uppercase tracking-wider block bg-black/40 px-3 py-1.5 rounded border border-white/20 shadow"
                         >
-                          {zoneConfigs['FRONT_FLAP'].subMessage}
+                          {zoneConfigs['FRONT_FLAP'].sponsorMessage || brandName}
                         </span>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Crown Zone (Cap) */}
-                  {selectedGearType === 'COURIER_CAP' && zoneConfigs['CROWN']?.active && (
-                    <div 
-                      onClick={() => {
-                        setActiveZone('CROWN');
-                        setActiveStep('design');
-                      }}
-                      className={`pointer-events-auto absolute top-[40%] w-32 p-1.5 text-center transition-all cursor-pointer ${
-                        activeZone === 'CROWN'
-                          ? 'ring-2 ring-blue-400 bg-blue-500/20 rounded-lg'
-                          : 'hover:ring-1 hover:ring-amber-300 rounded'
-                      }`}
-                    >
-                      {aiArt('CROWN') ? (
-                        <img src={aiArt('CROWN')!} alt="Cap artwork" className="w-full h-auto max-h-16 object-contain" />
-                      ) : (
-                      <span 
-                        style={{ color: zoneConfigs['CROWN'].textColor }}
-                        className="font-black text-[11px] uppercase tracking-wide block bg-black/50 px-2 py-0.5 rounded border border-white/20"
-                      >
-                        {zoneConfigs['CROWN'].sponsorMessage || brandName}
-                      </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* BACK VIEW PLACEMENTS */}
-              {activeView === 'back' && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                  {zoneConfigs['BACK_FULL']?.active && (
-                    <div 
-                      onClick={() => {
-                        setActiveZone('BACK_FULL');
-                        setActiveStep('design');
-                      }}
-                      className={`pointer-events-auto absolute top-[28%] w-56 p-3 text-center transition-all cursor-pointer ${
-                        activeZone === 'BACK_FULL'
-                          ? 'ring-2 ring-blue-400 bg-blue-500/20 rounded-xl shadow-lg'
-                          : 'hover:ring-1 hover:ring-amber-300 rounded-lg'
-                      }`}
-                    >
-                      {aiArt('BACK_FULL') ? (
-                        <img src={aiArt('BACK_FULL')!} alt="Back artwork" className="w-full h-auto max-h-64 object-contain" />
-                      ) : (
-                      <div className="flex flex-col items-center justify-center">
-                        <span 
-                          style={{ color: zoneConfigs['BACK_FULL'].textColor }}
-                          className={`font-black uppercase tracking-tight block ${
-                            zoneConfigs['BACK_FULL'].fontSize === 'xl' ? 'text-sm font-black' : 'text-xs font-bold'
-                          } ${
-                            zoneConfigs['BACK_FULL'].badgeStyle === 'HIGH_VIS_BOX' 
-                              ? 'bg-amber-400 text-slate-950 px-3 py-1 rounded shadow-md font-black' :
-                            zoneConfigs['BACK_FULL'].badgeStyle === 'REFLECTIVE_SHIELD'
-                              ? 'border-2 border-slate-200 px-3 py-1 rounded bg-slate-900/80 shadow-md' : ''
-                          }`}
-                        >
-                          {zoneConfigs['BACK_FULL'].sponsorMessage || 'COURIER IMPACT BILLBOARD'}
-                        </span>
-                        {zoneConfigs['BACK_FULL'].subMessage && (
+                        )}
+                        {!aiArt('FRONT_FLAP') && zoneConfigs['FRONT_FLAP'].subMessage && (
                           <span 
-                            style={{ color: zoneConfigs['BACK_FULL'].textColor }}
-                            className="text-[9.5px] font-bold opacity-90 block mt-1 tracking-wide"
+                            style={{ color: zoneConfigs['FRONT_FLAP'].textColor }}
+                            className="text-[9px] font-bold block mt-1"
                           >
-                            {zoneConfigs['BACK_FULL'].subMessage}
+                            {zoneConfigs['FRONT_FLAP'].subMessage}
                           </span>
                         )}
                       </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+                    )}
+  
+                    {/* Crown Zone (Cap) */}
+                    {selectedGearType === 'COURIER_CAP' && zoneConfigs['CROWN']?.active && (
+                      <div 
+                        onClick={() => {
+                          setActiveZone('CROWN');
+                          setActiveStep('design');
+                        }}
+                        className={`pointer-events-auto absolute top-[40%] w-32 p-1.5 text-center transition-all cursor-pointer ${
+                          activeZone === 'CROWN'
+                            ? 'ring-2 ring-blue-400 bg-blue-500/20 rounded-lg'
+                            : 'hover:ring-1 hover:ring-amber-300 rounded'
+                        }`}
+                      >
+                        {aiArt('CROWN') ? (
+                          <img src={aiArt('CROWN')!} alt="Cap artwork" className="w-full h-auto max-h-16 object-contain" />
+                        ) : (
+                        <span 
+                          style={{ color: zoneConfigs['CROWN'].textColor }}
+                          className="font-black text-[11px] uppercase tracking-wide block bg-black/50 px-2 py-0.5 rounded border border-white/20"
+                        >
+                          {zoneConfigs['CROWN'].sponsorMessage || brandName}
+                        </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+  
+                {/* BACK VIEW PLACEMENTS */}
+                {activeView === 'back' && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    {zoneConfigs['BACK_FULL']?.active && (
+                      <div 
+                        onClick={() => {
+                          setActiveZone('BACK_FULL');
+                          setActiveStep('design');
+                        }}
+                        className={`pointer-events-auto absolute top-[28%] w-56 p-3 text-center transition-all cursor-pointer ${
+                          activeZone === 'BACK_FULL'
+                            ? 'ring-2 ring-blue-400 bg-blue-500/20 rounded-xl shadow-lg'
+                            : 'hover:ring-1 hover:ring-amber-300 rounded-lg'
+                        }`}
+                      >
+                        {aiArt('BACK_FULL') ? (
+                          <img src={aiArt('BACK_FULL')!} alt="Back artwork" className="w-full h-auto max-h-64 object-contain" />
+                        ) : (
+                        <div className="flex flex-col items-center justify-center">
+                          <span 
+                            style={{ color: zoneConfigs['BACK_FULL'].textColor }}
+                            className={`font-black uppercase tracking-tight block ${
+                              zoneConfigs['BACK_FULL'].fontSize === 'xl' ? 'text-sm font-black' : 'text-xs font-bold'
+                            } ${
+                              zoneConfigs['BACK_FULL'].badgeStyle === 'HIGH_VIS_BOX' 
+                                ? 'bg-amber-400 text-slate-950 px-3 py-1 rounded shadow-md font-black' :
+                              zoneConfigs['BACK_FULL'].badgeStyle === 'REFLECTIVE_SHIELD'
+                                ? 'border-2 border-slate-200 px-3 py-1 rounded bg-slate-900/80 shadow-md' : ''
+                            }`}
+                          >
+                            {zoneConfigs['BACK_FULL'].sponsorMessage || 'COURIER IMPACT BILLBOARD'}
+                          </span>
+                          {zoneConfigs['BACK_FULL'].subMessage && (
+                            <span 
+                              style={{ color: zoneConfigs['BACK_FULL'].textColor }}
+                              className="text-[9.5px] font-bold opacity-90 block mt-1 tracking-wide"
+                            >
+                              {zoneConfigs['BACK_FULL'].subMessage}
+                            </span>
+                          )}
+                        </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+                }
+              />
           )}
 
           {/* Bottom Status Pill */}

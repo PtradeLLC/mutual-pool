@@ -582,8 +582,12 @@ test('11. Twice-a-month refresh: runs on schedule, once per period, and campaign
   const fresh = d.campaigns.find((c: any) => /pop-up/.test(c.trendTitle) && c.status === 'DRAFT');
   assert.ok(fresh, 'a new draft with image and copy');
   assert.ok(fresh.imageUrl && fresh.content.headline && fresh.content.description && fresh.content.ctaLabel);
-  const expectedEnd = Math.min(next.getTime(), new Date(chef.suggestedExpiresAt).getTime());
-  assert.equal(new Date(fresh.endAt).getTime(), expectedEnd, 'ends at the next refresh (or when the trend stops being timely)');
+  // Every campaign runs at least a day (campaignWindow), which matters the day before a refresh.
+  const expectedEnd = Math.max(
+    new Date(fresh.startAt).getTime() + 86_400_000,
+    Math.min(next.getTime(), new Date(chef.suggestedExpiresAt).getTime()),
+  );
+  assert.equal(new Date(fresh.endAt).getTime(), expectedEnd, 'ends at the next refresh (or when the trend stops being timely), after at least a day');
 
   assert.equal((await put(admin, '/api/admin/hero/settings', { discoveryEnabled: false, discoveryCadence: 'INTERVAL' })).status, 200);
   assert.equal((await dashboard()).nextRefreshAt, null);

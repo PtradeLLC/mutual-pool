@@ -13,3 +13,6 @@ coverage/
 # Generated ad video intermediates
 assets/ad/.cache/
 scripts/.tmp/
+
+# Source photos for public/gear-mockups (scripts/make-gear-mockups.ts)
+.gear-mockup-cache/
