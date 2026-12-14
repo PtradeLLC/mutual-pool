@@ -314,6 +314,21 @@ test("the sleeve QR is MutualPool's: sponsors can't change it, admins can, and s
   assert.notEqual(url.hostname, 'my-own-site.example', "a sponsor's own address is replaced");
   assert.equal(url.searchParams.get('ref'), 'sleeve_qr');
   assert.equal(url.searchParams.get('utm_content'), mine.body.design.id, 'tagged with the design');
+
+  // The sleeve always says "Advertise with us" with the QR code on, whatever a sponsor sends.
+  const rewritten = await api('/api/fourthwall/designs', sponsor, { sponsorBrand: 'SleeveBrand', gearType: 'HOODIE', baseColor: 'BLACK', quantity: 5, zones: {
+    FRONT_CHEST: { zone: 'FRONT_CHEST', label: 'Front', sponsorMessage: 'SLEEVE TEST', fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: true },
+    LEFT_SLEEVE: { zone: 'LEFT_SLEEVE', label: 'Sleeve', sponsorMessage: 'BUY SLEEVEBRAND', subMessage: 'shop now', fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: false, qrCodeEnabled: false },
+  } });
+  assert.equal(rewritten.status, 201, JSON.stringify(rewritten.body));
+  const s2 = rewritten.body.design.zones.LEFT_SLEEVE;
+  assert.deepEqual([s2.sponsorMessage, s2.subMessage, s2.active, s2.qrCodeEnabled], ['ADVERTISE WITH US', 'SCAN SLEEVE TO VISIT SITE', true, true]);
+  // Leaving the sleeve out entirely still prints it.
+  const noSleeve = await api('/api/fourthwall/designs', sponsor, { sponsorBrand: 'SleeveBrand', gearType: 'HOODIE', baseColor: 'BLACK', quantity: 5, zones: {
+    FRONT_CHEST: { zone: 'FRONT_CHEST', label: 'Front', sponsorMessage: 'SLEEVE TEST', fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: true },
+  } });
+  assert.equal(noSleeve.body.design.zones.LEFT_SLEEVE?.sponsorMessage, 'ADVERTISE WITH US');
+  assert.equal(noSleeve.body.design.zones.LEFT_SLEEVE?.qrCodeEnabled, true);
   const byAdmin = await api('/api/fourthwall/designs', admin, { sponsorBrand: 'SleeveBrand', gearType: 'HOODIE', baseColor: 'BLACK', quantity: 5, zones: sleeve('https://partners.example/sleeve') });
   assert.equal(byAdmin.body.design.zones.LEFT_SLEEVE.qrCodeUrl, 'https://partners.example/sleeve', 'admins can point it elsewhere');
 

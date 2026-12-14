@@ -13738,13 +13738,33 @@ function sleeveQrUrlFor(designId?: string): string {
   if (designId) q.set('utm_content', designId);
   return `${appUrl()}/?${q.toString()}`;
 }
-/** Sets the sleeve QR to MutualPool's address, unless an admin chose a valid one. */
+const SLEEVE_HEADLINE = 'ADVERTISE WITH US';
+const SLEEVE_TAGLINE = 'SCAN SLEEVE TO VISIT SITE';
+/**
+ * Every apparel design prints "Advertise with us" and the QR code on the left
+ * sleeve, pointing at MutualPool. Sponsors can restyle it (AI design) but not
+ * remove it or change its words or address; an admin's choices are kept.
+ */
 function lockSleeveQr(design: GearDesignOrder, adminChose: boolean): void {
   if (!APPAREL_SLEEVE_GEAR.has(design.gearType)) return;
-  const z = design.zones?.LEFT_SLEEVE;
-  if (!z || typeof z !== 'object') return;
-  if (adminChose && isPrintableQrUrl(z.qrCodeUrl)) return;
+  if (!design.zones || typeof design.zones !== 'object') design.zones = {};
+  const current = design.zones.LEFT_SLEEVE;
+  if (adminChose && current && typeof current === 'object') {
+    if (!isPrintableQrUrl(current.qrCodeUrl)) current.qrCodeUrl = sleeveQrUrlFor(design.id);
+    return;
+  }
+  const z: GearDesignZoneConfig = current && typeof current === 'object'
+    ? current
+    : { zone: 'LEFT_SLEEVE', label: 'Left Sleeve Forearm (QR Code & "ADVERTISE WITH US")', sponsorMessage: SLEEVE_HEADLINE, fontSize: 'md', textColor: '#0f172a', badgeStyle: 'HIGH_VIS_BOX', active: true };
+  z.active = true;
+  z.sponsorMessage = SLEEVE_HEADLINE;
+  z.subMessage = SLEEVE_TAGLINE;
+  z.qrCodeEnabled = true;
+  z.qrCodePosition = z.qrCodePosition || 'NEXT_TO_TEXT';
   z.qrCodeUrl = sleeveQrUrlFor(design.id);
+  // An AI layout made for other words no longer fits these.
+  if (z.artDirection?.lines) { const { lines: _l, accentLine: _a, ...rest } = z.artDirection; z.artDirection = rest as typeof z.artDirection; }
+  design.zones.LEFT_SLEEVE = z;
 }
 
 // Sleeve QR scans: one aggregate document (totals per day and per design).

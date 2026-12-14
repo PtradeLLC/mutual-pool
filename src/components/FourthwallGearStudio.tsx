@@ -280,6 +280,8 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
     });
   };
   const applyAiWording = (zone: string, headline?: string, sub?: string) => {
+    // The apparel sleeve keeps MutualPool's "Advertise with us" wording.
+    if (!isAdmin && zone === 'LEFT_SLEEVE' && ['WINDBREAKER', 'HOODIE', 'FLEET_POLO'].includes(selectedGearType)) return;
     setZoneConfigs(prev => {
       const z = prev[zone];
       if (!z) return prev;
@@ -303,6 +305,8 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
     });
   };
   // The chosen AI artwork for a zone on the mockup, if any.
+  // The apparel sleeve's words and QR code are MutualPool's (the server enforces it).
+  const sleeveLocked = !isAdmin && activeZone === 'LEFT_SLEEVE' && ['WINDBREAKER', 'HOODIE', 'FLEET_POLO'].includes(selectedGearType);
   const aiArt = (zone: string) => ((zoneConfigs[zone]?.artDirection || zoneConfigs[zone]?.illustrationId) && aiPreviews[zone]) || null;
   // Print areas on the garment photo (src/components/GarmentMockup.tsx): the
   // AI artwork when there is one, otherwise the words in the chosen style.
@@ -1299,7 +1303,8 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                   <input
                     type="text"
                     value={currentZoneConfig.sponsorMessage}
-                    onChange={(e) => updateActiveZoneField('sponsorMessage', e.target.value)}
+                    readOnly={sleeveLocked}
+                    onChange={(e) => { if (!sleeveLocked) updateActiveZoneField('sponsorMessage', e.target.value); }}
                     placeholder="e.g. GATORADE FAST-TWITCH"
                     className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 uppercase font-bold focus:outline-none focus:border-blue-600 transition-colors shadow-xs"
                   />
@@ -1313,11 +1318,18 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                   <input
                     type="text"
                     value={currentZoneConfig.subMessage || ''}
-                    onChange={(e) => updateActiveZoneField('subMessage', e.target.value)}
+                    readOnly={sleeveLocked}
+                    onChange={(e) => { if (!sleeveLocked) updateActiveZoneField('subMessage', e.target.value); }}
                     placeholder="e.g. Fueling the Courier Fleet"
                     className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-600 transition-colors shadow-xs"
                   />
                 </div>
+
+                {sleeveLocked && (
+                  <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-md p-2">
+                    Set by MutualPool: every courier sleeve carries "Advertise with us" and a QR code to MutualPool. You can restyle it with the AI designer; your brand's message goes on the chest, back and other print areas.
+                  </p>
+                )}
 
                 {currentZoneConfig.artDirection && (
                   <p className="text-[11px] text-violet-800 bg-violet-50 border border-violet-200 rounded-md p-2">
