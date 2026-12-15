@@ -162,6 +162,10 @@ export interface User {
   usageDataOptOut?: boolean;
   /** Set when the member deleted their account (personal details removed; the record stays for financial history). */
   deletedAt?: string;
+  /** App Store / Google Play reviewer account (REVIEW_ACCOUNT_EMAILS): identity treated as verified, fees never charged. */
+  reviewAccount?: boolean;
+  /** A fictional member of the reviewer's sample pods (no email, never charged). */
+  reviewSample?: boolean;
 }
 
 export function calculateAccountAgeDays(createdAt?: string, fallbackDays: number = 1): number {
@@ -199,6 +203,12 @@ export function capFormingPodSize<T extends { status?: string; sizeTier: number;
 // Gig pods use 5, 10, 20, 50 and 100; creator pools use 10 to 100 in steps of 10.
 export type DepositTier = 5 | 10 | 20 | 30 | 40 | 50 | 60 | 70 | 80 | 90 | 100;
 export type PodStatus = 'FORMING' | 'LOCKED' | 'ACTIVE' | 'PAUSED' | 'COMPLETED';
+
+/**
+ * A sample pod for app-store reviewers (see the review account in server.ts):
+ * fictional members, no deadlines enforced and no fees, so nothing real moves.
+ */
+export const isSandboxPod = (pod?: { reviewSample?: boolean } | null): boolean => Boolean(pod?.reviewSample);
 export type DelinquencyStatus = 'CLEAN' | 'GRACE_PERIOD' | 'DELINQUENT';
 export type PodType = 'TRUSTED_CIRCLE' | 'OPEN_POD';
 
@@ -414,6 +424,9 @@ export interface Pod {
   // Missing deposits the buffer could not cover, by cycle week (members who
   // voted to cover split these too).
   creatorShortfallUsdByWeek?: Record<string, number>;
+  /** Sample pod for an app-store reviewer (isSandboxPod). */
+  reviewSample?: boolean;
+  reviewerUserId?: string;
 }
 
 // ---------------------------------------------------------------------------

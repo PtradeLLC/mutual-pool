@@ -223,7 +223,10 @@ export function accrueSafetyNetFees(now: Date = new Date()): number {
   let changed = 0;
   for (const p of payments) {
     const pod = pods.get(p.podId);
-    if (!pod || !usesSafetyNet(pod) || pod.status === 'FORMING') continue;
+    if (!pod || pod.reviewSample || !usesSafetyNet(pod) || pod.status === 'FORMING') continue;
+    // App-store reviewer and sample members are never billed.
+    const payer = d.users().find(u => u?.id === p.payerUserId);
+    if (payer?.reviewAccount || payer?.reviewSample) continue;
     const id = weeklyFeeId(p.id);
     if (existing.has(id)) continue;
     // Still open and before its deadline: billed after the week, not before.
