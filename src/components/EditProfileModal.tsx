@@ -8,6 +8,7 @@ import { saveUserToFirestore } from '../lib/firestoreService';
 import { TraditionSelect } from './TraditionSelect';
 import { useTranslation } from '../i18n';
 import { isUsageDataOff, setUsageDataOff } from '../lib/telemetry';
+import { DeleteAccountSection } from './DeleteAccountSection';
 
 interface EditProfileModalProps {
   isOpen: boolean;
@@ -429,6 +430,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
             </button>
           </div>
         </form>
+        <DeleteAccountSection />
       </div>
     </div>
   );

@@ -7,6 +7,8 @@ import { useEffect, useState } from 'react';
 export interface PublicConfig {
   directPay: boolean;
   directPayFees: boolean;
+  /** "Sign in with Apple" is set up (server: APPLE_SIGNIN_ENABLED). */
+  appleSignIn?: boolean;
 }
 
 const STORAGE_KEY = 'mp_public_config';
@@ -30,7 +32,7 @@ export function loadPublicConfig(): Promise<PublicConfig | null> {
       .then(r => (r.ok ? r.json() : null))
       .then((c: Partial<PublicConfig> | null) => {
         if (!c) return config;
-        config = { directPay: Boolean(c.directPay), directPayFees: c.directPayFees !== false };
+        config = { directPay: Boolean(c.directPay), directPayFees: c.directPayFees !== false, appleSignIn: Boolean(c.appleSignIn) };
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch { /* ignore */ }
         listeners.forEach(l => l());
         return config;
@@ -54,6 +56,18 @@ export function useDirectPayMode(): boolean {
     void loadPublicConfig();
     if (config) l();
     return () => { listeners.delete(l); };
+  }, []);
+  return on;
+}
+
+/** True when "Sign in with Apple" is offered. */
+export function useAppleSignIn(): boolean {
+  const [on, setOn] = useState<boolean>(() => Boolean((config || remembered())?.appleSignIn));
+  useEffect(() => {
+    const update = () => setOn(Boolean(config?.appleSignIn));
+    listeners.add(update);
+    loadPublicConfig().then(update);
+    return () => { listeners.delete(update); };
   }, []);
   return on;
 }

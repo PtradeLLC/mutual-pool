@@ -21,7 +21,8 @@ import {
   sendEmailVerification,
   sendPasswordResetEmail
 } from 'firebase/auth';
-import { auth, googleProvider } from '../lib/firebase';
+import { auth, googleProvider, appleProvider } from '../lib/firebase';
+import { useAppleSignIn } from '../lib/directPayMode';
 import { getUserFromFirestore, saveUserToFirestore } from '../lib/firestoreService';
 import { INITIAL_USERS } from '../data/initialData';
 import { TraditionSelect } from './TraditionSelect';
@@ -94,6 +95,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // Google Loading State
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleError, setGoogleError] = useState('');
+  const appleOn = useAppleSignIn();
+  const [appleLoading, setAppleLoading] = useState(false);
+  const [appleError, setAppleError] = useState('');
 
   const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
 
@@ -343,6 +347,43 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
+  // Sign in with Apple. Apple shares the name only on the first sign-in, and
+  // may give a private relay email address; both are fine for MutualPool.
+  const handleAppleSignIn = async () => {
+    setAppleError('');
+    setAppleLoading(true);
+    try {
+      const result = await signInWithPopup(auth, appleProvider);
+      if (result.user) {
+        onClose();
+        const profile = (getAdditionalUserInfo(result)?.profile || {}) as { name?: { firstName?: string; lastName?: string } | string };
+        const appleName = typeof profile.name === 'object' ? [profile.name.firstName, profile.name.lastName].filter(Boolean).join(' ') : '';
+        if (appleName && !result.user.displayName) {
+          try { await updateProfile(result.user, { displayName: appleName }); } catch { /* the name can be set in Edit Profile */ }
+        }
+        ensureUserInFirestore(
+          result.user.uid,
+          result.user.email,
+          result.user.displayName || appleName || null,
+          authPlatform,
+          undefined,
+          result.user.photoURL,
+          undefined,
+          getAdditionalUserInfo(result)?.isNewUser === true
+        ).then(appUser => {
+          onSelectUser(appUser);
+        }).catch(console.error);
+      }
+    } catch (err: unknown) {
+      const code = err && typeof err === 'object' && 'code' in err ? String((err as { code: string }).code) : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+      console.error('Apple Sign-In Error:', err);
+      setAppleError(t('auth.appleFailed' as any));
+    } finally {
+      setAppleLoading(false);
+    }
+  };
+
   // 3. GOOGLE OAUTH SIGN IN
   const handleGoogleSignIn = async () => {
     setGoogleError('');
@@ -513,6 +554,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <option value="Other">{t('auth.platformOther')}</option>
           </select>
         </div>
+
+        {/* Sign in with Apple (when set up) */}
+        {appleOn && (
+          <div className="mb-2">
+            <button
+              type="button"
+              onClick={handleAppleSignIn}
+              disabled={appleLoading}
+              className="w-full py-2.5 px-4 rounded-xl bg-black hover:bg-gray-900 disabled:opacity-60 text-white font-bold text-xs transition-all flex items-center justify-center gap-2.5 shadow-2xs cursor-pointer"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M16.37 12.73c-.02-2.24 1.83-3.32 1.91-3.37-1.04-1.52-2.66-1.73-3.24-1.75-1.38-.14-2.69.81-3.39.81-.7 0-1.78-.79-2.92-.77-1.5.02-2.89.87-3.66 2.22-1.56 2.71-.4 6.72 1.12 8.92.74 1.08 1.63 2.29 2.79 2.24 1.12-.04 1.54-.72 2.89-.72s1.73.72 2.91.7c1.2-.02 1.96-1.1 2.7-2.18.85-1.25 1.2-2.46 1.22-2.52-.03-.01-2.34-.9-2.36-3.57zM14.15 6.16c.62-.75 1.03-1.79.92-2.83-.89.04-1.97.59-2.6 1.34-.57.66-1.07 1.72-.94 2.74.99.08 2-.5 2.62-1.25z" />
+              </svg>
+              <span>{appleLoading ? t('auth.signingInApple' as any) : t('auth.continueWithApple' as any)}</span>
+            </button>
+            {appleError && <p className="mt-1.5 text-[11px] text-red-700">{appleError}</p>}
+          </div>
+        )}
 
         {/* Global Google OAuth Button */}
         <div className="mb-4">

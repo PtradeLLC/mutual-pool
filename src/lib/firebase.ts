@@ -2,7 +2,7 @@
 // application data comes from the authenticated /api endpoints; the server
 // stores it in Postgres.
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, OAuthProvider } from 'firebase/auth';
 import firebaseConfigJson from '../../firebase-applet-config.json';
 
 const firebaseConfig = {
@@ -19,6 +19,10 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 export const auth = getAuth(app);
 
 export const googleProvider = new GoogleAuthProvider();
+// Sign in with Apple (Firebase Authentication > Sign-in method > Apple).
+export const appleProvider = new OAuthProvider('apple.com');
+appleProvider.addScope('email');
+appleProvider.addScope('name');
 googleProvider.setCustomParameters({
   prompt: 'select_account'
 });

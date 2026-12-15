@@ -3201,6 +3201,7 @@ app.use(async (req: Request, res: Response, next) => {
 
   if (uid) {
     let found = users.find(u => u && u.id === uid);
+    if (found?.deletedAt) return next();
     if (!found) {
       const userEmail = email || '';
       const displayName = (name && name !== 'Verified Member' ? name : '') || userEmail.split('@')[0] || 'Mutual Member';
@@ -9681,7 +9682,12 @@ MutualPool`,
   // Public (no sign-in): lets the landing page, Terms and copy match the payment mode.
   app.get('/api/public/config', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'public, max-age=60');
-    res.json({ directPay: directPayEnabled(), directPayFees: directPayEnabled() && directPayFeesEnabled() });
+    res.json({
+      directPay: directPayEnabled(),
+      directPayFees: directPayEnabled() && directPayFeesEnabled(),
+      // "Sign in with Apple" shows once Apple and Firebase are configured (APPLE_SIGNIN_ENABLED=true).
+      appleSignIn: process.env.APPLE_SIGNIN_ENABLED === 'true',
+    });
   });
 
   app.get('/api/payments/status', (req: Request, res: Response) => {
@@ -10712,6 +10718,112 @@ app.get('/api/admin/sleeve-scans', (req: Request, res: Response) => {
     return { designId: id, scans, sponsorBrand: d?.sponsorBrand || 'Deleted design', gearName: d?.gearName || '', status: d?.status || null };
   });
   res.json({ total: st.total, last7Days: since(7), last30Days: since(30), untagged: st.untagged, days, designs });
+});
+
+// --- Account deletion (App Store / Google Play requirement) -------------------
+// A member deletes their own account from the profile screen. It's refused
+// (with what to do) while it would leave money or other members in the lurch:
+// pods that haven't completed, money owed either way, live campaigns. Deleting
+// removes the sign-in and personal details; the member's name becomes "Deleted
+// member" in other members' history. Financial records (amounts, dates) and
+// fraud-prevention keys are kept as the Privacy Policy describes.
+const DELETED_NAME = 'Deleted member';
+
+function accountDeletionBlockers(user: User): Array<{ code: string; message: string }> {
+  const out: Array<{ code: string; message: string }> = [];
+  const money = (n: number) => `$${n.toFixed(2)}`;
+  if (user.isAdmin || isAdminRole(user.role)) out.push({ code: 'ADMIN', message: 'Administrator accounts can\'t be deleted here. Ask another administrator to remove your admin access first.' });
+  const open = pods.filter(p => p && p.status !== 'COMPLETED' && (p.members || []).some(m => m?.userId === user.id));
+  if (open.length) out.push({ code: 'POD_IN_PROGRESS', message: `You're still in ${open.map(p => `"${p.name}"`).join(', ')}. Leave pods that haven't started, and wait for running pods to finish, so the other members aren't left short.` });
+  const net = safetyNetMemberView(user);
+  const owed = net?.owedUsd || 0;
+  if (owed > 0.004) out.push({ code: 'SAFETY_NET_OWED', message: `You owe MutualPool ${money(owed)} for a missed payment. Pay it in "How you pay and get paid" first.` });
+  const fees = directPayFeeSummary(user);
+  const feesDue = Math.round(((fees.unbilledUsd || 0) + (fees.processingUsd || 0)) * 100) / 100;
+  if (feesDue > 0.004 || user.feesOverdue) out.push({ code: 'FEES_DUE', message: `You have ${money(Math.max(feesDue, user.feesOverdue?.amountUsd || 0))} in MutualPool fees still to be billed or paid. Pay them now in "How you pay and get paid", or wait for Friday's bill to clear.` });
+  if (unsettledDefaultsFor(user.id).length) out.push({ code: 'MISSED_DEPOSIT', message: 'You have a missed deposit that hasn\'t been settled yet. Settle it first.' });
+  const balance = Number(user.treasury?.balanceUsd) || 0;
+  if (balance > 0.004) out.push({ code: 'BALANCE', message: `You have ${money(balance)} in your MutualPool balance. Withdraw it first.` });
+  const reward = hostRewardMemberView(user);
+  const owedToYou = Math.round(((net?.waitingUsd || 0) + (reward ? reward.earnedUsd + reward.waitingForAccountUsd + reward.processingUsd : 0)) * 100) / 100;
+  if (owedToYou > 0.004) out.push({ code: 'OWED_TO_YOU', message: `MutualPool still owes you ${money(owedToYou)}. Set up your payout account in "How you pay and get paid" so we can pay you, then delete your account.` });
+  const live = campaigns.filter(c => c.createdByUserId === user.id && ['pending', 'recruiting', 'active', 'paused'].includes(c.status));
+  if (live.length) out.push({ code: 'LIVE_CAMPAIGNS', message: `Your campaign${live.length === 1 ? '' : 's'} ${live.map(c => `"${c.title}"`).join(', ')} ${live.length === 1 ? 'is' : 'are'} still running. End ${live.length === 1 ? 'it' : 'them'} under Campaigns first.` });
+  return out;
+}
+
+app.get('/api/account/deletion', (req: Request, res: Response) => {
+  const user = getCurrentUser(req);
+  if (!user || user.id === 'usr_guest') return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+  const blockers = accountDeletionBlockers(user);
+  res.json({ canDelete: blockers.length === 0, blockers });
+});
+
+app.post('/api/account/delete', async (req: Request, res: Response) => {
+  const user = getCurrentUser(req);
+  if (!user || user.id === 'usr_guest') return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+  if (String(req.body?.confirm || '').trim().toUpperCase() !== 'DELETE') return res.status(400).json({ error: 'CONFIRM_REQUIRED', message: 'Type DELETE to confirm.' });
+  const blockers = accountDeletionBlockers(user);
+  if (blockers.length) return res.status(409).json({ error: 'CANNOT_DELETE_YET', message: blockers[0].message, blockers });
+
+  const now = new Date().toISOString();
+  const email = user.email;
+  const first = (user.displayName || '').split(' ')[0] || 'there';
+  if (email) {
+    sendEmail({
+      to: email,
+      kind: 'account_deleted',
+      subject: 'Your MutualPool account was deleted',
+      text: `Hi ${first},\n\nYour MutualPool account has been deleted, as you asked. Your sign-in and personal details have been removed. We keep only the records the law requires (such as payment amounts and dates) and what we need to prevent fraud, as our Privacy Policy explains.\n\nIf you didn't ask for this, reply to this email or contact us from the Help Center straight away.\n\nThe MutualPool team\n${appUrl()}`,
+      onChange: requestFlush,
+    });
+  }
+
+  // The sign-in itself (Firebase). If this fails the account still can't be used: deleted accounts are signed out.
+  if (!DEMO_MODE) {
+    try { await getAuthAdmin()?.deleteUser(user.id); } catch (err) { console.warn('[account delete] sign-in not removed:', (err as Error)?.message); }
+  }
+
+  // Personal details on the account.
+  const keepId = user.id;
+  Object.assign(user, {
+    email: '',
+    emailVerified: false,
+    displayName: DELETED_NAME,
+    deletedAt: now,
+    role: 'RIDER',
+    isAdmin: false,
+    usageDataOptOut: true,
+    externalBank: { bankName: '', last4: '', routingNumber: '', accountType: 'CHECKING', status: 'NOT_LINKED' },
+    digitalCards: [],
+    payoutMethods: [],
+  } as Partial<User>);
+  for (const k of ['name', 'legalName', 'city', 'avatarUrl', 'deliveryPlatforms', 'feeBilling', 'debitMandate', 'preferredLanguage', 'browserLanguage', 'traditionId', 'currentPodId', 'premium', 'earningsDeposit'] as const) delete (user as any)[k];
+
+  // Their name in other members' history.
+  for (const pod of pods) {
+    for (const m of pod.members || []) if (m?.userId === keepId) { (m as any).displayName = DELETED_NAME; delete (m as any).avatarUrl; }
+    for (const ic of pod.invitedContacts || []) if (ic?.memberUserId === keepId) { ic.name = DELETED_NAME; ic.emailOrPhone = ''; }
+  }
+  for (const p of directPayCollection.get()) {
+    if (p.payerUserId === keepId) p.payerName = DELETED_NAME;
+    if (p.recipientUserId === keepId) p.recipientName = DELETED_NAME;
+  }
+  setChatMessages(getChatMessages().map(m => (m.senderId === keepId ? { ...m, senderName: DELETED_NAME, senderAvatar: undefined } : m)));
+  for (const t of getChatThreads()) for (const pp of t.participantProfiles || []) if ((pp as any).userId === keepId || (pp as any).id === keepId) { (pp as any).displayName = DELETED_NAME; (pp as any).name = DELETED_NAME; delete (pp as any).avatarUrl; }
+
+  // Things that are only theirs.
+  notifications = notifications.filter(n => n.userId !== keepId);
+  avatars = avatars.filter(a => a.userId !== keepId);
+  gearIllustrations = gearIllustrations.filter(a => a.ownerUserId !== keepId);
+  for (const e of campaignEnrollments) if (e.userId === keepId) { delete e.shipTo; delete e.sizes; }
+
+  addAuditLog(undefined, keepId, DELETED_NAME, 'ACCOUNT_DELETED' as any, 'Member deleted their account. Personal details removed; financial records kept.', { userId: keepId });
+  saveUsersToDisk();
+  savePodsToDisk();
+  saveNotificationsToDisk();
+  requestFlush();
+  res.json({ deleted: true });
 });
 
 // Email log for admins: what MutualPool sent (or tried to), newest first.
