@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CreditCard, Landmark, Loader2, AlertTriangle, CheckCircle2, LifeBuoy } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
+import { openExternal } from '../lib/native';
 
 // Direct Pay: the card or bank MutualPool bills its own fees to
 // (src/server/directPayFees.ts, src/server/safetyNet.ts). Members pay each
@@ -72,7 +73,7 @@ export const FeeBillingSection: React.FC<{ onChanged?: () => void }> = ({ onChan
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.message || 'Could not open the card and bank setup.');
       if (body.url) {
-        window.location.href = body.url; // Stripe Checkout; returns to /?fees=success
+        void openExternal(body.url); // Stripe Checkout; returns to /?fees=success
         return;
       }
       if (body.fees) setFees(f => ({ ...body.fees, safetyNet: body.fees.safetyNet || f?.safetyNet, hostRewards: body.fees.hostRewards ?? f?.hostRewards }));
@@ -132,7 +133,7 @@ export const FeeBillingSection: React.FC<{ onChanged?: () => void }> = ({ onChan
       const res = await fetch('/api/users/connect/onboarding-link', { method: 'POST', headers: { Accept: 'application/json' } });
       const body = await res.json().catch(() => ({}));
       if (!res.ok || !body.url) throw new Error(body.message || 'Could not open the payout account setup.');
-      window.location.href = body.url; // Stripe onboarding; returns to /?stripe_success=true
+      void openExternal(body.url); // Stripe onboarding; returns to /?stripe_success=true
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not open the payout account setup.');
       setBusy(null);

@@ -63,6 +63,9 @@ const creatorHandleFromPath = (): string | null => {
 };
 const CreateCampaignModal = lazyWithReload(() => import('./components/CreateCampaignModal').then((module) => ({ default: module.CreateCampaignModal })));
 import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { openExternal } from './lib/native';
+import { registerForPush, unregisterPush } from './lib/nativePush';
+import { nativeSignOut } from './lib/nativeAuth';
 import { SESSION_LOST_EVENT, resetSessionLostFlag } from './lib/apiClient';
 import { auth } from './lib/firebase';
 import { 
@@ -559,7 +562,7 @@ export default function App() {
       const res = await fetch('/api/payments/astra/connect', { method: 'POST', headers: { Accept: 'application/json' } });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.url) throw new Error(data.message || 'Bank payment setup is not available right now.');
-      window.location.href = data.url;
+      await openExternal(data.url);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Bank payment setup is not available right now.', { title: 'Bank payments' });
     }
@@ -1079,12 +1082,27 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // iOS and Android apps: push notifications for the signed-in member, and a
+  // refresh when they come back from the in-app browser (e.g. Stripe).
+  useEffect(() => {
+    if (!currentUser || currentUser.id === 'usr_guest') return;
+    void registerForPush();
+  }, [currentUser?.id]);
+  useEffect(() => {
+    const onRefresh = () => { void fetchAppData(); };
+    window.addEventListener('mutualpool_refresh_user', onRefresh);
+    return () => window.removeEventListener('mutualpool_refresh_user', onRefresh);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleLogout = async () => {
+    await unregisterPush();
     try {
       await signOut(auth);
     } catch (err) {
       console.error('Error signing out from Firebase:', err);
     }
+    void nativeSignOut();
     setCurrentUser(null);
     setViewMode('LANDING');
   };

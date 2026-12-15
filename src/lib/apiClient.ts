@@ -1,5 +1,6 @@
 import { noteApiResponse, noteNetworkFailure } from './telemetry';
 import { auth } from './firebase';
+import { API_ORIGIN, isNativeApp, nativePlatform } from './native';
 
 // Signed-in Firebase user id (the server derives identity from the ID token only).
 export function getActiveUserId(): string | null {
@@ -65,14 +66,26 @@ function isTransientAuthError(err: unknown): boolean {
     || /network|timeout|fetch/i.test(err instanceof Error ? err.message : '');
 }
 
-// Only our own origin's /api routes may receive the ID token.
+// Only our own server's /api routes may receive the ID token. In the iOS and
+// Android apps the screens are bundled, so the server is API_ORIGIN.
 function isOwnApiUrl(url: string): boolean {
   try {
     const parsed = new URL(url, window.location.origin);
-    return parsed.origin === window.location.origin && parsed.pathname.startsWith('/api/');
+    if (!parsed.pathname.startsWith('/api/')) return false;
+    return parsed.origin === window.location.origin || (isNativeApp() && parsed.origin === API_ORIGIN);
   } catch {
     return false;
   }
+}
+
+// In the app, "/api/..." (which resolves to the app's own bundled files) is
+// sent to the server instead.
+function toServerRequest(input: RequestInfo | URL, url: string): RequestInfo | URL {
+  if (!isNativeApp()) return input;
+  const parsed = new URL(url, window.location.origin);
+  if (parsed.origin !== window.location.origin) return input;
+  const target = `${API_ORIGIN}${parsed.pathname}${parsed.search}`;
+  return input instanceof Request ? new Request(target, input) : target;
 }
 
 // Generate auth headers including Firebase ID token if authenticated
@@ -164,6 +177,12 @@ export function installFetchInterceptor(): void {
             // storage unavailable
           }
         }
+
+        // Which app the request came from (Stripe pages then return to the app).
+        if (isNativeApp() && !currentHeaders.has('X-App-Platform')) {
+          currentHeaders.set('X-App-Platform', nativePlatform());
+        }
+        input = toServerRequest(input, url);
 
         // Inject Idempotency-Key for mutations
         const method = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();

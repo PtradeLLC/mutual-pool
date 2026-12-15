@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Clock, Copy, ExternalLink, AlertTriangle, BellRing, Loader2, Send, XCircle, ShieldAlert, LifeBuoy } from 'lucide-react';
 import type { Pod, User, PayoutMethodType } from '../types';
 import { useToast } from '../context/ToastContext';
+import { getSiteUrl } from '../utils/siteUrl';
 
 // Direct Pay pods (src/server/directPay.ts): members pay each week's recipient
 // directly. This panel is the week at a glance: what you owe and how to pay
@@ -375,7 +376,7 @@ const SeatCard: React.FC<{
   const who = seat.removedName ? `${seat.removedName}'s seat` : 'A seat';
   const btn = 'px-3 py-1.5 rounded-md font-bold disabled:opacity-50 cursor-pointer';
   const pending = busy === `seat_${seat.id}`;
-  const link = pod.inviteCode ? `${window.location.origin}/?podId=${encodeURIComponent(pod.id)}&inviteCode=${encodeURIComponent(pod.inviteCode)}` : '';
+  const link = pod.inviteCode ? `${getSiteUrl()}/?podId=${encodeURIComponent(pod.id)}&inviteCode=${encodeURIComponent(pod.inviteCode)}` : '';
   return (
     <div className="p-4 rounded-xl border-2 border-amber-300 bg-amber-50/50 space-y-2">
       <div className="font-extrabold text-sm text-[#111827]">{who} is open</div>

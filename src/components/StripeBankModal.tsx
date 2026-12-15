@@ -5,6 +5,7 @@ import { saveUserToFirestore } from '../lib/firestoreService';
 import { useLanguage } from '../i18n';
 import { CLIENT_DEMO_MODE } from '../lib/demoMode';
 import { AddFundsModal } from './AddFundsModal';
+import { openExternal } from '../lib/native';
 
 interface StripeBankModalProps {
   user: User;
@@ -73,7 +74,7 @@ export const StripeBankModal: React.FC<StripeBankModalProps> = ({ user, onClose,
         const res = await fetch('/api/users/connect/onboarding-link', { method: 'POST' });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.url) throw new Error(data.message || 'Could not open Stripe.');
-        window.location.assign(data.url);
+        void openExternal(data.url);
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : 'Could not open Stripe.');
         setLoading(false);
@@ -88,7 +89,7 @@ export const StripeBankModal: React.FC<StripeBankModalProps> = ({ user, onClose,
         const res = await fetch('/api/users/debit-mandate/checkout-session', { method: 'POST' });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.url) throw new Error(data.message || 'Could not open Stripe.');
-        window.location.assign(data.url);
+        void openExternal(data.url);
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : 'Could not open Stripe.');
         setLoading(false);

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { ChatMessage, ChatThread, ChatMessageType, User, Pod } from '../types';
 import { auth } from '../lib/firebase';
 import { pollWhileVisible, dispatchRefresh } from '../utils/visiblePoll';
+import { API_ORIGIN, isNativeApp } from '../lib/native';
 
 interface ChatContextType {
   threads: ChatThread[];
@@ -160,8 +161,10 @@ export const ChatProvider: React.FC<{
       }
 
       try {
-        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${protocol}//${window.location.host}/ws`;
+        // The iOS/Android apps talk to the server at API_ORIGIN (src/lib/native.ts).
+        const base = isNativeApp() ? new URL(API_ORIGIN) : window.location;
+        const protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsUrl = `${protocol}//${base.host}/ws`;
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
 

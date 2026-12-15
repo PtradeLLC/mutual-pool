@@ -49,7 +49,7 @@ Draft answers for **App Store Connect → App Privacy** and **Play Console → A
 | **Browsing History** | No | | |
 | **Search History** | No | | |
 | **Identifiers: User ID** | Yes | App Functionality, Analytics | MutualPool account ID. |
-| **Identifiers: Device ID** | No | | No advertising ID. **Revisit in Phase 2:** push notification tokens. |
+| **Identifiers: Device ID** | Yes | App Functionality | Push notification token for each phone the member signs in on (Firebase Cloud Messaging), used only to deliver MutualPool's own notifications. Removed on sign-out and account deletion. No advertising ID. **Judgment call:** Apple's definition targets device-level IDs; a push token is narrower, but declaring it is the cautious answer. |
 | **Purchases: Purchase History** | Yes | App Functionality | Fee payments; advertisers' gear orders. |
 | **Usage Data: Product Interaction** | Yes | Analytics, App Functionality | Screens opened and key steps reached (first-party; members can turn it off). |
 | **Usage Data: Advertising Data** | No | | |
@@ -90,7 +90,7 @@ For each type: **Collected = Yes, Shared = No, Processed ephemerally = No** unle
 | **App activity: App interactions** | Optional (can be turned off) | Analytics |
 | **App info and performance: Crash logs** | Optional (can be turned off) | Analytics, App functionality |
 | **App info and performance: Diagnostics** | Optional (can be turned off) | Analytics, App functionality |
-| **Device or other IDs** | Not collected | (revisit in Phase 2 for push tokens) |
+| **Device or other IDs** | Optional | App functionality (push notification token, only if the member allows notifications) |
 | **Health and fitness, Web browsing, Calendar, Files and docs, Audio** | Not collected | |
 
 **Identity verification** (government ID and selfie, by Stripe Identity): under Personal info and Photos, for Fraud prevention / security / compliance. Required to create or join a pod.
@@ -108,6 +108,6 @@ Play Console → App content → **Financial features**. Suggested answers:
 
 > MutualPool runs savings circles (ROSCAs) for people who save together. Members pay each week's recipient directly with their own Cash App, Venmo, PayPal or Zelle; MutualPool never holds or moves that money. MutualPool's own fees are billed by Stripe. Payments for real-world financial services are outside In-App Purchase (guideline 3.1.3(e)).
 >
-> Review account: [email] / [password]. Identity is already verified and it is never charged. It has two sample pods with fictional members: in "Sample circle: your payout week" you can confirm payments sent to you; in "Sample circle: your turn to pay" you can tap "I paid" and the recipient confirms a few seconds later. Account deletion: Edit Profile → Delete account.
+> Review account: [email] / [password]. Identity is already verified and it is never charged. It has two sample pods with fictional members: in "Sample circle: your payout week" you can confirm payments sent to you; in "Sample circle: your turn to pay" you can tap "I paid" and the recipient confirms a few seconds later. Account deletion: Edit Profile → Delete account. The app uses push notifications for payment reminders and confirmations, the camera to scan the QR codes printed on courier gear, and opens MutualPool invite links directly in the app.
 
 *The guideline reference is an assumption to confirm against Apple's current Review Guidelines when you submit.*

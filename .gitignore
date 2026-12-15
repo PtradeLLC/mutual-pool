@@ -16,3 +16,6 @@ scripts/.tmp/
 
 # Source photos for public/gear-mockups (scripts/make-gear-mockups.ts)
 .gear-mockup-cache/
+
+# iOS/Android app build (npm run build:app)
+dist-app/

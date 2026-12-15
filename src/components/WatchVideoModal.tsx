@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { useTranslation, type TranslationKey, type SupportedLanguage } from '../i18n';
+import { serverUrl } from '../lib/native';
 
 interface WatchVideoModalProps {
   isOpen: boolean;
@@ -17,7 +18,8 @@ interface WatchVideoModalProps {
  * public/videos/mutualpool-ad.{mp4,jpg,vtt,chapters.json}. Chapter start times come from that JSON
  * so the buttons stay in sync whenever the video is regenerated.
  */
-const VIDEO_BASE = '/videos/mutualpool-ad';
+// The iOS/Android apps stream the video from the website (it isn't bundled: scripts/build-app.sh).
+const VIDEO_BASE = serverUrl('/videos/mutualpool-ad');
 
 const CHAPTER_META = [
   { id: 1, icon: Users, color: 'text-[#005FB8]', bgColor: 'bg-blue-50' },

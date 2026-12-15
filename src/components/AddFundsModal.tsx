@@ -22,6 +22,7 @@ import { CLIENT_DEMO_MODE } from '../lib/demoMode';
 import { useLanguage } from '../i18n';
 import { TREASURY_PROGRAM_ENABLED } from '../lib/treasuryClaims';
 import { CustodyAccountPanel } from './CustodyAccountPanel';
+import { openExternal } from '../lib/native';
 
 interface AddFundsModalProps {
   isOpen: boolean;
@@ -299,7 +300,7 @@ export const AddFundsModal: React.FC<AddFundsModalProps> = ({
       let data: any = {};
       try { data = text ? JSON.parse(text) : {}; } catch { data = {}; }
       if (!res.ok || !data.url) throw new Error(data.message || data.error || 'Could not start checkout.');
-      window.location.assign(data.url);
+      void openExternal(data.url);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not start checkout.');
       setLoading(false);

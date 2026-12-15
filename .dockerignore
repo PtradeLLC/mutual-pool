@@ -7,3 +7,6 @@ dist
 *_data.json
 gear_designs.json
 .DS_Store
+dist-app
+ios
+android

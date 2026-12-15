@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Landmark, ShieldCheck, Link2, ArrowDownToLine, Copy, Check, RefreshCw, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import type { User } from '../types';
+import { openExternal } from '../lib/native';
 
 // The member's own bank account at Column: open it, link an external bank,
 // fund it by ACH, and show the direct-deposit details. Identity fields are
@@ -246,7 +247,7 @@ const LedgerBankLinks: React.FC<{ user: User }> = ({ user }) => {
       const res = await fetch(path, { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.url) throw new Error(data.message || 'Could not open the bank setup page.');
-      window.location.assign(data.url);
+      void openExternal(data.url);
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : 'Could not open the bank setup page.');
       setBusy(null);

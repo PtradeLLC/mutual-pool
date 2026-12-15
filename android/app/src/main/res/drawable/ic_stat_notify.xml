@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status-bar icon for push notifications: white on transparent (Android tints it).
+     Three linked circles: members saving together. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2.5a4,4 0,1 1,0 8a4,4 0,1 1,0 -8zM6.5,12a4,4 0,1 1,0 8a4,4 0,1 1,0 -8zM17.5,12a4,4 0,1 1,0 8a4,4 0,1 1,0 -8z" />
+</vector>

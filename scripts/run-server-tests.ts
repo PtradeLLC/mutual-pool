@@ -52,6 +52,12 @@ const serverEnv: NodeJS.ProcessEnv = {
   // Server tests run on the ledger: never call Astra (tests/astra.test.ts uses a fake).
   ASTRA_API_KEY: '',
   ASTRA_API_SECRET: '',
+  // Push notifications are recorded, never sent to Firebase (src/server/push.ts).
+  FIREBASE_SERVICE_ACCOUNT: '',
+  // iOS/Android app links (tests/native-app-flow.test.ts); fake ids.
+  APPLE_TEAM_ID: 'ABCDE12345',
+  ANDROID_CERT_SHA256: Array.from({ length: 32 }, () => 'AB').join(':'),
+  MIN_APP_VERSION: '1.0.0',
 };
 
 async function waitForHealth(timeoutMs = 90_000): Promise<void> {

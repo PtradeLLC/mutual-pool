@@ -56,12 +56,17 @@ export function assertProductionConfig(extraProblems: string[] = []): void {
 
 // Origins allowed to call the API cross-origin. The SPA is served by this same
 // server, so in production this is normally just APP_URL.
+export const NATIVE_APP_ORIGINS = ['capacitor://localhost', 'https://localhost'] as const;
+
 export function getAllowedOrigins(): string[] {
   const configured = (process.env.ALLOWED_ORIGINS || '')
     .split(',')
     .map(o => o.trim())
     .filter(Boolean);
-  const origins = new Set(configured);
+  // The iOS and Android apps (Capacitor) load their screens from these
+  // origins and call the API from them. Sign-in is a bearer token, not a
+  // cookie, so allowing them doesn't let another site act as a member.
+  const origins = new Set([...configured, ...NATIVE_APP_ORIGINS]);
   for (const url of [process.env.APP_URL, process.env.VITE_PROD_URL, process.env.VITE_DEV_URL]) {
     if (!url) continue;
     try {

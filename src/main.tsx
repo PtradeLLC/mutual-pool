@@ -1,6 +1,7 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import { AppUpdateGate } from './components/AppUpdateGate.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { CountryProvider } from './context/CountryContext.tsx';
 import { ToastProvider } from './context/ToastContext.tsx';
@@ -8,6 +9,7 @@ import { LanguageProvider } from './i18n';
 import { installFetchInterceptor } from './lib/apiClient.ts';
 import { installTelemetry } from './lib/telemetry.ts';
 import { installChunkReloadHandler } from './lib/lazyWithReload.ts';
+import { initNativeApp } from './lib/native.ts';
 import './index.css';
 
 // Initialize global authenticated API interceptor
@@ -16,6 +18,8 @@ installFetchInterceptor();
 installTelemetry();
 // After a deploy, a page still running the old version reloads once instead of crashing.
 installChunkReloadHandler();
+// iOS and Android apps only: links that open the app, status bar, back button.
+void initNativeApp();
 
 if (typeof window !== 'undefined') {
   // Suppress unhandled errors from crypto/wallet browser extensions
@@ -128,6 +132,7 @@ createRoot(document.getElementById('root')!).render(
         <LanguageProvider>
           <ToastProvider>
             <App />
+            <AppUpdateGate />
           </ToastProvider>
         </LanguageProvider>
       </CountryProvider>
