@@ -540,13 +540,16 @@ export function directPayTick(now: Date = new Date()): { weeksClosed: number; re
   let weeksClosed = 0;
   let reminders = 0;
   let escalated = 0;
+  // Sample pods for app-store reviewers never close, remind or escalate.
+  const sandbox = new Set(need().pods().filter(pp => pp?.reviewSample).map(pp => pp.id));
   for (const pod of need().pods()) {
-    if (pod && isDirectPod(pod) && pod.status === 'ACTIVE' && pod.directWeek && closeWeek(pod, now)) weeksClosed += 1;
+    if (pod && !pod.reviewSample && isDirectPod(pod) && pod.status === 'ACTIVE' && pod.directWeek && closeWeek(pod, now)) weeksClosed += 1;
   }
   const t = now.getTime();
   let lateAfterClose = 0;
   // Payments due after their week closed (a newcomer's catch-up payments): missed at their own deadline.
   for (const p of payments) {
+    if (sandbox.has(p.podId)) continue;
     if (p.status !== 'DUE' || p.late || t < new Date(p.dueAt).getTime()) continue;
     const pod = podById(p.podId);
     if (!pod || pod.status !== 'ACTIVE' || pod.directWeek?.cycleWeek === p.cycleWeek) continue;
@@ -561,6 +564,7 @@ export function directPayTick(now: Date = new Date()): { weeksClosed: number; re
     lateAfterClose += 1;
   }
   for (const p of payments) {
+    if (sandbox.has(p.podId)) continue;
     const pod = podById(p.podId);
     const due = new Date(p.dueAt).getTime();
     if (p.status === 'DUE' && !p.late && t < due) {

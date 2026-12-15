@@ -191,12 +191,16 @@ export function feesRestricted(user?: User | null): boolean {
 /** A payment was confirmed: the payer owes 5% of it and the recipient 10%. Idempotent. */
 export function accrueFees(p: DirectPayment, now: Date = new Date()): DirectPayFee[] {
   if (!directPayFeesEnabled()) return [];
+  if (deps?.pods().some(pod => pod?.id === p.podId && pod.reviewSample)) return [];
   const { paymentFeeUsd, payoutFeeUsd } = feesForPayment(p.amountUsd);
   const nowIso = now.toISOString();
   const made: DirectPayFee[] = [];
   const add = (kind: DirectPayFee['kind'], userId: string, userName: string, rate: number, amountUsd: number) => {
     const id = `fee_${p.id}_${kind}`;
     if (amountUsd <= 0 || fees.some(f => f.id === id)) return;
+    // App-store reviewer and sample members are never billed.
+    const who = need().users().find(u => u?.id === userId);
+    if (who?.reviewAccount || who?.reviewSample) return;
     const fee: DirectPayFee = {
       id, userId, userName, podId: p.podId, podName: p.podName, cycleWeek: p.cycleWeek, paymentId: p.id,
       kind, rate, baseUsd: p.amountUsd, amountUsd, status: 'UNBILLED', createdAt: nowIso, updatedAt: nowIso,

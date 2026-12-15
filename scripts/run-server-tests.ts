@@ -33,6 +33,8 @@ const serverEnv: NodeJS.ProcessEnv = {
   GROQ_API_KEY: '',
   OPENAI_API_KEY: '',
   RUNWAY_API_KEY: '',
+  // The app-store reviewer account used by tests/app-review-account.test.ts.
+  REVIEW_ACCOUNT_EMAILS: 'app.reviewer@example.test',
   // Gear Studio illustrations: an offline stand-in picture, never a paid call.
   GEAR_ILLUSTRATIONS: 'stub',
   FOURTHWALL_API_USERNAME: '',

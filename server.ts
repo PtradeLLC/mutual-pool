@@ -2647,6 +2647,12 @@ const AVATAR_PATH = /^\/api\/avatars\/(av_[a-z0-9_]+)$/;
 // Charges a member's fee payment method (Direct Pay fees and the safety net).
 // Demo/tests: pm_demo_decline* simulates a declined card; bank payments stay processing.
 async function chargeFeePaymentMethod({ user, billing, amountUsd, chargeId, description, metadata }: { user: User; billing: NonNullable<User['feeBilling']>; amountUsd: number; chargeId: string; description: string; metadata: Record<string, string> }): Promise<{ id: string; status: string }> {
+  // App-store reviewer and sample members: never charged (and never accrue fees).
+  if (user.reviewAccount || user.reviewSample) {
+    const err: any = new Error('This account is never charged.');
+    err.type = 'StripeCardError';
+    throw err;
+  }
   if (DEMO_MODE) {
     if (String(billing.paymentMethodId || '').startsWith('pm_demo_decline')) {
       const err: any = new Error('Your card was declined.');
@@ -3249,6 +3255,10 @@ app.use(async (req: Request, res: Response, next) => {
     if (preferredLanguage && found.preferredLanguage !== preferredLanguage) {
       found.preferredLanguage = preferredLanguage;
       requestFlush();
+    }
+
+    if (!found.reviewAccount && found.emailVerified && isReviewEmail(found.email)) {
+      try { prepareReviewAccount(found); } catch (err) { console.error('[review account]', err); }
     }
 
     (req as any).authenticatedUser = found;
@@ -4094,7 +4104,11 @@ app.get(['/api/health', '/health'], (req, res) => {
     }
     const isAdmin = checkIsAdmin(req);
     // Creator-pool pods are joined through the creator's link, not browsed.
-    const visible = (p: Pod) => !p.creatorPoolId || isAdmin || p.creatorId === user.id || isPodMember(p, user);
+    const visible = (p: Pod) => {
+      // A reviewer's sample pods are theirs (and admins') only.
+      if (p.reviewSample) return isAdmin || p.reviewerUserId === user.id;
+      return !p.creatorPoolId || isAdmin || p.creatorId === user.id || isPodMember(p, user);
+    };
     res.json(pods.filter(p => !isDemoPodServer(p) && visible(p)).map(p => toPodView(p, user, isAdmin)));
   });
 
@@ -9861,7 +9875,13 @@ MutualPool`,
   };
   // Logged only: opening a payment app is never proof of payment.
   app.post('/api/direct-pay/payments/:id/opened', directPayAction((id, me, b) => logAppOpened(id, me, b.method)));
-  app.post('/api/direct-pay/payments/:id/sent', directPayAction((id, me, b) => markDirectPaymentSent(id, me, { method: b.method, note: b.note })));
+  app.post('/api/direct-pay/payments/:id/sent', directPayAction((id, me, b) => {
+    const p = markDirectPaymentSent(id, me, { method: b.method, note: b.note });
+    // A reviewer paying a fictional member: that member "confirms" it shortly after.
+    const rec = users.find(u => u?.id === p.recipientUserId);
+    if (rec?.reviewSample) setTimeout(() => { try { confirmDirectPayment(p.id, rec); requestFlush(); } catch { /* already handled */ } }, 3000).unref?.();
+    return p;
+  }));
   app.post('/api/direct-pay/payments/:id/received', directPayAction((id, me) => confirmDirectPayment(id, me)));
   app.post('/api/direct-pay/payments/:id/not-received', directPayAction((id, me, b) => reportDirectPaymentNotReceived(id, me, { note: b.note })));
   app.post('/api/direct-pay/payments/:id/nudge', directPayAction((id, me) => nudgeDirectPayment(id, me)));
@@ -10718,6 +10738,199 @@ app.get('/api/admin/sleeve-scans', (req: Request, res: Response) => {
     return { designId: id, scans, sponsorBrand: d?.sponsorBrand || 'Deleted design', gearName: d?.gearName || '', status: d?.status || null };
   });
   res.json({ total: st.total, last7Days: since(7), last30Days: since(30), untagged: st.untagged, days, designs });
+});
+
+// --- App Store / Google Play reviewer account ---------------------------------
+// Reviewers must sign in and use the real app without a real identity check or
+// real money. Accounts whose (verified) email is listed in REVIEW_ACCOUNT_EMAILS
+// become review accounts on sign-in:
+//   - identity treated as verified; Terms accepted; payout and fee methods on
+//     file (fees never accrue or charge for them: see directPayFees/safetyNet);
+//   - approved as an advertiser (Gear Studio);
+//   - two sample Direct Pay pods with fictional members (no email, never
+//     charged): one where the reviewer is this week's recipient (payments to
+//     confirm), one where the reviewer pays (the recipient confirms a few
+//     seconds after "I paid"). Sample pods never close, remind or escalate.
+// An admin can reset the sample pods (Admin Ops > App review account), and they
+// reset themselves on sign-in once their week is past due.
+const REVIEW_SAMPLES = [
+  { key: 'ana', name: 'Ana Sample', zelle: 'ana.sample@example.test' },
+  { key: 'ben', name: 'Ben Sample', zelle: 'ben.sample@example.test' },
+  { key: 'cara', name: 'Cara Sample', zelle: 'cara.sample@example.test' },
+];
+const reviewEmails = () => (process.env.REVIEW_ACCOUNT_EMAILS || '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean);
+const isReviewEmail = (email?: string) => Boolean(email && reviewEmails().includes(email.trim().toLowerCase()));
+
+function reviewSampleMember(key: string, name: string, zelle: string): User {
+  const id = `usr_review_sample_${key}`;
+  let u = users.find(x => x?.id === id);
+  if (!u) {
+    u = createUserRecord(id, '', name, undefined);
+    users.push(u);
+  }
+  const now = new Date().toISOString();
+  Object.assign(u, {
+    email: '',
+    displayName: name,
+    reviewSample: true,
+    kycStatus: 'VERIFIED',
+    kycVerifiedAt: u.kycVerifiedAt || now,
+    termsAcceptedVersion: TERMS_VERSION,
+    termsAcceptedAt: u.termsAcceptedAt || now,
+    accountAgeDays: 400,
+    completedPodsCount: 2,
+    payoutMethods: [{ type: 'ZELLE', handle: zelle, accountName: name, confirmedAt: now }],
+    feeBilling: { kind: 'CARD', status: 'ACTIVE', brand: 'visa', last4: '4242', paymentMethodId: 'pm_review_never_charged', addedAt: now },
+  } as Partial<User>);
+  return u;
+}
+
+function reviewPod(reviewer: User, name: string, order: User[], creator: User): Pod {
+  const id = `pod_review_${crypto.randomBytes(5).toString('hex')}`;
+  const now = new Date().toISOString();
+  const pod: Pod = {
+    id,
+    name,
+    description: 'Sample pod for app review: the other members are fictional and no real money moves.',
+    category: 'Sample',
+    podType: 'TRUSTED_CIRCLE',
+    activationPolicy: 'FLEXIBLE_EARLY',
+    inviteWindowDays: 7,
+    autoOpenOnExpire: false,
+    inviteCode: crypto.randomBytes(3).toString('hex').toUpperCase(),
+    invitedContacts: [],
+    sizeTier: order.length as Pod['sizeTier'],
+    depositTier: 25 as Pod['depositTier'],
+    status: 'ACTIVE',
+    currentCycleWeek: 1,
+    totalCycles: order.length,
+    agreementVersion: DIRECT_PAY_AGREEMENT_VERSION,
+    holdingFinAccountId: `fa_review_${id}`,
+    createdBy: creator.id,
+    creatorName: creator.displayName,
+    createdAt: now,
+    cycleStartDate: now,
+    weeklyPoolTarget: order.length * 25,
+    currentWeeklyCollected: 0,
+    paymentRail: 'DIRECT',
+    directPayFeeModel: 'SAFETY_NET',
+    welcomeMatchGranted: false,
+    welcomeMatchAmountUsd: 0,
+    contingencyBufferUsd: 0,
+    contingencyBufferInitialUsd: 0,
+    feeBufferContributedUsd: 0,
+    feeBufferRefundedUsd: 0,
+    stewardshipMode: 'CREATOR_MANAGED',
+    managedBy: 'CREATOR',
+    creatorLastInRotation: true,
+    systemEscrowActive: false,
+    systemEscrowDrawnUsd: 0,
+    reviewSample: true,
+    reviewerUserId: reviewer.id,
+    members: order.map((u, idx) => ({
+      id: `mem_${id}_${idx}`,
+      podId: id,
+      userId: u.id,
+      displayName: u.displayName,
+      email: u.email,
+      platform: u.platform,
+      rotationIndex: idx,
+      hasReceivedPayout: false,
+      delinquencyStatus: 'CLEAN',
+      joinedAt: now,
+    })) as any,
+  } as Pod;
+  pods.unshift(pod);
+  openDirectPayWeek(pod);
+  return pod;
+}
+
+/** (Re)creates the reviewer's two sample pods with fresh week-1 payments. */
+function seedReviewPods(reviewer: User): Pod[] {
+  const old = new Set(pods.filter(p => p?.reviewSample && p.reviewerUserId === reviewer.id).map(p => p.id));
+  if (old.size) {
+    pods = pods.filter(p => !old.has(p.id));
+    directPayCollection.set(directPayCollection.get().filter(p => !old.has(p.podId)));
+  }
+  const [ana, ben, cara] = REVIEW_SAMPLES.map(m => reviewSampleMember(m.key, m.name, m.zelle));
+  // 1. The reviewer receives this week: the others have tapped "I paid"; the reviewer confirms.
+  const receiving = reviewPod(reviewer, 'Sample circle: your payout week', [reviewer, ben, cara, ana], ana);
+  for (const p of directPayCollection.get().filter(x => x.podId === receiving.id && x.status === 'DUE')) {
+    const payer = users.find(u => u.id === p.payerUserId)!;
+    markDirectPaymentSent(p.id, payer, { method: 'ZELLE', note: 'Sample payment' });
+  }
+  // 2. The reviewer pays this week: two others already paid and were confirmed.
+  const paying = reviewPod(reviewer, 'Sample circle: your turn to pay', [ben, reviewer, cara, ana], ana);
+  for (const p of directPayCollection.get().filter(x => x.podId === paying.id && x.status === 'DUE' && x.payerUserId !== reviewer.id)) {
+    const payer = users.find(u => u.id === p.payerUserId)!;
+    markDirectPaymentSent(p.id, payer, { method: 'ZELLE', note: 'Sample payment' });
+    confirmDirectPayment(p.id, ben);
+  }
+  savePodsToDisk();
+  saveUsersToDisk();
+  requestFlush();
+  return [receiving, paying];
+}
+
+function prepareReviewAccount(user: User): void {
+  const now = new Date().toISOString();
+  Object.assign(user, {
+    reviewAccount: true,
+    kycStatus: 'VERIFIED',
+    kycVerifiedAt: user.kycVerifiedAt || now,
+    termsAcceptedVersion: TERMS_VERSION,
+    termsAcceptedAt: user.termsAcceptedAt || now,
+    accountAgeDays: Math.max(user.accountAgeDays || 0, 400),
+    completedPodsCount: Math.max(user.completedPodsCount || 0, 2),
+    payoutMethods: user.payoutMethods?.length ? user.payoutMethods : [{ type: 'ZELLE', handle: user.email, accountName: user.displayName, confirmedAt: now }],
+    feeBilling: { kind: 'CARD', status: 'ACTIVE', brand: 'visa', last4: '4242', paymentMethodId: 'pm_review_never_charged', addedAt: now },
+  } as Partial<User>);
+  delete user.feesOverdue;
+  delete user.accountRestriction;
+  // Anything billed before review mode is waived.
+  for (const f of directPayFeeCollection.get()) if (f.userId === user.id && f.status === 'UNBILLED') { f.status = 'WAIVED'; (f as any).waivedReason = 'App review account'; f.updatedAt = now; }
+  // Approved advertiser, so Gear Studio can be tried end to end.
+  if (!advertiserInquiries.some(i => i.userId === user.id && i.status === 'APPROVED')) {
+    advertiserInquiries.unshift({ id: `inq_review_${crypto.randomBytes(3).toString('hex')}`, userId: user.id, brandName: 'App Review Brand', contactName: user.displayName, contactEmail: user.email, status: 'APPROVED', submittedAt: now, reviewedAt: now, reviewNote: 'App review account' });
+    saveAdvertiserInquiries(advertiserInquiries);
+  }
+  const mine = pods.filter(p => p?.reviewSample && p.reviewerUserId === user.id);
+  const stale = mine.some(p => p.directWeek?.dueAt && new Date(p.directWeek.dueAt).getTime() < Date.now());
+  if (mine.length < 2 || stale) seedReviewPods(user);
+  addAuditLog(undefined, user.id, user.displayName, 'STATUS_CHANGE' as any, 'Prepared the app review account (identity treated as verified, never charged, sample pods).', { userId: user.id });
+  saveUsersToDisk();
+  requestFlush();
+}
+
+app.get('/api/admin/review-accounts', (req: Request, res: Response) => {
+  if (!getCurrentUser(req) || !checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  res.json({
+    accounts: reviewEmails().map(email => {
+      const u = users.find(x => x?.email && x.email.trim().toLowerCase() === email);
+      const samplePods = u ? pods.filter(p => p?.reviewSample && p.reviewerUserId === u.id) : [];
+      return {
+        email,
+        signedUp: Boolean(u),
+        emailVerified: Boolean(u?.emailVerified),
+        ready: Boolean(u?.reviewAccount),
+        samplePods: samplePods.map(p => ({ id: p.id, name: p.name, dueAt: p.directWeek?.dueAt || null })),
+      };
+    }),
+  });
+});
+
+app.post('/api/admin/review-accounts/reset', (req: Request, res: Response) => {
+  const admin = getCurrentUser(req);
+  if (!admin || !checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  let reset = 0;
+  for (const email of reviewEmails()) {
+    const u = users.find(x => x?.email && x.email.trim().toLowerCase() === email);
+    if (!u?.reviewAccount) continue;
+    seedReviewPods(u);
+    reset += 1;
+  }
+  addAuditLog(undefined, admin.id, admin.displayName, 'STATUS_CHANGE' as any, `Reset ${reset} app review account(s).`, {});
+  res.json({ reset });
 });
 
 // --- Account deletion (App Store / Google Play requirement) -------------------

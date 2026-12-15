@@ -21,6 +21,7 @@ import { SavingsRangeAdminPanel } from './SavingsRangeAdminPanel';
 import { HeroCampaignAdminPanel } from './HeroCampaignAdminPanel';
 import { AppHealthPanel } from './AppHealthPanel';
 import { EmailLogPanel } from './EmailLogPanel';
+import { ReviewAccountPanel } from './ReviewAccountPanel';
 import { ReviewQueuePanel } from './ReviewQueuePanel';
 import { CampaignReviewPanel } from './CampaignReviewPanel';
 import { ShiftPayoutsPanel } from './ShiftPayoutsPanel';
@@ -658,6 +659,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
       {/* Operations review queue: ambiguous Stripe outcomes, account holds, contact form */}
       <AppHealthPanel />
       <EmailLogPanel />
+      <ReviewAccountPanel />
       <ReviewQueuePanel currentUser={currentUser} onChanged={onRefreshData} />
 
       {/* Deposit defaults & ACH collections */}
