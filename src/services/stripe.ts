@@ -391,14 +391,16 @@ export async function createDepositPaymentIntent(
   }
 }
 
-function getServerBaseUrl(): string {
-  return (process.env.APP_URL || getSiteUrl()).replace(/\/+$/, '');
+function getServerBaseUrl(returnBase?: string): string {
+  return (returnBase || process.env.APP_URL || getSiteUrl()).replace(/\/+$/, '');
 }
 
 // Create Connect Onboarding Link. Redirect URLs always point at our own APP_URL.
-export async function createConnectOnboardingLink(accountId: string): Promise<string> {
+// returnBase: where Stripe sends the member back (the iOS/Android apps use the
+// site's /app-return page, which reopens the app). Defaults to APP_URL.
+export async function createConnectOnboardingLink(accountId: string, returnBase?: string): Promise<string> {
   const stripe = getStripe();
-  const baseUrl = getServerBaseUrl();
+  const baseUrl = getServerBaseUrl(returnBase);
   try {
     const link = await stripe.accountLinks.create({
       account: accountId,
@@ -422,9 +424,10 @@ export async function createDepositCheckoutSession(params: {
   email?: string;
   depositAmountUsd: number;
   platformFeeUsd: number;
+  returnBase?: string;
 }): Promise<{ id: string; url: string }> {
   const stripe = getStripe();
-  const baseUrl = getServerBaseUrl();
+  const baseUrl = getServerBaseUrl(params.returnBase);
   const session = await stripe.checkout.sessions.create({
     mode: 'payment',
     customer_email: params.email || undefined,
@@ -480,9 +483,10 @@ export async function getOrCreateCustomer(user: { id: string; email?: string; di
 export async function createDebitMandateCheckoutSession(params: {
   userId: string;
   customerId: string;
+  returnBase?: string;
 }): Promise<{ id: string; url: string }> {
   const stripe = getStripe();
-  const baseUrl = getServerBaseUrl();
+  const baseUrl = getServerBaseUrl(params.returnBase);
   const session = await stripe.checkout.sessions.create({
     mode: 'setup',
     customer: params.customerId,
@@ -525,9 +529,10 @@ export async function retrieveSetupIntentForSession(sessionId: string, kind: 'de
 export async function createFeeBillingCheckoutSession(params: {
   userId: string;
   customerId: string;
+  returnBase?: string;
 }): Promise<{ id: string; url: string }> {
   const stripe = getStripe();
-  const baseUrl = getServerBaseUrl();
+  const baseUrl = getServerBaseUrl(params.returnBase);
   const session = await stripe.checkout.sessions.create({
     mode: 'setup',
     currency: 'usd',

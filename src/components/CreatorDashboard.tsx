@@ -8,6 +8,7 @@ import { LanguageSelector } from './LanguageSelector';
 import { useTranslation, type TranslationKey } from '../i18n';
 import { useChat } from '../context/ChatContext';
 import type { User, CreatorProfile, CreatorPool } from '../types';
+import { openExternal } from '../lib/native';
 
 // The creator's side of Creator Pools (CREATOR_POOLS_SPEC.md sections 2, 3, 9
 // and 11): profile and approval checklist, the permanent link, opening and
@@ -253,7 +254,7 @@ const Checklist: React.FC<{ k: K; me: CreatorMe; busy: boolean; card: string; in
   const connect = async (platform: string) => {
     const res = await fetch(`/api/creator/connect/${platform}/start`);
     const data = await res.json().catch(() => ({}));
-    if (res.ok && data.url) window.location.href = data.url;
+    if (res.ok && data.url) void openExternal(data.url);
     else setError(data.message || k('creatorHub.connectFailed'));
   };
   const Step: React.FC<{ ok: boolean; title: string; desc: string; children?: React.ReactNode }> = ({ ok, title, desc, children }) => (

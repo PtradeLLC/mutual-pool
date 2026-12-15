@@ -9,6 +9,7 @@ import { useToast } from '../context/ToastContext';
 import { getSleeveQrUrl } from '../utils/siteUrl';
 import { CLIENT_DEMO_MODE } from '../lib/demoMode';
 import promoSleeveImg from '../assets/images/promo_hoodie_sleeve_1786902506042.jpg';
+import { inAppPathFor, isNativeApp, openExternal } from '../lib/native';
 
 interface SleeveQRScannerModalProps {
   isOpen: boolean;
@@ -294,7 +295,11 @@ export const SleeveQRScannerModal: React.FC<SleeveQRScannerModalProps> = ({
       onClose();
       // Navigate to target URL
       if (scannedResult.url.startsWith('http')) {
-        window.location.href = scannedResult.url;
+        // In the app, MutualPool links open in the app; other sites in the in-app browser.
+        const inApp = isNativeApp() ? inAppPathFor(scannedResult.url) : null;
+        if (inApp) window.location.href = inApp;
+        else if (isNativeApp()) void openExternal(scannedResult.url);
+        else window.location.href = scannedResult.url;
       } else {
         window.location.href = `${window.location.origin}${scannedResult.url}`;
       }

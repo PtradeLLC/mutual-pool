@@ -199,6 +199,12 @@ export function getSiteUrl(): string {
     return explicitSiteUrl.replace(/\/+$/, '');
   }
 
+  // 3a. iOS/Android app (Capacitor): the page's own origin is the app
+  // (capacitor://localhost), so links people share point at the website.
+  if (typeof window !== 'undefined' && (window as any).Capacitor?.isNativePlatform?.()) {
+    return (readEnvVar('VITE_API_ORIGIN') || 'https://themutualpool.com').replace(/\/+$/, '');
+  }
+
   // 3. Browser environment: dynamically use window.location.origin!
   // This automatically switches between https://mutual-pool.vercel.app, http://localhost:3000,
   // and the final production domain once launched and mapped.

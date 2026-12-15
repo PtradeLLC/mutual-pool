@@ -8,6 +8,7 @@
 // privileged access to set custom claims).
 import { initializeApp, cert, getApps, App } from 'firebase-admin/app';
 import { getAuth, Auth } from 'firebase-admin/auth';
+import { getMessaging, Messaging } from 'firebase-admin/messaging';
 
 function loadOptionalLocalConfig(): { projectId?: string } {
   try {
@@ -42,4 +43,21 @@ export function initializeFirebase(): void {
 export function getAuthAdmin(): Auth | null {
   if (!auth) initializeFirebase();
   return auth || null;
+}
+
+/**
+ * Firebase Cloud Messaging, for push notifications to the iOS and Android apps.
+ * Sending needs FIREBASE_SERVICE_ACCOUNT (a project id alone is not enough);
+ * without it there is no messaging and pushes are skipped.
+ */
+export function getMessagingAdmin(): Messaging | null {
+  if (!process.env.FIREBASE_SERVICE_ACCOUNT) return null;
+  if (!app) initializeFirebase();
+  if (!app) return null;
+  try {
+    return getMessaging(app);
+  } catch (err) {
+    console.error('[Firebase Admin] messaging unavailable:', err instanceof Error ? err.message : err);
+    return null;
+  }
 }

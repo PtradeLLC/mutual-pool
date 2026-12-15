@@ -9,6 +9,10 @@ export interface PublicConfig {
   directPayFees: boolean;
   /** "Sign in with Apple" is set up (server: APPLE_SIGNIN_ENABLED). */
   appleSignIn?: boolean;
+  /** iOS/Android apps below this version must update (server: MIN_APP_VERSION). */
+  minAppVersion?: string | null;
+  appStoreUrl?: string | null;
+  playStoreUrl?: string | null;
 }
 
 const STORAGE_KEY = 'mp_public_config';
@@ -32,7 +36,7 @@ export function loadPublicConfig(): Promise<PublicConfig | null> {
       .then(r => (r.ok ? r.json() : null))
       .then((c: Partial<PublicConfig> | null) => {
         if (!c) return config;
-        config = { directPay: Boolean(c.directPay), directPayFees: c.directPayFees !== false, appleSignIn: Boolean(c.appleSignIn) };
+        config = { directPay: Boolean(c.directPay), directPayFees: c.directPayFees !== false, appleSignIn: Boolean(c.appleSignIn), minAppVersion: c.minAppVersion || null, appStoreUrl: c.appStoreUrl || null, playStoreUrl: c.playStoreUrl || null };
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch { /* ignore */ }
         listeners.forEach(l => l());
         return config;

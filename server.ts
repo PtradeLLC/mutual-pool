@@ -31,7 +31,9 @@ import {
 import { 
   INITIAL_USERS, INITIAL_PODS, INITIAL_PERKS, INITIAL_AUDIT_LOGS 
 } from './src/data/initialData';
-import { getAuthAdmin } from './src/config/firebase';
+import { getAuthAdmin, getMessagingAdmin } from './src/config/firebase';
+import { addPushToken, removePushToken, sendPush, isValidPushToken } from './src/server/push';
+import { appleAppSiteAssociation, androidAssetLinks, appReturnPage } from './src/server/appLinks';
 import { IS_PRODUCTION, DEMO_MODE, DATA_DIR, assertProductionConfig, getAllowedOrigins, parseMoneyAmount, EARLY_SLOT_TENURE_DAYS, DEBIT_MANDATE_REQUIRED } from './src/server/runtime';
 import { planRotation, findEarlySlotViolation, trustTier, trustLabel, potCapUsd, POT_CAP_LADDER_USD, earlySlotsNeedSeasoned, creatorTrustRank, creatorTrustLabel } from './src/server/rotation';
 import { createStorageAdapter, storageConfigProblems } from './src/server/storage';
@@ -590,7 +592,24 @@ function createNotification(notif: Omit<AppNotification, 'id' | 'createdAt' | 'i
   const metaEmail = (newNotif.metadata as Record<string, unknown> | undefined)?.email;
   const wanted = opts.email ?? (typeof metaEmail === 'boolean' ? metaEmail : undefined);
   if (wanted !== false) scheduleNotificationEmail(newNotif, wanted === true ? 'force' : 'auto');
+  queueNotificationPush(newNotif);
   return newNotif;
+}
+
+// Every notification also goes to the member's phones (iOS/Android app), once:
+// the same title to the same member is not pushed again within 2 minutes.
+const PUSH_REPEAT_MS = 2 * 60 * 1000;
+const notificationPushSentAt = new Map<string, number>();
+function queueNotificationPush(n: AppNotification): void {
+  const user = notificationRecipient(n);
+  if (!user?.pushTokens?.length || user.deletedAt || user.reviewSample) return;
+  const key = `${user.id}|${n.title}`;
+  if (Date.now() - (notificationPushSentAt.get(key) || 0) < PUSH_REPEAT_MS) return;
+  notificationPushSentAt.set(key, Date.now());
+  const before = user.pushTokens.length;
+  void sendPush(user, { title: n.title, body: n.message, url: n.actionUrl, notificationId: n.id }, getMessagingAdmin())
+    .then(r => { if (r.removedTokens || (user.pushTokens?.length || 0) !== before) requestFlush(); })
+    .catch(err => console.warn('[push]', err));
 }
 
 // Pure lookup. This must never create pods or add the caller as a member:
@@ -916,6 +935,20 @@ function hardshipCapProblem(pod: Pod): string | null {
 // --- EMAIL ---
 function appUrl(): string {
   return (process.env.APP_URL || 'https://themutualpool.com').replace(/\/+$/, '');
+}
+
+// --- iOS / Android apps ---
+/** The request came from the iOS or Android app (src/lib/apiClient.ts sets this). */
+function fromNativeApp(req: Request): boolean {
+  const p = String(req.headers['x-app-platform'] || '').toLowerCase();
+  return p === 'ios' || p === 'android';
+}
+/**
+ * Where Stripe's hosted pages send the member back. From the app that's the
+ * /app-return page, which reopens the app; otherwise the default (APP_URL).
+ */
+function stripeReturnBase(req: Request): string | undefined {
+  return fromNativeApp(req) ? `${appUrl()}/app-return` : undefined;
 }
 
 function sendPodInvitationEmail(pod: Pod, contact: InvitedContact): void {
@@ -3045,7 +3078,7 @@ app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, PATCH');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Idempotency-Key, X-App-Language');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Idempotency-Key, X-App-Language, X-App-Platform');
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
@@ -3116,6 +3149,27 @@ app.get(['/manifest.json', '/site.webmanifest'], (req: Request, res: Response) =
   res.setHeader('Content-Type', 'application/manifest+json');
   res.setHeader('Cache-Control', 'public, max-age=300');
   res.json(manifest);
+});
+
+// iOS/Android apps: links that open the app (src/server/appLinks.ts). Apple
+// and Google fetch these files; each is served once its env var is set.
+app.get(['/.well-known/apple-app-site-association', '/apple-app-site-association'], (_req: Request, res: Response) => {
+  const body = appleAppSiteAssociation();
+  if (!body) return res.status(404).json({ error: 'NOT_CONFIGURED' });
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.json(body);
+});
+app.get('/.well-known/assetlinks.json', (_req: Request, res: Response) => {
+  const body = androidAssetLinks();
+  if (!body) return res.status(404).json({ error: 'NOT_CONFIGURED' });
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.json(body);
+});
+// Stripe sends members who started in the app here; it reopens the app.
+app.get(['/app-return', '/app-return/'], (req: Request, res: Response) => {
+  const q = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('html').send(appReturnPage(q, appUrl()));
 });
 
 // Country configuration endpoints
@@ -3347,6 +3401,28 @@ app.get(['/api/health', '/health'], (req, res) => {
     }
     user.accountAgeDays = calculateAccountAgeDays(user.createdAt, user.accountAgeDays);
     res.json(withPremium(user));
+  });
+
+  // iOS/Android app: this phone gets push notifications for the signed-in
+  // member (src/server/push.ts). DELETE on sign-out.
+  app.post('/api/users/push-tokens', (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const { token, platform } = (req.body || {}) as { token?: unknown; platform?: unknown };
+    if (!isValidPushToken(token) || (platform !== 'ios' && platform !== 'android')) {
+      return res.status(400).json({ error: 'INVALID_TOKEN', message: 'A push token and platform (ios or android) are required.' });
+    }
+    addPushToken(user, token, platform, users);
+    saveUsersToDisk();
+    res.json({ success: true, phones: user.pushTokens?.length || 0 });
+  });
+  app.delete('/api/users/push-tokens', (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const { token } = (req.body || {}) as { token?: unknown };
+    if (typeof token !== 'string') return res.status(400).json({ error: 'INVALID_TOKEN', message: 'Which phone? A push token is required.' });
+    if (removePushToken(user, token)) saveUsersToDisk();
+    res.json({ success: true, phones: user.pushTokens?.length || 0 });
   });
 
   // Members may only edit plain profile fields on their own record. Balances,
@@ -3815,6 +3891,7 @@ app.get(['/api/health', '/health'], (req, res) => {
         email: user.email,
         depositAmountUsd: depositAmount,
         platformFeeUsd: platformFee,
+        returnBase: stripeReturnBase(req),
       });
       res.json({ success: true, url: session.url, sessionId: session.id, depositAmount, platformFee, totalCharged: depositAmount + platformFee });
     } catch (err: any) {
@@ -3923,7 +4000,7 @@ app.get(['/api/health', '/health'], (req, res) => {
         saveUsersToDisk();
       }
 
-      const onboardingUrl = await createConnectOnboardingLink(accountId);
+      const onboardingUrl = await createConnectOnboardingLink(accountId, stripeReturnBase(req));
       return res.json({ success: true, url: onboardingUrl, accountId });
     } catch (err: any) {
       console.error('[/api/users/connect/onboarding-link] error:', err);
@@ -3970,7 +4047,7 @@ app.get(['/api/health', '/health'], (req, res) => {
         user.stripeCustomerId = customerId;
         saveUsersToDisk();
       }
-      const session = await createDebitMandateCheckoutSession({ userId: user.id, customerId });
+      const session = await createDebitMandateCheckoutSession({ userId: user.id, customerId, returnBase: stripeReturnBase(req) });
       res.json({ success: true, url: session.url, sessionId: session.id });
     } catch (err: any) {
       console.error('[/api/users/debit-mandate/checkout-session] error:', err?.message);
@@ -9701,6 +9778,10 @@ MutualPool`,
       directPayFees: directPayEnabled() && directPayFeesEnabled(),
       // "Sign in with Apple" shows once Apple and Firebase are configured (APPLE_SIGNIN_ENABLED=true).
       appleSignIn: process.env.APPLE_SIGNIN_ENABLED === 'true',
+      // iOS/Android apps older than this ask the member to update (MIN_APP_VERSION, e.g. "1.2.0").
+      minAppVersion: process.env.MIN_APP_VERSION || null,
+      appStoreUrl: process.env.APP_STORE_URL || null,
+      playStoreUrl: process.env.PLAY_STORE_URL || 'https://play.google.com/store/apps/details?id=com.themutualpool.app',
     });
   });
 
@@ -9930,7 +10011,7 @@ MutualPool`,
         me.stripeCustomerId = customerId;
         saveUsersToDisk();
       }
-      const session = await createFeeBillingCheckoutSession({ userId: me.id, customerId });
+      const session = await createFeeBillingCheckoutSession({ userId: me.id, customerId, returnBase: stripeReturnBase(req) });
       res.json({ success: true, url: session.url });
     } catch (err: any) {
       console.error('[/api/direct-pay/fees/setup] error:', err?.message);
@@ -11011,7 +11092,7 @@ app.post('/api/account/delete', async (req: Request, res: Response) => {
     digitalCards: [],
     payoutMethods: [],
   } as Partial<User>);
-  for (const k of ['name', 'legalName', 'city', 'avatarUrl', 'deliveryPlatforms', 'feeBilling', 'debitMandate', 'preferredLanguage', 'browserLanguage', 'traditionId', 'currentPodId', 'premium', 'earningsDeposit'] as const) delete (user as any)[k];
+  for (const k of ['name', 'legalName', 'city', 'avatarUrl', 'deliveryPlatforms', 'feeBilling', 'debitMandate', 'preferredLanguage', 'browserLanguage', 'traditionId', 'currentPodId', 'premium', 'earningsDeposit', 'pushTokens'] as const) delete (user as any)[k];
 
   // Their name in other members' history.
   for (const pod of pods) {

@@ -6,6 +6,7 @@ import {
   CreditCard, AlertCircle, FileText, UserCheck, ChevronRight, ExternalLink
 } from 'lucide-react';
 import { TREASURY_PROGRAM_ENABLED } from '../lib/treasuryClaims';
+import { openExternal } from '../lib/native';
 
 interface KycVerificationModalProps {
   user: User;
@@ -50,7 +51,7 @@ export const KycVerificationModal: React.FC<KycVerificationModalProps> = ({
       let data: any = {};
       try { data = text ? JSON.parse(text) : {}; } catch { data = {}; }
       if (!res.ok || !data.url) throw new Error(data.message || data.error || 'Could not start Stripe verification.');
-      window.location.assign(data.url);
+      void openExternal(data.url);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not start Stripe verification.');
       setLoading(false);

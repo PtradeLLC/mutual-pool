@@ -23,6 +23,8 @@ import {
 } from 'firebase/auth';
 import { auth, googleProvider, appleProvider } from '../lib/firebase';
 import { useAppleSignIn } from '../lib/directPayMode';
+import { isNativeApp, nativePlatform } from '../lib/native';
+import { nativeProviderSignIn, SignInCancelled } from '../lib/nativeAuth';
 import { getUserFromFirestore, saveUserToFirestore } from '../lib/firestoreService';
 import { INITIAL_USERS } from '../data/initialData';
 import { TraditionSelect } from './TraditionSelect';
@@ -95,7 +97,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // Google Loading State
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleError, setGoogleError] = useState('');
-  const appleOn = useAppleSignIn();
+  // Apple's own sheet exists only on iPhone; the Android app offers Google and email.
+  const appleOn = useAppleSignIn() && !(isNativeApp() && nativePlatform() === 'android');
   const [appleLoading, setAppleLoading] = useState(false);
   const [appleError, setAppleError] = useState('');
 
@@ -353,7 +356,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setAppleError('');
     setAppleLoading(true);
     try {
-      const result = await signInWithPopup(auth, appleProvider);
+      const result = isNativeApp() ? await nativeProviderSignIn('apple') : await signInWithPopup(auth, appleProvider);
       if (result.user) {
         onClose();
         const profile = (getAdditionalUserInfo(result)?.profile || {}) as { name?: { firstName?: string; lastName?: string } | string };
@@ -376,7 +379,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
     } catch (err: unknown) {
       const code = err && typeof err === 'object' && 'code' in err ? String((err as { code: string }).code) : '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+      if (err instanceof SignInCancelled || code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
       console.error('Apple Sign-In Error:', err);
       setAppleError(t('auth.appleFailed' as any));
     } finally {
@@ -390,7 +393,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setGoogleLoading(true);
 
     try {
-      const result = await signInWithPopup(auth, googleProvider);
+      const result = isNativeApp() ? await nativeProviderSignIn('google') : await signInWithPopup(auth, googleProvider);
       if (result.user) {
         onClose(); // Close modal immediately
         ensureUserInFirestore(
@@ -407,6 +410,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         }).catch(console.error);
       }
     } catch (err: unknown) {
+      if (err instanceof SignInCancelled) return;
       console.error('Google Sign-In Error:', err);
       if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'auth/unauthorized-domain') {
         const hostname = window.location.hostname;

@@ -2,7 +2,8 @@
 // application data comes from the authenticated /api endpoints; the server
 // stores it in Postgres.
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, OAuthProvider } from 'firebase/auth';
+import { getAuth, initializeAuth, indexedDBLocalPersistence, GoogleAuthProvider, OAuthProvider, type Auth } from 'firebase/auth';
+import { Capacitor } from '@capacitor/core';
 import firebaseConfigJson from '../../firebase-applet-config.json';
 
 const firebaseConfig = {
@@ -16,7 +17,19 @@ const firebaseConfig = {
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
-export const auth = getAuth(app);
+// In the iOS and Android apps, getAuth() waits for a browser pop-up helper
+// that the app's web view never loads, and sign-in hangs; there the session is
+// kept in IndexedDB only. Sign-in itself goes through the phone (AuthModal).
+function createAuth(): Auth {
+  if (!Capacitor.isNativePlatform()) return getAuth(app);
+  try {
+    return initializeAuth(app, { persistence: indexedDBLocalPersistence });
+  } catch {
+    return getAuth(app); // already initialised (hot reload)
+  }
+}
+
+export const auth = createAuth();
 
 export const googleProvider = new GoogleAuthProvider();
 // Sign in with Apple (Firebase Authentication > Sign-in method > Apple).

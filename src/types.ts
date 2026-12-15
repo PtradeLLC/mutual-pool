@@ -166,6 +166,8 @@ export interface User {
   reviewAccount?: boolean;
   /** A fictional member of the reviewer's sample pods (no email, never charged). */
   reviewSample?: boolean;
+  /** Phones signed in to the iOS/Android app that get push notifications (src/server/push.ts). */
+  pushTokens?: { token: string; platform: 'ios' | 'android'; addedAt: string }[];
 }
 
 export function calculateAccountAgeDays(createdAt?: string, fallbackDays: number = 1): number {

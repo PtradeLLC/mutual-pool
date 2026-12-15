@@ -9,6 +9,7 @@ import { TraditionSelect } from './TraditionSelect';
 import { useTranslation } from '../i18n';
 import { isUsageDataOff, setUsageDataOff } from '../lib/telemetry';
 import { DeleteAccountSection } from './DeleteAccountSection';
+import { isNativeApp, serverUrl } from '../lib/native';
 
 interface EditProfileModalProps {
   isOpen: boolean;
@@ -149,7 +150,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
         await updateProfile(auth.currentUser, {
           displayName: updatedUser.displayName,
           // Firebase needs an absolute URL; uploaded photos are served by this site.
-          photoURL: finalAvatar.startsWith('/') ? `${window.location.origin}${finalAvatar}` : finalAvatar,
+          photoURL: finalAvatar.startsWith('/') ? (isNativeApp() ? serverUrl(finalAvatar) : `${window.location.origin}${finalAvatar}`) : finalAvatar,
         });
       }
 
