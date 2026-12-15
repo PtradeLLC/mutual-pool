@@ -160,6 +160,8 @@ export interface User {
   bankNameReviewedFor?: string;
   // The member turned off anonymous usage and error data (App health).
   usageDataOptOut?: boolean;
+  /** Set when the member deleted their account (personal details removed; the record stays for financial history). */
+  deletedAt?: string;
 }
 
 export function calculateAccountAgeDays(createdAt?: string, fallbackDays: number = 1): number {
