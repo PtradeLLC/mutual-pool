@@ -62,7 +62,9 @@ const creatorHandleFromPath = (): string | null => {
   return m ? m[1].toLowerCase() : null;
 };
 const CreateCampaignModal = lazyWithReload(() => import('./components/CreateCampaignModal').then((module) => ({ default: module.CreateCampaignModal })));
-import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { onAuthStateChanged, signOut, sendEmailVerification } from 'firebase/auth';
+import { SetupGuidePanel } from './components/SetupGuidePanel';
+import { buildSetupGuide, type SetupStepId } from './lib/setupGuide';
 import { openExternal } from './lib/native';
 import { registerForPush, unregisterPush } from './lib/nativePush';
 import { nativeSignOut } from './lib/nativeAuth';
@@ -82,7 +84,7 @@ import {
   PlusCircle, ShieldCheck, Building2, Wallet, ArrowRight, 
   Layers, Users, CheckCircle2, AlertCircle, Clock, Sparkles, Lock, Pencil,
   HeartHandshake, DollarSign, AlertTriangle, ExternalLink, HelpCircle,
-  Megaphone, BarChart3, Shirt, Shield, QrCode, Scan, X, Landmark
+  Megaphone, BarChart3, Shirt, Shield, QrCode, Scan, X, Landmark, ListChecks
 } from 'lucide-react';
 import type { CreatePodPrefill } from './components/CreatePodModal';
 import { readPendingPodDraft, clearPendingPodDraft } from './lib/pendingPodDraft';
@@ -143,6 +145,8 @@ export default function App() {
   const [allUsers, setAllUsers] = useState<User[]>([]);
   // Pods come from the server / Firestore only; nothing is cached in localStorage.
   const [allPods, setAllPods] = useState<Pod[]>([]);
+  // Whose pods have arrived from the server (the Setup guide waits for them).
+  const [podsLoadedFor, setPodsLoadedFor] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'my-pods' | 'explore-pods' | 'perks' | 'campaigns' | 'audit-log' | 'admin-ops'>('my-pods');
 
   // Scrolling to a section only happens when the member clicks a navigation
@@ -804,6 +808,7 @@ export default function App() {
         const pData = await podsRes.json().catch(() => null);
         if (pData && Array.isArray(pData)) {
           apiPods = pData.filter(p => p && p.id && !isDemoPod(p));
+          if (auth.currentUser) setPodsLoadedFor(auth.currentUser.uid);
         }
       }
 
@@ -1237,6 +1242,76 @@ export default function App() {
   }, [allPods, activeUser?.id]);
   const createdPodsCount = userCreatedActivePods.length;
   const isPodCreationLimitReached = createdPodsCount >= 3;
+
+  // Setup guide: what a member still has to do before their pod can go live
+  // (src/lib/setupGuide.ts). Shown on the dashboard until it's all done and
+  // they're in a pod. Waits for their pods and payment setup to load, so
+  // members who are already set up never see it flash.
+  const [showSetupGuide, setShowSetupGuide] = useState(false);
+  const [resumeSetupGuide, setResumeSetupGuide] = useState(false);
+  const signedInId = currentUser && currentUser.id !== 'usr_guest' ? currentUser.id : null;
+  const setupGuide = useMemo(() => {
+    if (!signedInId || podsLoadedFor !== signedInId || !bankPayments) return null;
+    const fbUser = auth.currentUser;
+    return buildSetupGuide({
+      mode: directPayOn ? 'DIRECT' : bankPaymentsOn ? 'BANK' : 'LEDGER',
+      hasEmail: Boolean(fbUser?.email),
+      emailVerified: Boolean(activeUser.emailVerified || fbUser?.emailVerified),
+      kycStatus: activeUser.kycStatus,
+      payoutMethodCount: bankPayments.payoutMethods?.length || 0,
+      feesEnabled: Boolean(directPayOn && bankPayments.feesEnabled),
+      hasFeeBilling: Boolean(bankPayments.feeBilling),
+      bankReady: bankPaymentsOn ? bankPaymentsReady : activeUser.externalBank?.status === 'LINKED',
+      createdAPod: myPods.some(p => p.createdBy === signedInId),
+      inAPod: myPods.length > 0,
+    });
+  }, [signedInId, podsLoadedFor, bankPayments, directPayOn, bankPaymentsOn, bankPaymentsReady, activeUser.emailVerified, activeUser.kycStatus, activeUser.externalBank?.status, myPods]);
+  const setupGuidePending = Boolean(setupGuide && !setupGuide.complete);
+
+  // Opens by itself once per member on this device, the first time there's something to do.
+  useEffect(() => {
+    if (!setupGuidePending || !signedInId || viewMode !== 'DASHBOARD') return;
+    const key = `mp_setup_guide_seen_${signedInId}`;
+    try {
+      if (localStorage.getItem(key)) return;
+      localStorage.setItem(key, new Date().toISOString());
+    } catch { /* storage unavailable: just open it */ }
+    setShowSetupGuide(true);
+  }, [setupGuidePending, signedInId, viewMode]);
+
+  // A step's button opens its own window; the guide steps aside and comes
+  // back when that window closes.
+  const anySetupModalOpen = showKycModal || showPayoutMethodsModal || showCreatePodModal || showBankModal || Boolean(selectedPodDetail);
+  useEffect(() => {
+    if (resumeSetupGuide && !anySetupModalOpen) {
+      setResumeSetupGuide(false);
+      setShowSetupGuide(true);
+    }
+  }, [resumeSetupGuide, anySetupModalOpen]);
+
+  const handleSetupGuideAction = (step: SetupStepId) => {
+    setShowSetupGuide(false);
+    setResumeSetupGuide(true);
+    if (step === 'identity') setShowKycModal(true);
+    else if (step === 'payout' || step === 'fees') setShowPayoutMethodsModal(true);
+    else if (step === 'bank') {
+      if (bankPaymentsOn) { setResumeSetupGuide(false); void openPaymentSetup(); } else setShowBankModal(true);
+    } else if (step === 'pod') setShowCreatePodModal(true);
+  };
+  const resendVerificationEmail = async () => {
+    if (!auth.currentUser) throw new Error('Please sign in again.');
+    await sendEmailVerification(auth.currentUser);
+  };
+  const recheckEmailVerified = async (): Promise<boolean> => {
+    const fbUser = auth.currentUser;
+    if (!fbUser) return false;
+    await fbUser.reload();
+    if (!fbUser.emailVerified) return false;
+    // A fresh sign-in token carries the confirmed email to the server.
+    await fbUser.getIdToken(true);
+    await fetchAppData();
+    return true;
+  };
 
   // The welcome match is granted by the server at pod creation (once per verified person).
   const hasWelcomeMatch = Boolean(activeUser.welcomeMatchReceived);
@@ -2159,6 +2234,23 @@ export default function App() {
 
               {/* Quick Action Controls */}
               <div className="flex flex-wrap items-center gap-2.5">
+                {setupGuidePending && setupGuide && (
+                  // Setup guide: stays until everything is done and the member is in a pod.
+                  <button
+                    type="button"
+                    onClick={() => setShowSetupGuide(v => !v)}
+                    aria-expanded={showSetupGuide}
+                    className="relative px-4 py-2 rounded-lg bg-[#005FB8] hover:bg-[#004a91] text-white font-bold text-xs transition-colors flex items-center gap-2 shadow-md cursor-pointer active:scale-95 ring-2 ring-[#005FB8]/25 ring-offset-1"
+                    title="What's left before your pod can go live"
+                  >
+                    <ListChecks className="w-4 h-4 text-white" />
+                    <span>Setup guide</span>
+                    <span className="px-1.5 py-0.5 rounded bg-white/20 text-[10px] font-mono font-extrabold">
+                      {setupGuide.doneCount}/{setupGuide.total}
+                    </span>
+                    {!showSetupGuide && <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse" aria-hidden="true" />}
+                  </button>
+                )}
                 {directPayOn ? (
                   // Direct Pay: no top-ups, Treasury or Hardship Fund; members add how they get paid.
                   <button
@@ -2827,6 +2919,17 @@ export default function App() {
           onAccepted={(u) => setCurrentUser(u)}
           onOpenTerms={() => setShowTermsModal(true)}
           onOpenPrivacy={() => setShowPrivacyModal(true)}
+        />
+      )}
+
+      {/* Setup guide panel (dashboard only; see setupGuide above). */}
+      {showSetupGuide && setupGuide && viewMode === 'DASHBOARD' && (
+        <SetupGuidePanel
+          guide={setupGuide}
+          onClose={() => { setShowSetupGuide(false); setResumeSetupGuide(false); }}
+          onAction={handleSetupGuideAction}
+          onResendEmail={resendVerificationEmail}
+          onRecheckEmail={recheckEmailVerified}
         />
       )}
 
