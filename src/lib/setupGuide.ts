@@ -1,8 +1,8 @@
 // The dashboard's Setup guide: what a new member still has to do before their
 // pod can go live. Each step mirrors a check the server makes (identity before
 // creating a pod; a way to get paid and a card or bank for fees before joining
-// one). The guide is finished once every step is done and the member is in a
-// pod: one they created or one they joined by invite.
+// one). The guide is finished once every step is done and the member has
+// created a pod of their own (joining someone else's doesn't count).
 
 export type SetupStepId = 'email' | 'identity' | 'payout' | 'fees' | 'bank' | 'pod';
 export type SetupSectionId = 'account' | 'payments' | 'pod';
@@ -52,7 +52,6 @@ export interface SetupGuideInput {
   /** BANK/LEDGER: bank payments ready, or a bank linked. */
   bankReady: boolean;
   createdAPod: boolean;
-  inAPod: boolean;
 }
 
 export function buildSetupGuide(i: SetupGuideInput): SetupGuide {
@@ -115,15 +114,12 @@ export function buildSetupGuide(i: SetupGuideInput): SetupGuide {
     });
   }
 
-  const joinedOnly = i.inAPod && !i.createdAPod;
   steps.push({
     id: 'pod',
     section: 'pod',
-    title: joinedOnly ? 'Join a pod' : 'Create your pod',
-    description: joinedOnly
-      ? "You're in a pod. You can create your own any time."
-      : 'Start a Trusted Circle, choose the weekly amount and how many members, then invite people you know. It goes live when every seat is filled. Have an invite instead? Open the link you were sent.',
-    status: done(i.inAPod || i.createdAPod),
+    title: 'Create your pod',
+    description: 'Start a Trusted Circle, choose the weekly amount and how many members, then invite people you know. It goes live when every seat is filled.',
+    status: done(i.createdAPod),
     actionLabel: 'Create a pod',
   });
 
@@ -134,7 +130,7 @@ export function buildSetupGuide(i: SetupGuideInput): SetupGuide {
   ];
   const sections: SetupSection[] = sectionMeta.map(m => {
     const s = steps.filter(st => st.section === m.id);
-    const podLocked = m.id === 'pod' && !verified && !(i.inAPod || i.createdAPod);
+    const podLocked = m.id === 'pod' && !verified && !i.createdAPod;
     return {
       ...m,
       steps: s,
