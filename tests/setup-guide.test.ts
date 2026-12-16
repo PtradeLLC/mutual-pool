@@ -13,7 +13,6 @@ const newMember: SetupGuideInput = {
   hasFeeBilling: false,
   bankReady: false,
   createdAPod: false,
-  inAPod: false,
 };
 const ids = (g: ReturnType<typeof buildSetupGuide>) => g.steps.map(s => s.id);
 
@@ -49,15 +48,17 @@ test('the next step skips a locked pod step', () => {
   assert.equal(rejected.next?.id, 'identity');
 });
 
-test('complete once every step is done and the member has created or joined a pod', () => {
+test('complete only once every step is done and the member has created their own pod', () => {
   const ready = { ...newMember, emailVerified: true, kycStatus: 'VERIFIED', payoutMethodCount: 2, hasFeeBilling: true };
   assert.equal(buildSetupGuide(ready).complete, false, 'no pod yet');
-  assert.equal(buildSetupGuide({ ...ready, createdAPod: true, inAPod: true }).complete, true);
-  const joined = buildSetupGuide({ ...ready, inAPod: true });
-  assert.equal(joined.complete, true);
-  assert.equal(joined.steps.find(s => s.id === 'pod')!.title, 'Join a pod');
-  assert.equal(joined.next, null);
-  assert.equal(buildSetupGuide({ ...ready, createdAPod: true, inAPod: true, hasFeeBilling: false }).complete, false, 'a missing fee card still counts');
+  const created = buildSetupGuide({ ...ready, createdAPod: true });
+  assert.equal(created.complete, true);
+  assert.equal(created.next, null);
+  // A member who only joined someone else's pod still has "Create your pod" to do.
+  assert.equal(ready.createdAPod, false);
+  assert.equal(buildSetupGuide(ready).next?.id, 'pod');
+  assert.equal(buildSetupGuide(ready).steps.find(s => s.id === 'pod')!.title, 'Create your pod');
+  assert.equal(buildSetupGuide({ ...ready, createdAPod: true, hasFeeBilling: false }).complete, false, 'a missing fee card still counts');
 });
 
 test('optional steps: phone-only sign-in has no email step; fees off has no fee step', () => {

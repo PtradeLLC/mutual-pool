@@ -3425,6 +3425,22 @@ app.get(['/api/health', '/health'], (req, res) => {
     res.json({ success: true, phones: user.pushTokens?.length || 0 });
   });
 
+  // Dashboard Setup guide finished: all steps done and the member's first pod
+  // created (src/lib/setupGuide.ts). Recorded once so the guide stays gone on
+  // every device, even if a step later needs attention again.
+  app.post('/api/users/setup-guide/done', (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    if (!pods.some(p => p && p.createdBy === user.id)) {
+      return res.status(409).json({ error: 'NO_POD_YET', message: 'Create your first pod to finish the setup guide.' });
+    }
+    if (!user.setupGuideDoneAt) {
+      user.setupGuideDoneAt = new Date().toISOString();
+      saveUsersToDisk();
+    }
+    res.json({ success: true, setupGuideDoneAt: user.setupGuideDoneAt });
+  });
+
   // Members may only edit plain profile fields on their own record. Balances,
   // KYC, roles, Stripe and bank details are server-controlled.
   app.post(['/api/users/sync', '/users/sync'], (req: Request, res: Response) => {

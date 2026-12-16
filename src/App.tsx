@@ -1263,10 +1263,25 @@ export default function App() {
       hasFeeBilling: Boolean(bankPayments.feeBilling),
       bankReady: bankPaymentsOn ? bankPaymentsReady : activeUser.externalBank?.status === 'LINKED',
       createdAPod: myPods.some(p => p.createdBy === signedInId),
-      inAPod: myPods.length > 0,
     });
   }, [signedInId, podsLoadedFor, bankPayments, directPayOn, bankPaymentsOn, bankPaymentsReady, activeUser.emailVerified, activeUser.kycStatus, activeUser.externalBank?.status, myPods]);
-  const setupGuidePending = Boolean(setupGuide && !setupGuide.complete);
+  // Finished once (every step done and the first pod created): recorded on the
+  // server so the button never comes back, even if a step needs attention later
+  // (that's handled where it happens, e.g. "Fees overdue: pay now").
+  const setupGuideDone = Boolean(activeUser.setupGuideDoneAt);
+  const setupGuidePending = Boolean(setupGuide && !setupGuide.complete && !setupGuideDone);
+  const setupGuideDoneSentFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!setupGuide?.complete || setupGuideDone || !signedInId || setupGuideDoneSentFor.current === signedInId) return;
+    setupGuideDoneSentFor.current = signedInId;
+    fetch('/api/users/setup-guide/done', { method: 'POST' })
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { setupGuideDoneAt?: string } | null) => {
+        if (!d?.setupGuideDoneAt) return;
+        setCurrentUser(prev => (prev && prev.id === signedInId ? { ...prev, setupGuideDoneAt: d.setupGuideDoneAt } : prev));
+      })
+      .catch(() => { /* tried again on the next visit */ });
+  }, [setupGuide?.complete, setupGuideDone, signedInId]);
 
   // Opens by itself once per member on this device, the first time there's something to do.
   useEffect(() => {
