@@ -54,7 +54,11 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     max-width: 100%;
+    /* clip, not hidden: hidden makes <body> its own scroll box, and the sticky
+       header then sticks to it (which never scrolls) instead of the window.
+       Browsers without clip (Safari before 16) fall back to hidden. */
     overflow-x: hidden;
+    overflow-x: clip;
   }
 
   /* Headings: Balanced line wrapping, crisp hierarchy */
