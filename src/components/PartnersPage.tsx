@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft, ArrowRight, Truck, Warehouse, Users, Smartphone, ShieldCheck, Wallet, Scale, Handshake,
-  CheckCircle2, BarChart3, Send, AlertCircle, PlayCircle,
+  CheckCircle2, BarChart3, Send, AlertCircle, PlayCircle, ConciergeBell, HardHat,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { LanguageSelector } from './LanguageSelector';
@@ -13,16 +13,24 @@ interface PartnersPageProps {
   onWatchVideo?: () => void;
 }
 
-type PartnerType = 'fleet' | 'warehouse' | 'union' | 'platform' | 'other';
+type PartnerType = 'fleet' | 'warehouse' | 'hospitality' | 'union' | 'platform' | 'other';
 
 const SEGMENTS: Array<{ key: Exclude<PartnerType, 'other'>; icon: React.ElementType; accent: string }> = [
   { key: 'fleet', icon: Truck, accent: 'text-[#005FB8] bg-blue-50 border-blue-200' },
   { key: 'warehouse', icon: Warehouse, accent: 'text-amber-700 bg-amber-50 border-amber-200' },
+  { key: 'hospitality', icon: ConciergeBell, accent: 'text-rose-700 bg-rose-50 border-rose-200' },
   { key: 'union', icon: Users, accent: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
   { key: 'platform', icon: Smartphone, accent: 'text-purple-700 bg-purple-50 border-purple-200' },
 ];
 
 const INTERESTS = ['pods', 'payroll', 'apparel', 'cobrand'] as const;
+
+// The kinds of workers MutualPool serves, shown under the hero text.
+const INDUSTRIES: Array<{ key: 'gig' | 'trades' | 'hospitality'; icon: React.ElementType; accent: string }> = [
+  { key: 'gig', icon: Truck, accent: 'text-[#005FB8] bg-blue-50 border-blue-200' },
+  { key: 'trades', icon: HardHat, accent: 'text-amber-700 bg-amber-50 border-amber-200' },
+  { key: 'hospitality', icon: ConciergeBell, accent: 'text-rose-700 bg-rose-50 border-rose-200' },
+];
 
 export const PartnersPage: React.FC<PartnersPageProps> = ({ onBack, onWatchVideo }) => {
   const { t } = useTranslation();
@@ -92,6 +100,14 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({ onBack, onWatchVideo
           </span>
           <h1 className="mt-5 text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight max-w-3xl mx-auto">{k('partners.heroTitle')}</h1>
           <p className="mt-5 text-base sm:text-lg text-[#4B5563] max-w-2xl mx-auto leading-relaxed">{k('partners.heroSubtitle')}</p>
+          <ul className="mt-6 flex flex-wrap items-center justify-center gap-2 sm:gap-3" aria-label="Who pods are for">
+            {INDUSTRIES.map(({ key, icon: Icon, accent }) => (
+              <li key={key} className="inline-flex items-center gap-2 pl-1.5 pr-3.5 py-1.5 rounded-full bg-white border border-[#DDE1E6] shadow-xs text-xs sm:text-sm font-semibold text-[#111827]">
+                <span className={`w-7 h-7 rounded-full border flex items-center justify-center ${accent}`}><Icon className="w-3.5 h-3.5" /></span>
+                {k(`partners.industry.${key}`)}
+              </li>
+            ))}
+          </ul>
           <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
             <a href="#partner-form" className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-slate-100 border border-slate-300 hover:bg-slate-200 text-slate-900 font-bold text-sm shadow-sm">
               {k('partners.heroCta')} <ArrowRight className="w-4 h-4" />
@@ -143,7 +159,7 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({ onBack, onWatchVideo
       <section className="max-w-6xl mx-auto px-4 sm:px-6 py-14">
         <h2 className="text-2xl font-extrabold text-center">{k('partners.segmentsTitle')}</h2>
         <p className="mt-2 text-sm text-[#6B7280] text-center max-w-2xl mx-auto">{k('partners.segmentsSubtitle')}</p>
-        <div className="mt-8 grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+        <div className="mt-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-3">
           {SEGMENTS.map(({ key, icon: Icon, accent }) => (
             <button
               key={key}
@@ -233,7 +249,7 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({ onBack, onWatchVideo
                 <div>
                   <label className={labelCls}>{k('partners.form.orgType')}</label>
                   <select className={inputCls} value={form.orgType} onChange={e => set('orgType', e.target.value)}>
-                    {(['fleet', 'warehouse', 'union', 'platform', 'other'] as PartnerType[]).map(v => <option key={v} value={v}>{k(`partners.type.${v}`)}</option>)}
+                    {(['fleet', 'warehouse', 'hospitality', 'union', 'platform', 'other'] as PartnerType[]).map(v => <option key={v} value={v}>{k(`partners.type.${v}`)}</option>)}
                   </select>
                 </div>
                 <div>

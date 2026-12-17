@@ -10506,7 +10506,7 @@ app.post('/api/campaigns/advertiser-inquiry', async (req: Request, res: Response
 
 // --- PARTNERS PAGE: pilot requests from employers, fleets, unions and platforms ---
 let partnerInquiries: any[] = [];
-const PARTNER_TYPES = new Set(['fleet', 'warehouse', 'union', 'platform', 'other']);
+const PARTNER_TYPES = new Set(['fleet', 'warehouse', 'hospitality', 'union', 'platform', 'other']);
 const PARTNER_INTERESTS = new Set(['pods', 'payroll', 'apparel', 'cobrand']);
 
 app.post('/api/partners/inquiry', publicFormRateLimiter, (req: Request, res: Response) => {
