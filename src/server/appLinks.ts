@@ -14,14 +14,16 @@ export const APP_URL_SCHEME = 'mutualpool';
 
 /**
  * Site paths that open in the app when tapped: pod invites (/?podId=...),
- * creator pages, the sleeve QR "Advertise with us" link, partner pages and
- * Stripe returns. Everything else (legal pages, account deletion, admin
+ * creator pages, the sleeve QR "Advertise with us" link, the savings tip
+ * emails' button, partner pages and Stripe returns. Everything else (legal pages, account deletion, admin
  * links) stays on the website.
  */
 const APP_PATHS: { path: string; query?: Record<string, string> }[] = [
   { path: '/', query: { podId: '*' } },
   { path: '/', query: { inviteCode: '*' } },
   { path: '/', query: { ref: 'sleeve_qr' } },
+  // "Start or manage a pod" in the savings tip emails.
+  { path: '/', query: { ref: 'savings_tip' } },
   { path: '/c/*' },
   { path: '/creators' },
   { path: '/creator' },

@@ -106,5 +106,6 @@ test('the email greets the member, ends with the action, and the footer carries 
   assert.match(mail.text, /This week: Move your savings/);
   assert.match(mail.footer, /not financial advice/);
   assert.match(mail.footer, /Unsubscribe: https:\/\/themutualpool\.com\/api\/email\/unsubscribe\?u=1&t=x$/);
+  assert.deepEqual(mail.cta, { label: 'Start or manage a pod', url: 'https://themutualpool.com/?ref=savings_tip', note: 'Put it into practice with people you trust.' });
   assert.match(renderTipEmail(good, '', 'https://x.test', 'https://x.test/u').text, /^Hi there,/);
 });

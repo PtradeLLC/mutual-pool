@@ -420,9 +420,19 @@ export function unsubscribeUrl(siteUrl: string, secret: string, userId: string):
   return `${siteUrl.replace(/\/+$/, '')}/api/email/unsubscribe?u=${encodeURIComponent(userId)}&t=${unsubscribeToken(secret, userId)}`;
 }
 
-export function renderTipEmail(tip: Pick<SavingsTip, 'subject' | 'title' | 'body' | 'action'>, firstName: string, siteUrl: string, unsubscribe: string): { subject: string; text: string; footer: string } {
+/**
+ * Where the email's button goes: the member's dashboard (their pods, and
+ * Create Pod). Opens the iOS/Android app when installed (src/server/appLinks.ts);
+ * signed-out members are asked to sign in (src/App.tsx).
+ */
+export function podsLink(siteUrl: string): string {
+  return `${siteUrl.replace(/\/+$/, '')}/?ref=savings_tip`;
+}
+
+export function renderTipEmail(tip: Pick<SavingsTip, 'subject' | 'title' | 'body' | 'action'>, firstName: string, siteUrl: string, unsubscribe: string): { subject: string; text: string; footer: string; cta: { label: string; url: string; note: string } } {
   const name = (firstName || '').trim() || 'there';
-  const text = `Hi ${name},\n\n${tip.title}\n\n${tip.body}\n\nThis week: ${tip.action}\n\nKeep going,\nThe MutualPool team\n${siteUrl.replace(/\/+$/, '')}`;
+  const text = `Hi ${name},\n\n${tip.title}\n\n${tip.body}\n\nThis week: ${tip.action}\n\nKeep going,\nThe MutualPool team`;
   const footer = `You're getting savings tips on Mondays and Fridays as a MutualPool member. General tips about saving habits, not financial advice. Unsubscribe: ${unsubscribe}`;
-  return { subject: tip.subject, text, footer };
+  const cta = { label: 'Start or manage a pod', url: podsLink(siteUrl), note: 'Put it into practice with people you trust.' };
+  return { subject: tip.subject, text, footer, cta };
 }

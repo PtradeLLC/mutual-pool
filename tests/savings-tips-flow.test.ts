@@ -59,6 +59,7 @@ test('admins review the next tip: write, edit (with checks), send a test, skip a
   assert.match(mail.subject, /^\[Test\] /);
   assert.match(mail.text, /Your savings promise for the week/);
   assert.match(mail.text, /This week: /);
+  assert.match(mail.text, /Put it into practice with people you trust\.\nStart or manage a pod: https?:\/\/\S+\/\?ref=savings_tip\n/);
   assert.match(mail.text, /Unsubscribe: https?:\/\/\S+\/api\/email\/unsubscribe\?u=/);
   assert.match(mail.headers?.['List-Unsubscribe'] || '', /^<https?:\/\/\S+\/api\/email\/unsubscribe\?u=.+>$/);
   assert.equal(mail.headers?.['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
