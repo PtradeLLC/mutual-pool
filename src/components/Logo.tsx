@@ -6,12 +6,15 @@ interface LogoProps {
   className?: string;
   size?: 'sm' | 'md' | 'lg' | 'xl';
   showTagline?: boolean;
+  /** false: the icon only (e.g. narrow phone headers). */
+  showName?: boolean;
 }
 
 export const Logo: React.FC<LogoProps> = ({ 
   className = '', 
   size = 'md',
-  showTagline = true
+  showTagline = true,
+  showName = true,
 }) => {
   const [errorCount, setErrorCount] = useState(0);
 
@@ -59,7 +62,7 @@ export const Logo: React.FC<LogoProps> = ({
         onError={handleImageError}
         className={`${imgSizeClasses[size]} object-contain rounded-xl shadow-xs border border-slate-200/80 hover:scale-102 transition-transform shrink-0`}
       />
-      <div className="flex flex-col justify-center">
+      {showName && <div className="flex flex-col justify-center">
         <span className={`font-black tracking-tight leading-none text-[#1B2838] ${textSizeClasses[size]}`}>
           Mutual<span className="text-[#4D6E58]">Pool</span>
         </span>
@@ -68,7 +71,7 @@ export const Logo: React.FC<LogoProps> = ({
             WE POOL. WE SAVE. WE GROW.
           </span>
         )}
-      </div>
+      </div>}
     </div>
   );
 };
