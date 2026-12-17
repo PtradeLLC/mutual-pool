@@ -28,7 +28,7 @@ Draft answers for **App Store Connect → App Privacy** and **Play Console → A
 | Apple data type | Collected? | Purposes to tick | Notes |
 |---|---|---|---|
 | **Contact Info: Name** | Yes | App Functionality | Display name and legal name (for identity and payouts). |
-| **Contact Info: Email Address** | Yes | App Functionality | Sign-in and account emails. |
+| **Contact Info: Email Address** | Yes | App Functionality, Developer's Advertising or Marketing | Sign-in and account emails; Monday and Friday savings-tip emails (members can unsubscribe). **Judgment call:** the tips are educational, not promotions, but they're regular emails from MutualPool that members didn't ask for one by one, so declaring them is the cautious answer. |
 | **Contact Info: Phone Number** | Yes | App Functionality | Only if the member signs in with a phone number (held by Firebase). |
 | **Contact Info: Physical Address** | Yes | App Functionality | Shipping address for courier campaign gear. |
 | **Contact Info: Other User Contact Info** | No | | |

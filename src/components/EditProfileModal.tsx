@@ -68,6 +68,17 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
       await fetch('/api/telemetry/preference', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ optOut: !on }) });
     } catch { /* the device setting already applies */ }
   };
+  // Monday and Friday savings tip emails (server: POST /api/users/email-preferences).
+  const [savingsTips, setSavingsTips] = useState(!currentUser.savingsTipsOptOut);
+  const toggleSavingsTips = async (on: boolean) => {
+    setSavingsTips(on);
+    try {
+      const res = await fetch('/api/users/email-preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ savingsTips: on }) });
+      if (!res.ok) setSavingsTips(!on);
+    } catch {
+      setSavingsTips(!on);
+    }
+  };
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState('');
 
@@ -403,6 +414,15 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Savings tip emails */}
+          <label className="flex items-start gap-2 p-3 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-700 cursor-pointer">
+            <input type="checkbox" className="mt-0.5 accent-[#005FB8]" checked={savingsTips} onChange={e => void toggleSavingsTips(e.target.checked)} />
+            <span>
+              <span className="font-semibold text-[#111827] block">Email me savings tips</span>
+              Short tips on building savings habits, every Monday and Friday. Emails about your pods and payments always arrive.
+            </span>
+          </label>
 
           {/* App health and usage data */}
           <label className="flex items-start gap-2 p-3 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-700 cursor-pointer">
