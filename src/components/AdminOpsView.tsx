@@ -22,6 +22,7 @@ import { HeroCampaignAdminPanel } from './HeroCampaignAdminPanel';
 import { AppHealthPanel } from './AppHealthPanel';
 import { EmailLogPanel } from './EmailLogPanel';
 import { ReviewAccountPanel } from './ReviewAccountPanel';
+import { SavingsTipsPanel } from './SavingsTipsPanel';
 import { ReviewQueuePanel } from './ReviewQueuePanel';
 import { CampaignReviewPanel } from './CampaignReviewPanel';
 import { ShiftPayoutsPanel } from './ShiftPayoutsPanel';
@@ -660,6 +661,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
       <AppHealthPanel />
       <EmailLogPanel />
       <ReviewAccountPanel />
+      <SavingsTipsPanel />
       <ReviewQueuePanel currentUser={currentUser} onChanged={onRefreshData} />
 
       {/* Deposit defaults & ACH collections */}

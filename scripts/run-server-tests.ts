@@ -58,6 +58,9 @@ const serverEnv: NodeJS.ProcessEnv = {
   APPLE_TEAM_ID: 'ABCDE12345',
   ANDROID_CERT_SHA256: Array.from({ length: 32 }, () => 'AB').join(':'),
   MIN_APP_VERSION: '1.0.0',
+  // Savings tips: hand-written tips only (never an AI call), sent without pacing.
+  SAVINGS_TIPS_AI_PROVIDER: 'library',
+  SAVINGS_TIPS_SEND_GAP_MS: '0',
 };
 
 async function waitForHealth(timeoutMs = 90_000): Promise<void> {

@@ -34,6 +34,7 @@ import {
 import { getAuthAdmin, getMessagingAdmin } from './src/config/firebase';
 import { addPushToken, removePushToken, sendPush, isValidPushToken } from './src/server/push';
 import { appleAppSiteAssociation, androidAssetLinks, appReturnPage } from './src/server/appLinks';
+import { type SavingsTip, type SavingsTipsSettings, type TipSlot, defaultSavingsTipsSettings, nextSlot, dueSlot, writeTip, checkTip, tipProviders, renderTipEmail, unsubscribeUrl, verifyUnsubscribeToken, DRAFT_LEAD_MS, LATE_SEND_WINDOW_MS } from './src/server/savingsTips';
 import { IS_PRODUCTION, DEMO_MODE, DATA_DIR, assertProductionConfig, getAllowedOrigins, parseMoneyAmount, EARLY_SLOT_TENURE_DAYS, DEBIT_MANDATE_REQUIRED } from './src/server/runtime';
 import { planRotation, findEarlySlotViolation, trustTier, trustLabel, potCapUsd, POT_CAP_LADDER_USD, earlySlotsNeedSeasoned, creatorTrustRank, creatorTrustLabel } from './src/server/rotation';
 import { createStorageAdapter, storageConfigProblems } from './src/server/storage';
@@ -44,7 +45,7 @@ import { buildLegalDocument, renderLegalHtml } from './src/server/legalPages';
 import { isTraditionId } from './src/data/roscaTraditions';
 import { TREASURY_PROGRAM_ENABLED, sanitizeVoiceGuidePayload } from './src/lib/treasuryClaims';
 import { registerCollection, hydrateFromStorage, isPersistenceEnabled, requestFlush, flushNow, persistNow, startAutoFlush, getPersistenceHealth, onBeforeShutdown } from './src/server/persistence';
-import { sendEmail, getOutboundEmails, setOutboundEmails, getMailerStatus } from './src/server/mailer';
+import { sendEmail, getOutboundEmails, setOutboundEmails, getMailerStatus, escapeHtml } from './src/server/mailer';
 import { reportIncident, recentIncidents, incidentCounts, noteAiFailure } from './src/server/alerts';
 import { DEFAULT_REMOVAL_GRACE_MS, PAUSE_VOTE_DEFAULTERS, buildPauseVote, buildReplacementVote, coverShareUsd, defaultingUserIds, isUnsettled, removalDue, resolvePauseVote, resolveReplacementVote, tallyPauseVote, tallyReplacementVote } from './src/server/defaultControls';
 import { normalizeInviteContact } from './src/lib/inviteContacts';
@@ -537,7 +538,7 @@ function scheduleNotificationEmail(n: AppNotification, mode: 'auto' | 'force'): 
       // The caller already sent its own email about this just now (automatic
       // copies of other notifications don't count: those are separate events).
       // A caller sends its own email in the same request: just before or after.
-      const recent = getOutboundEmails().some(m => !m.kind.startsWith('notify_') && m.kind !== 'welcome' && m.to.trim().toLowerCase() === address && new Date(m.createdAt).getTime() >= queuedAt - 250);
+      const recent = getOutboundEmails().some(m => !m.kind.startsWith('notify_') && m.kind !== 'welcome' && m.kind !== 'savings_tip' && m.to.trim().toLowerCase() === address && new Date(m.createdAt).getTime() >= queuedAt - 250);
       if (recent) return;
       const subject = plainSubject(n.title);
       const key = `${user.id}|${subject}`;
@@ -11145,7 +11146,9 @@ app.get('/api/admin/emails', (req: Request, res: Response) => {
   const list = getOutboundEmails()
     .filter(m => (!to || m.to.toLowerCase().includes(to)) && (!kind || m.kind === kind || m.kind.startsWith(kind)))
     .slice(0, 300)
-    .map(m => ({ id: m.id, to: m.to, subject: m.subject, kind: m.kind, status: m.status, error: m.error || null, createdAt: m.createdAt, sentAt: m.sentAt || null }));
+    .map(m => ({ id: m.id, to: m.to, subject: m.subject, kind: m.kind, status: m.status, error: m.error || null, createdAt: m.createdAt, sentAt: m.sentAt || null,
+      // Tests only (DEMO_MODE): the text and headers, e.g. to follow an unsubscribe link.
+      ...(DEMO_MODE && req.query.full === '1' ? { text: m.text, headers: m.headers || null } : {}) }));
   res.json({ status: getMailerStatus(), emails: list });
 });
 
@@ -11556,6 +11559,309 @@ function startHeroScheduler(): void {
   const timer = setInterval(() => heroTick(), 5 * 60_000);
   if (typeof timer.unref === 'function') timer.unref();
 }
+
+// --- Savings tips (src/server/savingsTips.ts) ---
+// A short email on saving habits every Monday and Friday at 9am Eastern, to
+// members with a confirmed email who haven't unsubscribed. The AI writes each
+// tip a day ahead; admins can read, edit or skip it in Admin Ops. Off until an
+// admin turns it on.
+let savingsTips: SavingsTip[] = [];
+let savingsTipsSettingsDoc: SavingsTipsSettings | null = null;
+let savingsTipsBusy: string | null = null;
+const SAVINGS_TIP_SEND_GAP_MS = Number(process.env.SAVINGS_TIPS_SEND_GAP_MS ?? 600);
+
+function savingsTipsSettings(): SavingsTipsSettings {
+  if (!savingsTipsSettingsDoc) {
+    savingsTipsSettingsDoc = defaultSavingsTipsSettings();
+    requestFlush();
+  }
+  return savingsTipsSettingsDoc;
+}
+
+/** Who gets the tips: a confirmed email, not deleted, not unsubscribed. */
+function savingsTipRecipients(): User[] {
+  const seen = new Set<string>();
+  return users.filter(u => {
+    if (!u || u.id === 'usr_guest' || u.deletedAt || u.reviewSample || u.savingsTipsOptOut || !u.emailVerified) return false;
+    const email = (u.email || '').trim().toLowerCase();
+    if (!email || seen.has(email)) return false;
+    seen.add(email);
+    return true;
+  });
+}
+
+function savingsTipForSlot(slot: string): SavingsTip | undefined {
+  return savingsTips.find(t => t && t.slot === slot);
+}
+
+/** Write (or rewrite) the tip for a send slot. */
+async function writeSavingsTipFor(slot: TipSlot, existing?: SavingsTip): Promise<SavingsTip> {
+  const history = savingsTips.filter(t => t && t.id !== existing?.id && t.status !== 'SKIPPED').sort((a, b) => a.slot.localeCompare(b.slot));
+  const written = await writeTip(slot.theme, history);
+  if (written.note) console.warn('[savings tips] used a hand-written tip:', written.note);
+  const tip: SavingsTip = {
+    id: existing?.id || `tip_${slot.slot}_${crypto.randomBytes(3).toString('hex')}`,
+    slot: slot.slot,
+    sendAt: slot.at.toISOString(),
+    theme: slot.theme,
+    subject: written.subject,
+    title: written.title,
+    body: written.body,
+    action: written.action,
+    source: written.source,
+    ...(written.model ? { model: written.model } : {}),
+    ...(written.libraryId ? { libraryId: written.libraryId } : {}),
+    status: 'DRAFT',
+    createdAt: new Date().toISOString(),
+  };
+  savingsTips = [...savingsTips.filter(t => t && t.id !== tip.id), tip].sort((a, b) => a.slot.localeCompare(b.slot)).slice(-200);
+  requestFlush();
+  return tip;
+}
+
+function sendSavingsTipTo(tip: SavingsTip, user: User): void {
+  const settings = savingsTipsSettings();
+  const unsub = unsubscribeUrl(appUrl(), settings.secret, user.id);
+  const first = (user.displayName || '').split(' ')[0] || 'there';
+  const mail = renderTipEmail(tip, first, appUrl(), unsub);
+  sendEmail({
+    to: user.email,
+    kind: 'savings_tip',
+    subject: mail.subject,
+    text: mail.text,
+    footer: mail.footer,
+    // One-click unsubscribe in Gmail, Yahoo and Apple Mail (RFC 8058).
+    headers: { 'List-Unsubscribe': `<${unsub}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
+    onChange: requestFlush,
+  });
+}
+
+/** Send a tip to everyone, paced so the mail provider isn't flooded. */
+async function sendSavingsTip(tip: SavingsTip): Promise<number> {
+  tip.status = 'SENDING';
+  requestFlush();
+  const recipients = savingsTipRecipients();
+  let sent = 0;
+  for (const u of recipients) {
+    // Someone may unsubscribe while a long send is running.
+    if (u.savingsTipsOptOut) continue;
+    sendSavingsTipTo(tip, u);
+    sent += 1;
+    if (SAVINGS_TIP_SEND_GAP_MS > 0) await new Promise(r => setTimeout(r, SAVINGS_TIP_SEND_GAP_MS));
+  }
+  tip.status = 'SENT';
+  tip.sentAt = new Date().toISOString();
+  tip.recipients = sent;
+  addAuditLog(undefined, 'system', 'Savings tips', 'STATUS_CHANGE' as any, `Savings tip "${tip.title}" sent to ${sent} member(s).`, { tipId: tip.id });
+  requestFlush();
+  return sent;
+}
+
+/**
+ * Every few minutes: write the next tip a day ahead, send a tip that's due,
+ * and skip one that was missed by more than 12 hours.
+ */
+async function savingsTipsTick(now = new Date()): Promise<{ drafted?: string; sent?: number; skipped?: string }> {
+  const result: { drafted?: string; sent?: number; skipped?: string } = {};
+  const settings = savingsTipsSettings();
+  if (!settings.enabled || savingsTipsBusy) return result;
+  savingsTipsBusy = 'tick';
+  try {
+    const due = dueSlot(now);
+    const enabledAt = settings.enabledAt ? new Date(settings.enabledAt).getTime() : 0;
+    if (due && due.at.getTime() >= enabledAt) {
+      let tip = savingsTipForSlot(due.slot);
+      if (!tip) tip = await writeSavingsTipFor(due); // no draft yet (e.g. just turned on): write it now
+      if (tip.status === 'DRAFT') result.sent = await sendSavingsTip(tip);
+    }
+    // A draft whose time passed long ago (server was down): never send it late.
+    for (const t of savingsTips) {
+      if (t?.status === 'DRAFT' && now.getTime() - new Date(t.sendAt).getTime() > LATE_SEND_WINDOW_MS) {
+        t.status = 'SKIPPED';
+        t.skippedReason = 'Missed its send time';
+        result.skipped = t.slot;
+        requestFlush();
+      }
+    }
+    const next = nextSlot(now);
+    if (next.at.getTime() - now.getTime() <= DRAFT_LEAD_MS && !savingsTipForSlot(next.slot)) {
+      result.drafted = (await writeSavingsTipFor(next)).slot;
+    }
+  } catch (err) {
+    console.error('[savings tips] tick error:', err);
+  } finally {
+    savingsTipsBusy = null;
+  }
+  return result;
+}
+
+function startSavingsTipsScheduler(): void {
+  const timer = setInterval(() => { void savingsTipsTick(); }, 5 * 60_000);
+  if (typeof timer.unref === 'function') timer.unref();
+}
+
+function savingsTipsView(now = new Date()) {
+  const settings = savingsTipsSettings();
+  const next = nextSlot(now);
+  return {
+    enabled: settings.enabled,
+    updatedAt: settings.updatedAt,
+    schedule: 'Mondays and Fridays at 9:00 am Eastern',
+    next: { slot: next.slot, sendAt: next.at.toISOString(), theme: next.theme, tip: savingsTipForSlot(next.slot) || null },
+    upcoming: savingsTips.filter(t => t && (t.status === 'DRAFT' || t.status === 'SENDING')).sort((a, b) => a.slot.localeCompare(b.slot)),
+    history: savingsTips.filter(t => t && (t.status === 'SENT' || t.status === 'SKIPPED')).sort((a, b) => b.slot.localeCompare(a.slot)).slice(0, 20),
+    recipients: savingsTipRecipients().length,
+    unsubscribed: users.filter(u => u && !u.deletedAt && u.savingsTipsOptOut).length,
+    writer: tipProviders().length ? `AI (${tipProviders().join(', then ')}), hand-written tips as backup` : 'Hand-written tips (no AI provider configured)',
+    mailer: getMailerStatus().configured,
+  };
+}
+
+function requireAdminUser(req: Request, res: Response): User | null {
+  const admin = getCurrentUser(req);
+  if (!admin || !checkIsAdmin(req)) {
+    res.status(403).json({ error: 'Access denied. Administrator role required.' });
+    return null;
+  }
+  return admin;
+}
+
+app.get('/api/admin/savings-tips', (req: Request, res: Response) => {
+  if (!requireAdminUser(req, res)) return;
+  res.json(savingsTipsView());
+});
+
+app.post('/api/admin/savings-tips/settings', (req: Request, res: Response) => {
+  const admin = requireAdminUser(req, res);
+  if (!admin) return;
+  if (typeof req.body?.enabled !== 'boolean') return res.status(400).json({ error: 'INVALID_INPUT', message: 'enabled (true or false) is required.' });
+  const settings = savingsTipsSettings();
+  if (req.body.enabled && !settings.enabled) settings.enabledAt = new Date().toISOString();
+  settings.enabled = req.body.enabled;
+  settings.updatedAt = new Date().toISOString();
+  settings.updatedBy = admin.id;
+  addAuditLog(undefined, admin.id, admin.displayName, 'STATUS_CHANGE' as any, `Savings tips turned ${settings.enabled ? 'on' : 'off'}.`, {});
+  requestFlush();
+  // Turning it on: write the next draft straight away so it can be reviewed.
+  if (settings.enabled) void savingsTipsTick();
+  res.json(savingsTipsView());
+});
+
+/** Write (or rewrite) the next tip now. */
+app.post('/api/admin/savings-tips/generate', async (req: Request, res: Response) => {
+  const admin = requireAdminUser(req, res);
+  if (!admin) return;
+  if (savingsTipsBusy) return res.status(409).json({ error: 'BUSY', message: 'A tip is being written or sent. Try again in a minute.' });
+  const next = nextSlot(new Date());
+  const existing = savingsTipForSlot(next.slot);
+  if (existing && existing.status !== 'DRAFT') return res.status(409).json({ error: 'NOT_A_DRAFT', message: 'That tip has already gone out.' });
+  savingsTipsBusy = 'generate';
+  try {
+    const tip = await writeSavingsTipFor(next, existing);
+    addAuditLog(undefined, admin.id, admin.displayName, 'STATUS_CHANGE' as any, `Savings tip for ${tip.slot} ${existing ? 'rewritten' : 'written'} (${tip.source}).`, { tipId: tip.id });
+    res.json({ tip, view: savingsTipsView() });
+  } catch (err) {
+    res.status(500).json({ error: 'WRITE_FAILED', message: 'The tip could not be written. Try again.' });
+  } finally {
+    savingsTipsBusy = null;
+  }
+});
+
+// Tests and support: run the scheduler at a given time (DEMO_MODE only).
+app.post('/api/admin/savings-tips/tick', async (req: Request, res: Response) => {
+  if (!requireAdminUser(req, res)) return;
+  if (!DEMO_MODE) return res.status(404).json({ error: 'NOT_FOUND' });
+  const now = req.body?.now ? new Date(String(req.body.now)) : new Date();
+  if (Number.isNaN(now.getTime())) return res.status(400).json({ error: 'INVALID_INPUT', message: 'now must be a date.' });
+  res.json(await savingsTipsTick(now));
+});
+
+app.post('/api/admin/savings-tips/:id', (req: Request, res: Response) => {
+  const admin = requireAdminUser(req, res);
+  if (!admin) return;
+  const tip = savingsTips.find(t => t && t.id === req.params.id);
+  if (!tip) return res.status(404).json({ error: 'NOT_FOUND', message: 'Tip not found.' });
+  if (tip.status !== 'DRAFT') return res.status(409).json({ error: 'NOT_A_DRAFT', message: 'Only a tip that hasn\'t gone out can be edited.' });
+  const checked = checkTip({ subject: req.body?.subject ?? tip.subject, title: req.body?.title ?? tip.title, body: req.body?.body ?? tip.body, action: req.body?.action ?? tip.action });
+  if ('reason' in checked) return res.status(400).json({ error: 'INVALID_TIP', message: `This tip can't go out: it ${checked.reason}.` });
+  Object.assign(tip, checked.tip, { source: 'admin' as const, editedAt: new Date().toISOString(), editedBy: admin.id });
+  delete tip.libraryId;
+  addAuditLog(undefined, admin.id, admin.displayName, 'STATUS_CHANGE' as any, `Savings tip for ${tip.slot} edited.`, { tipId: tip.id });
+  requestFlush();
+  res.json({ tip });
+});
+
+app.post('/api/admin/savings-tips/:id/skip', (req: Request, res: Response) => {
+  const admin = requireAdminUser(req, res);
+  if (!admin) return;
+  const tip = savingsTips.find(t => t && t.id === req.params.id);
+  if (!tip) return res.status(404).json({ error: 'NOT_FOUND', message: 'Tip not found.' });
+  const skip = req.body?.skip !== false;
+  if (skip && tip.status !== 'DRAFT') return res.status(409).json({ error: 'NOT_A_DRAFT', message: 'Only a tip that hasn\'t gone out can be skipped.' });
+  if (!skip && (tip.status !== 'SKIPPED' || new Date(tip.sendAt).getTime() <= Date.now())) return res.status(409).json({ error: 'CANNOT_RESTORE', message: 'Only a skipped tip whose send time hasn\'t passed can be restored.' });
+  tip.status = skip ? 'SKIPPED' : 'DRAFT';
+  if (skip) tip.skippedReason = `Skipped by ${admin.displayName || 'an admin'}`; else delete tip.skippedReason;
+  addAuditLog(undefined, admin.id, admin.displayName, 'STATUS_CHANGE' as any, `Savings tip for ${tip.slot} ${skip ? 'skipped' : 'restored'}.`, { tipId: tip.id });
+  requestFlush();
+  res.json({ tip });
+});
+
+/** Send the tip to the admin's own email to see how it looks. */
+app.post('/api/admin/savings-tips/:id/test', (req: Request, res: Response) => {
+  const admin = requireAdminUser(req, res);
+  if (!admin) return;
+  const tip = savingsTips.find(t => t && t.id === req.params.id);
+  if (!tip) return res.status(404).json({ error: 'NOT_FOUND', message: 'Tip not found.' });
+  const me = users.find(u => u && u.id === admin.id) || admin;
+  if (!me.email) return res.status(400).json({ error: 'NO_EMAIL', message: 'Your account has no email address.' });
+  sendSavingsTipTo({ ...tip, subject: `[Test] ${tip.subject}` }, me);
+  res.json({ success: true, to: me.email });
+});
+
+// Members: turn savings tips on or off (Edit Profile).
+app.post('/api/users/email-preferences', (req: Request, res: Response) => {
+  const user = getCurrentUser(req);
+  if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+  if (typeof req.body?.savingsTips !== 'boolean') return res.status(400).json({ error: 'INVALID_INPUT', message: 'savingsTips (true or false) is required.' });
+  const target = users.find(u => u && u.id === user.id) || user;
+  if (req.body.savingsTips) delete target.savingsTipsOptOut; else target.savingsTipsOptOut = true;
+  saveUsersToDisk();
+  res.json({ success: true, savingsTips: !target.savingsTipsOptOut });
+});
+
+// The unsubscribe link in every tip. GET shows a confirmation button (mail
+// scanners open links, so a visit alone changes nothing); POST unsubscribes,
+// including mail apps' one-click unsubscribe (RFC 8058).
+function unsubscribePage(title: string, message: string, form?: { u: string; t: string }): string {
+  const button = form
+    ? `<form method="post" action="/api/email/unsubscribe?u=${encodeURIComponent(form.u)}&amp;t=${encodeURIComponent(form.t)}"><button type="submit">Unsubscribe</button></form>`
+    : `<a class="link" href="${escapeHtml(appUrl())}">Go to MutualPool</a>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title>
+<style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#F8FAFC;color:#0F172A;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center}main{padding:32px 24px;max-width:380px}h1{font-size:22px;margin:0 0 8px}p{color:#475569;line-height:1.5;margin:0 0 24px}button,.link{display:inline-block;background:#005FB8;color:#fff;border:0;font:inherit;font-weight:600;padding:14px 24px;border-radius:12px;cursor:pointer;text-decoration:none}</style></head>
+<body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>${button}</main></body></html>`;
+}
+function unsubscribeTarget(req: Request): User | null {
+  const u = String(req.query.u || '');
+  const user = users.find(x => x && x.id === u);
+  return user && verifyUnsubscribeToken(savingsTipsSettings().secret, user.id, req.query.t) ? user : null;
+}
+app.get('/api/email/unsubscribe', (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const user = unsubscribeTarget(req);
+  if (!user) return res.status(400).type('html').send(unsubscribePage('Link not recognised', 'This unsubscribe link is incomplete or out of date. You can turn savings tips off in the app under Edit Profile.'));
+  if (user.savingsTipsOptOut) return res.type('html').send(unsubscribePage("You're unsubscribed", "You won't get savings tips any more. Emails about your pods and payments still arrive as usual."));
+  res.type('html').send(unsubscribePage('Stop savings tips?', "You'll stop getting the Monday and Friday savings tips. Emails about your pods and payments will still arrive.", { u: user.id, t: String(req.query.t) }));
+});
+app.post('/api/email/unsubscribe', (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const user = unsubscribeTarget(req);
+  if (!user) return res.status(400).type('html').send(unsubscribePage('Link not recognised', 'This unsubscribe link is incomplete or out of date. You can turn savings tips off in the app under Edit Profile.'));
+  if (!user.savingsTipsOptOut) {
+    user.savingsTipsOptOut = true;
+    saveUsersToDisk();
+  }
+  res.type('html').send(unsubscribePage("You're unsubscribed", "You won't get savings tips any more. Changed your mind? Turn them back on in the app under Edit Profile."));
+});
 
 // --- Public: the landing page ---
 
@@ -16316,6 +16622,8 @@ function registerPersistentState(): void {
   registerCollection({ collection: 'heroPerformance', get: () => heroPerformance, set: docs => { heroPerformance = docs; } });
   registerCollection({ collection: 'heroSettings', get: () => (heroSettingsDoc ? [heroSettingsDoc] : []), set: docs => { heroSettingsDoc = (docs && docs[0]) || null; } });
   registerCollection({ collection: 'heroRuns', get: () => heroRuns, set: docs => { heroRuns = docs; } });
+  registerCollection({ collection: 'savingsTips', get: () => savingsTips, set: docs => { savingsTips = docs; } });
+  registerCollection({ collection: 'savingsTipsSettings', get: () => (savingsTipsSettingsDoc ? [savingsTipsSettingsDoc] : []), set: docs => { savingsTipsSettingsDoc = (docs && docs[0]) || null; } });
   registerCollection({ collection: 'financialProfiles', get: () => financialProfiles, set: docs => { financialProfiles = docs; } });
   registerCollection({ collection: 'savingsRanges', get: () => savingsRanges, set: docs => { savingsRanges = docs; } });
   registerCollection({ collection: 'creatorProfiles', get: () => creatorProfiles, set: docs => { creatorProfiles = docs; } });
@@ -16367,6 +16675,7 @@ async function startServer() {
   }
   (app as any).locals.startSweepScheduler?.();
   startHeroScheduler();
+  startSavingsTipsScheduler();
 
   configureChatManager({
     verifyToken: verifySocketToken,
