@@ -1327,11 +1327,11 @@ export const en = {
   "createPod.lifetimeMatchClaimed":
     "Lifetime Welcome Match Claimed (${amount}.00)",
   "createPod.oneMatchLimit": "1 match per account limit",
-  "createPod.kycRequiredTitle": "Stripe Identity Verification Required",
+  "createPod.kycRequiredTitle": "Identity Verification Required",
   "createPod.kycRequiredBadge": "KYC Required",
   "createPod.kycRequiredDesc":
     "Federal banking rules require identity verification before creating or managing mutual savings pools.",
-  "createPod.completeKycBtn": "Complete Stripe Identity Verification Now",
+  "createPod.completeKycBtn": "Complete Identity Verification Now",
   "createPod.limitReachedTitle": "Pod Creation Limit Reached",
   "createPod.limitPolicyTitle": "3-Pod Creation Limit (Anti-Fraud Policy)",
   "createPod.activePodsBadge": "{current} / 3 Active Pods",
