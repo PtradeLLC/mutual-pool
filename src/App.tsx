@@ -587,6 +587,19 @@ export default function App() {
     }
   }, []);
 
+  // From the "Start or manage a pod" button in a savings tip email: signed-in
+  // members are already on their dashboard; others are asked to sign in.
+  useEffect(() => {
+    if (authLoading) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('ref') !== 'savings_tip') return;
+    params.delete('ref');
+    const rest = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
+    if (!auth.currentUser) handleOpenAuth('LOGIN');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading]);
+
   // Back from Astra.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);

@@ -51,12 +51,31 @@ export function escapeHtml(s: string): string {
 
 const DEFAULT_FOOTER = 'This message was sent because of activity on your account.';
 
+/** A call-to-action button under the message (e.g. "Start or manage a pod"). */
+export interface EmailCta {
+  label: string;
+  url: string;
+  /** A short line above the button. */
+  note?: string;
+}
+
+function ctaHtml(cta: EmailCta): string {
+  // Table-based button: renders in Outlook and Gmail as well as Apple Mail.
+  return `<div style="margin:24px 0 8px;padding:20px;background:#F1F5F9;border-radius:12px;text-align:center">
+${cta.note ? `<p style="margin:0 0 14px;font-weight:600">${escapeHtml(cta.note)}</p>` : ''}<table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center"><tr><td style="border-radius:10px;background:#005FB8">
+<a href="${escapeHtml(cta.url)}" style="display:inline-block;padding:13px 26px;color:#ffffff;font-weight:700;text-decoration:none;border-radius:10px">${escapeHtml(cta.label)}</a>
+</td></tr></table></div>`;
+}
+
 // Minimal HTML wrapper so plain-text bodies read well in mail clients. A
 // footer's trailing URL becomes a link (e.g. "Unsubscribe: https://…").
-function wrapHtml(subject: string, text: string, footer = DEFAULT_FOOTER): string {
-  const paragraphs = text.split(/\n{2,}/).map(p => `<p style="margin:0 0 12px">${escapeHtml(p).replace(/\n/g, '<br>')}</p>`).join('');
-  const m = footer.match(/^(.*?)(https:\/\/\S+)$/s);
-  const footerHtml = m ? `${escapeHtml(m[1])}<a href="${escapeHtml(m[2])}" style="color:#6b7280">${escapeHtml(m[2].length > 60 ? 'this link' : m[2])}</a>` : escapeHtml(footer);
+function wrapHtml(subject: string, text: string, footer = DEFAULT_FOOTER, cta?: EmailCta): string {
+  const paragraphs = text.split(/\n{2,}/).map(p => `<p style="margin:0 0 12px">${escapeHtml(p).replace(/\n/g, '<br>')}</p>`).join('') + (cta ? ctaHtml(cta) : '');
+  // "… Unsubscribe: https://…" → "… Unsubscribe" with the word as the link.
+  const m = footer.match(/^(.*?)(?:([A-Z][A-Za-z ]{1,30}):\s*)?(https?:\/\/\S+)$/s);
+  const footerHtml = m
+    ? `${escapeHtml(m[1])}<a href="${escapeHtml(m[3])}" style="color:#6b7280">${escapeHtml(m[2] || (m[3].length > 60 ? 'this link' : m[3]))}</a>`
+    : escapeHtml(footer);
   return `<!doctype html><html><body style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5;color:#111827;max-width:560px;margin:0 auto;padding:24px">
 <h2 style="font-size:18px;margin:0 0 16px">${escapeHtml(subject)}</h2>${paragraphs}
 <p style="color:#6b7280;font-size:12px;margin-top:24px">MutualPool · ${footerHtml}</p>
@@ -86,14 +105,16 @@ async function deliver(mail: OutboundEmail): Promise<{ id?: string }> {
 
 // Fire-and-forget: never throws, never blocks the caller's response.
 // footer: replaces the default footer line (shown in both the text and HTML).
-export function sendEmail(input: { to: string | undefined | null; subject: string; text: string; kind: string; footer?: string; headers?: Record<string, string>; onChange?: () => void }): OutboundEmail | null {
+// cta: a button under the message (a "Label: URL" line in the plain text).
+export function sendEmail(input: { to: string | undefined | null; subject: string; text: string; kind: string; footer?: string; cta?: EmailCta; headers?: Record<string, string>; onChange?: () => void }): OutboundEmail | null {
   if (!isEmail(input.to)) return null;
+  const ctaText = input.cta ? `\n\n${input.cta.note ? `${input.cta.note}\n` : ''}${input.cta.label}: ${input.cta.url}` : '';
   const mail: OutboundEmail = {
     id: `mail_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
     to: input.to,
     subject: input.subject.slice(0, 200),
-    text: input.footer ? `${input.text}\n\n--\n${input.footer}` : input.text,
-    html: wrapHtml(input.subject, input.text, input.footer),
+    text: `${input.text}${ctaText}${input.footer ? `\n\n--\n${input.footer}` : ''}`,
+    html: wrapHtml(input.subject, input.text, input.footer, input.cta),
     kind: input.kind,
     ...(input.headers ? { headers: input.headers } : {}),
     status: 'QUEUED',

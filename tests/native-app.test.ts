@@ -78,6 +78,7 @@ test('Apple and Google app-link files: only when configured, for the app id', ()
   const comps = aasa.applinks.details[0].components;
   assert.ok(comps.some((c: any) => c['/'] === '/c/*'));
   assert.ok(comps.some((c: any) => c['/'] === '/' && c['?']?.podId === '*'));
+  assert.ok(comps.some((c: any) => c['/'] === '/' && c['?']?.ref === 'savings_tip'), 'savings tip button opens the app');
   assert.ok(!comps.some((c: any) => c['/'] === '/*'), 'the whole site does not open in the app');
 
   assert.equal(androidAssetLinks({}), null);

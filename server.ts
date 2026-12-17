@@ -11630,6 +11630,7 @@ function sendSavingsTipTo(tip: SavingsTip, user: User): void {
     subject: mail.subject,
     text: mail.text,
     footer: mail.footer,
+    cta: mail.cta,
     // One-click unsubscribe in Gmail, Yahoo and Apple Mail (RFC 8058).
     headers: { 'List-Unsubscribe': `<${unsub}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
     onChange: requestFlush,
