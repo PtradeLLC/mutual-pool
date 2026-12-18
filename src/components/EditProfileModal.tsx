@@ -81,6 +81,8 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
   };
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState('');
+  // Every hook must run before the early return below (React error #310 otherwise).
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   if (!isOpen) return null;
 
@@ -96,7 +98,6 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
 
   // The photo is uploaded straight away; the server resizes it and returns a
   // short URL, which is what gets saved with the profile.
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';

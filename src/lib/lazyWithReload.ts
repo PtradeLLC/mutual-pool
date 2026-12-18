@@ -10,6 +10,16 @@ import { lazy, type ComponentType } from 'react';
 const RELOAD_KEY = 'mp_chunk_reload_at';
 const RELOAD_WINDOW_MS = 60_000;
 
+// Set once a reload for a new version has started. Until the page goes, any
+// screen that fails to load just waits instead of showing the error screen:
+// the same missing file can be reported twice (Vite's preload event, then the
+// import itself), and when Vite's event is handled the import resolves to
+// nothing, so the screen code reads from undefined.
+let reloadPending = false;
+export const isReloadPending = () => reloadPending;
+/** Tests only: forget that a reload started. */
+export const resetReloadStateForTests = () => { reloadPending = false; };
+
 export function isChunkLoadError(err: unknown): boolean {
   const message = String((err as any)?.message || err || '');
   return /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS|ChunkLoadError|Loading chunk \S+ failed/i.test(message);
@@ -27,22 +37,26 @@ export function reloadForNewVersion(): boolean {
     if ((window as any).__mpChunkReloaded) return false;
     (window as any).__mpChunkReloaded = true;
   }
+  reloadPending = true;
   window.location.reload();
   return true;
 }
 
-export function lazyWithReload<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
-  return lazy(async () => {
-    try {
-      return await load();
-    } catch (err) {
-      if (isChunkLoadError(err) && reloadForNewVersion()) {
-        // Keep the spinner up while the page reloads.
-        return new Promise<{ default: T }>(() => {});
-      }
-      throw err;
+/** Load a screen; if its file is gone because of a deploy, reload and wait (never resolves). */
+export async function loadOrWaitForReload<M>(load: () => Promise<M>): Promise<M> {
+  try {
+    return await load();
+  } catch (err) {
+    // Keep the spinner up while the page reloads.
+    if (reloadPending || (isChunkLoadError(err) && reloadForNewVersion())) {
+      return new Promise<M>(() => {});
     }
-  });
+    throw err;
+  }
+}
+
+export function lazyWithReload<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
+  return lazy(() => loadOrWaitForReload(load));
 }
 
 // Vite reports failed preloads of a screen's dependencies with this event.
