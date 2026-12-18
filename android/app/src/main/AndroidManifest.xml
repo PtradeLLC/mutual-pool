@@ -30,10 +30,7 @@
                 <data android:host="www.themutualpool.com" />
                 <data android:path="/" />
                 <data android:pathPrefix="/c/" />
-                <data android:path="/creators" />
                 <data android:path="/creator" />
-                <data android:path="/partners" />
-                <data android:path="/advertise" />
                 <data android:pathPrefix="/app-return" />
             </intent-filter>
 

@@ -1162,9 +1162,9 @@ export const fr: Record<TranslationKey, string> = {
   'auth.useEmailSignIn': 'Connexion par e-mail',
   'auth.usePhoneSignIn': 'Connexion par téléphone',
   'auth.orChooseMethod': 'Ou choisir une méthode',
-  'auth.tabEmailSignIn': 'Connexion e-mail',
+  'auth.tabEmailSignIn': 'E-mail',
   'auth.tabCreateAccount': 'Créer un compte',
-  'auth.tabPhoneSms': 'SMS Téléphone',
+  'auth.tabPhoneSms': 'Téléphone',
   'auth.emailLabel': 'Adresse e-mail',
   'auth.emailPlaceholder': 'you@example.com',
   'auth.passwordLabel': 'Mot de passe',
@@ -2418,6 +2418,16 @@ export const fr: Record<TranslationKey, string> = {
   'partners.faq4Q': 'S\'agit-il d\'un produit de prêt ?',
   'partners.faq4A': 'Non. Pas d\'intérêts, pas de vérification de crédit et rien à rembourser. Les membres mettent en commun leur propre argent et le reçoivent à tour de rôle.',
   'partners.backToSite': 'Retour à MutualPool',
+  // iOS/Android welcome screen (src/components/NativeWelcome.tsx)
+  'appWelcome.title': 'Épargnez avec des personnes de confiance',
+  'appWelcome.subtitle': 'Des groupes d\'épargne hebdomadaires avec vos amis, votre famille et vos collègues. Chacun cotise, chacun a son tour. Sans intérêts ni vérification de crédit.',
+  'appWelcome.howItWorks': 'Comment ça marche',
+  'appWelcome.createAccount': 'Créer un compte',
+  'appWelcome.signIn': 'Se connecter',
+  'appWelcome.agreePrefix': 'En continuant, vous acceptez les',
+  'appWelcome.terms': 'Conditions',
+  'appWelcome.and': 'et la',
+  'appWelcome.privacy': 'Politique de confidentialité',
 
   // Les cinq principes de MutualPool
   'principles.title': 'Les cinq principes de MutualPool',

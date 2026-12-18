@@ -2,4 +2,6 @@
 <resources>
     <!-- MutualPool blue: push notification accent. -->
     <color name="notification_accent">#005FB8</color>
+    <!-- Launch screen background: the same as the animated logo's (src/components/AppIntro.tsx). -->
+    <color name="splash_background">#F8FAFC</color>
 </resources>
