@@ -92,13 +92,38 @@ function loadServerMediaFromServer(): void {
   }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ATTRS });
 }
 
+/**
+ * Whether to play the animated logo (src/components/AppIntro.tsx): once per
+ * app launch. A link that opens the app reloads the page, and that doesn't
+ * replay it (sessionStorage lasts until the app is closed).
+ */
+export function claimAppIntro(): boolean {
+  if (!isNativeApp()) return false;
+  try {
+    if (sessionStorage.getItem('mp_app_intro_shown')) return false;
+    sessionStorage.setItem('mp_app_intro_shown', '1');
+  } catch { /* storage unavailable: play it */ }
+  return true;
+}
+
+/** Hide the phone's still launch image (the animated logo calls this on its first frame). */
+export function hideLaunchScreen(): void {
+  if (!isNativeApp()) return;
+  void import('@capacitor/splash-screen').then(({ SplashScreen }) => SplashScreen.hide({ fadeOutDuration: 0 })).catch(() => {});
+}
+
+/** Pages for businesses (partners, advertisers, creators) live on the website, not in the app. */
+export function openOnWebsite(path: string): void {
+  void openExternal(`${API_ORIGIN}${path}`);
+}
+
 let started = false;
 
 /**
  * App-only setup: status bar, splash screen, Android back button, and links
  * that open the app (invite links, sleeve QR codes, returns from Stripe).
  */
-export async function initNativeApp(): Promise<void> {
+export async function initNativeApp(opts: { introWillShow?: boolean } = {}): Promise<void> {
   if (!isNativeApp() || started) return;
   started = true;
   document.documentElement.classList.add('native-app', `native-${nativePlatform()}`);
@@ -134,5 +159,6 @@ export async function initNativeApp(): Promise<void> {
     else App.minimizeApp().catch(() => {});
   });
 
-  SplashScreen.hide().catch(() => {});
+  // The animated logo hides the launch image itself, on its first frame.
+  if (!opts.introWillShow) SplashScreen.hide().catch(() => {});
 }

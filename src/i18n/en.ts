@@ -1274,9 +1274,9 @@ export const en = {
   "auth.useEmailSignIn": "Use Email Sign In",
   "auth.usePhoneSignIn": "Use Phone Sign In",
   "auth.orChooseMethod": "Or choose method",
-  "auth.tabEmailSignIn": "Email Sign In",
+  "auth.tabEmailSignIn": "Email",
   "auth.tabCreateAccount": "Create Account",
-  "auth.tabPhoneSms": "Phone SMS",
+  "auth.tabPhoneSms": "Phone",
   "auth.emailLabel": "Firebase Email Address",
   "auth.emailPlaceholder": "you@example.com",
   "auth.passwordLabel": "Password",
@@ -2757,6 +2757,16 @@ export const en = {
   'partners.faq4Q': 'Is this a loan product?',
   'partners.faq4A': 'No. There is no interest, no credit check and nothing to repay. Members pool their own money and take turns receiving it.',
   'partners.backToSite': 'Back Home',
+  // iOS/Android welcome screen (src/components/NativeWelcome.tsx)
+  'appWelcome.title': 'Save together with people you trust',
+  'appWelcome.subtitle': 'Weekly savings circles with friends, family and coworkers. Everyone pays in, everyone gets a turn. No interest and no credit checks.',
+  'appWelcome.howItWorks': 'How it works',
+  'appWelcome.createAccount': 'Create account',
+  'appWelcome.signIn': 'Sign in',
+  'appWelcome.agreePrefix': 'By continuing you agree to the',
+  'appWelcome.terms': 'Terms',
+  'appWelcome.and': 'and',
+  'appWelcome.privacy': 'Privacy Policy',
 
   // The five MutualPool principles
   'principles.title': 'The five MutualPool principles',

@@ -9,7 +9,8 @@ import { LanguageProvider } from './i18n';
 import { installFetchInterceptor } from './lib/apiClient.ts';
 import { installTelemetry } from './lib/telemetry.ts';
 import { installChunkReloadHandler } from './lib/lazyWithReload.ts';
-import { initNativeApp } from './lib/native.ts';
+import { initNativeApp, claimAppIntro, hideLaunchScreen } from './lib/native.ts';
+import { AppIntro } from './components/AppIntro.tsx';
 import './index.css';
 
 // Initialize global authenticated API interceptor
@@ -18,8 +19,10 @@ installFetchInterceptor();
 installTelemetry();
 // After a deploy, a page still running the old version reloads once instead of crashing.
 installChunkReloadHandler();
-// iOS and Android apps only: links that open the app, status bar, back button.
-void initNativeApp();
+// iOS and Android apps only: links that open the app, status bar, back button,
+// and the animated logo once per launch.
+const showAppIntro = claimAppIntro();
+void initNativeApp({ introWillShow: showAppIntro });
 
 if (typeof window !== 'undefined') {
   // Suppress unhandled errors from crypto/wallet browser extensions
@@ -133,6 +136,7 @@ createRoot(document.getElementById('root')!).render(
           <ToastProvider>
             <App />
             <AppUpdateGate />
+            {showAppIntro && <AppIntro onShown={hideLaunchScreen} />}
           </ToastProvider>
         </LanguageProvider>
       </CountryProvider>

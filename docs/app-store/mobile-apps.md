@@ -16,6 +16,10 @@ website itself is unchanged and stays online.
 | Invite links, creator pages, sleeve QR links | open the website | open the app once app links are set up (below) |
 | Promo video | site | streamed from the site (not bundled) |
 | Old versions | always current | below `MIN_APP_VERSION` the app asks the member to update |
+| Opening | homepage | the phone's still launch image, then the animated logo once per launch (src/components/AppIntro.tsx) |
+| Signed out | homepage | a welcome screen: Create account / Sign in (src/components/NativeWelcome.tsx) |
+| Signed in | dashboard | dashboard (no homepage) |
+| Partners, Advertise, Creators pages | in the site | open the website in the in-app browser |
 
 App id (both stores): `com.themutualpool.app`. It can't be changed after the
 first store upload. To change it, edit `capacitor.config.ts`,
@@ -95,6 +99,11 @@ website as they do today.
    `MIN_APP_VERSION` after the new version is live in both stores.
 
 ## Icons and launch screen
+The launch image is always light (also in dark mode) and the animated logo
+starts at the same size and place, so the two look like one animation. If you
+change `resources/splash.png`, keep the logo centred at 760 px on the 2732 px
+square, or update `SPLASH_LOGO_RATIO` in `src/components/AppIntro.tsx`.
+
 `resources/icon-only.png` (1024×1024) and `resources/splash*.png` are
 placeholders made from the 512-pixel logo. For the store, replace
 `resources/icon-only.png` with a sharp 1024×1024 square icon with no
@@ -102,7 +111,8 @@ transparency (a simpler mark without the small tagline reads better at
 phone-icon size), then run:
 
 ```bash
-npx @capacitor/assets@3 generate --assetPath resources --iconBackgroundColor '#F1EEEA' --iconBackgroundColorDark '#F1EEEA' --splashBackgroundColor '#F8FAFC' --splashBackgroundColorDark '#0F172A'
+cp resources/splash.png resources/splash-dark.png   # the launch image stays light in dark mode
+npx @capacitor/assets@3 generate --assetPath resources --iconBackgroundColor '#F1EEEA' --iconBackgroundColorDark '#F1EEEA' --splashBackgroundColor '#F8FAFC' --splashBackgroundColorDark '#F8FAFC'
 git checkout -- public/      # the tool also rewrites the website's icons and manifest; keep those
 rm -rf icons
 ```

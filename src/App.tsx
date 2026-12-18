@@ -65,7 +65,8 @@ const CreateCampaignModal = lazyWithReload(() => import('./components/CreateCamp
 import { onAuthStateChanged, signOut, sendEmailVerification } from 'firebase/auth';
 import { SetupGuidePanel } from './components/SetupGuidePanel';
 import { buildSetupGuide, type SetupStepId } from './lib/setupGuide';
-import { openExternal } from './lib/native';
+import { openExternal, isNativeApp, openOnWebsite } from './lib/native';
+import { NativeWelcome } from './components/NativeWelcome';
 import { registerForPush, unregisterPush } from './lib/nativePush';
 import { nativeSignOut } from './lib/nativeAuth';
 import { SESSION_LOST_EVENT, resetSessionLostFlag } from './lib/apiClient';
@@ -286,7 +287,10 @@ export default function App() {
   const [openSubmitPerkDirectly, setOpenSubmitPerkDirectly] = useState(false);
   const [advertiserInitialTab, setAdvertiserInitialTab] = useState<'metrics' | 'media-kit'>('media-kit');
 
+  // In the iOS/Android apps, pages for businesses (partners, advertisers,
+  // creators) open on the website instead.
   const handleOpenPartners = () => {
+    if (isNativeApp()) { openOnWebsite('/partners'); return; }
     setViewMode('PARTNERS');
     try { window.history.pushState({}, '', '/partners'); } catch { /* ignore */ }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -298,6 +302,7 @@ export default function App() {
   };
 
   const handleOpenCreators = () => {
+    if (isNativeApp()) { openOnWebsite('/creators'); return; }
     setViewMode('CREATORS');
     try { window.history.pushState({}, '', '/creators'); } catch { /* ignore */ }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -324,6 +329,7 @@ export default function App() {
   };
 
   const handleOpenAdvertiser = (tab: 'metrics' | 'media-kit' = 'media-kit') => {
+    if (isNativeApp()) { openOnWebsite('/advertise'); return; }
     setAdvertiserInitialTab(tab);
     setViewMode('ADVERTISER');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -586,6 +592,11 @@ export default function App() {
       // storage or network unavailable: not counted
     }
   }, []);
+
+  // iOS/Android apps: there's no homepage; signed-in members go to the dashboard.
+  useEffect(() => {
+    if (isNativeApp() && currentUser && currentUser.id !== 'usr_guest' && viewMode === 'LANDING') setViewMode('DASHBOARD');
+  }, [currentUser, viewMode]);
 
   // From the "Start or manage a pod" button in a savings tip email: signed-in
   // members are already on their dashboard; others are asked to sign in.
@@ -1661,38 +1672,49 @@ export default function App() {
     <ChatProvider currentUser={currentUser} availablePods={myPods}>
       {viewMode === 'LANDING' ? (
         <>
-          <LandingPage
-            onOpenPartners={handleOpenPartners}
-            onOpenCreators={handleOpenCreators}
-            allPods={allPods}
-            currentUser={currentUser}
-            onOpenAuth={handleOpenAuth}
-            onSelectUser={handleAuthSuccess}
-            onGoToDashboard={(tab) => {
-              if (tab) setActiveTab(tab);
-              setViewMode('DASHBOARD');
-              // Landing-page buttons that target a specific section scroll to it
-              // (the helper waits for the dashboard to render); "My Pods" stays at the top.
-              if (tab && tab !== 'my-pods') scrollToTabSection(tab);
-            }}
-            onLogout={handleLogout}
-            onOpenAbout={() => setShowAboutModal(true)}
-            onOpenHowItWorks={() => setShowHowItWorksModal(true)}
-            onOpenFaq={() => setShowFaqModal(true)}
-            onOpenContact={() => setShowContactModal(true)}
-            onOpenAdvertiser={() => handleOpenAdvertiser('media-kit')}
-            onOpenSubmitPerk={() => {
-              if (!currentUser || currentUser.id === 'usr_guest') {
-                setOpenSubmitPerkDirectly(true);
-                handleOpenAuth('LOGIN');
-              } else {
+          {isNativeApp() && !currentUser ? (
+            // iOS/Android apps: a simple welcome screen instead of the website's homepage.
+            <NativeWelcome
+              onCreateAccount={() => handleOpenAuth('REGISTER')}
+              onSignIn={() => handleOpenAuth('LOGIN')}
+              onOpenHowItWorks={() => setShowHowItWorksModal(true)}
+              onOpenTerms={() => setShowTermsModal(true)}
+              onOpenPrivacy={() => setShowPrivacyModal(true)}
+            />
+          ) : (
+            <LandingPage
+              onOpenPartners={handleOpenPartners}
+              onOpenCreators={handleOpenCreators}
+              allPods={allPods}
+              currentUser={currentUser}
+              onOpenAuth={handleOpenAuth}
+              onSelectUser={handleAuthSuccess}
+              onGoToDashboard={(tab) => {
+                if (tab) setActiveTab(tab);
                 setViewMode('DASHBOARD');
-                setActiveTab('perks');
-                setOpenSubmitPerkDirectly(true);
-                scrollToTabSection('perks');
-              }
-            }}
-          />
+                // Landing-page buttons that target a specific section scroll to it
+                // (the helper waits for the dashboard to render); "My Pods" stays at the top.
+                if (tab && tab !== 'my-pods') scrollToTabSection(tab);
+              }}
+              onLogout={handleLogout}
+              onOpenAbout={() => setShowAboutModal(true)}
+              onOpenHowItWorks={() => setShowHowItWorksModal(true)}
+              onOpenFaq={() => setShowFaqModal(true)}
+              onOpenContact={() => setShowContactModal(true)}
+              onOpenAdvertiser={() => handleOpenAdvertiser('media-kit')}
+              onOpenSubmitPerk={() => {
+                if (!currentUser || currentUser.id === 'usr_guest') {
+                  setOpenSubmitPerkDirectly(true);
+                  handleOpenAuth('LOGIN');
+                } else {
+                  setViewMode('DASHBOARD');
+                  setActiveTab('perks');
+                  setOpenSubmitPerkDirectly(true);
+                  scrollToTabSection('perks');
+                }
+              }}
+            />
+          )}
 
           <AuthModal
             isOpen={showAuthModal}
@@ -1738,38 +1760,41 @@ export default function App() {
             onOpenPrivacy={() => setShowPrivacyModal(true)}
           />
 
-          <VoiceAgent
-            directPay={directPayOn}
-            onOpenCreators={handleOpenCreators}
-            onOpenCreatorDashboard={handleOpenCreatorHub}
-            currentUser={currentUser}
-            activeTab={activeTab}
-            onNavigateTab={(tab) => {
-              setActiveTab(tab);
-              setViewMode('DASHBOARD');
-              scrollToTabSection(tab);
-            }}
-            onOpenCreatePod={() => {
-              setViewMode('DASHBOARD');
-              setShowCreatePodModal(true);
-            }}
-            onOpenKyc={() => {
-              setViewMode('DASHBOARD');
-              setShowKycModal(true);
-            }}
-            onOpenBank={() => {
-              setViewMode('DASHBOARD');
-              if (directPayOn) setShowPayoutMethodsModal(true); else setShowBankModal(true);
-            }}
-            onOpenHardship={() => {
-              setViewMode('DASHBOARD');
-              setShowHardshipModal(true);
-            }}
-            onOpenAbout={() => setShowAboutModal(true)}
-            onOpenHowItWorks={() => setShowHowItWorksModal(true)}
-            onOpenContact={() => setShowContactModal(true)}
-            onOpenAdvertiser={() => handleOpenAdvertiser('media-kit')}
-          />
+          {/* Lainie's button would cover the app's welcome-screen buttons; she's there after sign-in. */}
+          {!(isNativeApp() && !currentUser) && (
+            <VoiceAgent
+              directPay={directPayOn}
+              onOpenCreators={handleOpenCreators}
+              onOpenCreatorDashboard={handleOpenCreatorHub}
+              currentUser={currentUser}
+              activeTab={activeTab}
+              onNavigateTab={(tab) => {
+                setActiveTab(tab);
+                setViewMode('DASHBOARD');
+                scrollToTabSection(tab);
+              }}
+              onOpenCreatePod={() => {
+                setViewMode('DASHBOARD');
+                setShowCreatePodModal(true);
+              }}
+              onOpenKyc={() => {
+                setViewMode('DASHBOARD');
+                setShowKycModal(true);
+              }}
+              onOpenBank={() => {
+                setViewMode('DASHBOARD');
+                if (directPayOn) setShowPayoutMethodsModal(true); else setShowBankModal(true);
+              }}
+              onOpenHardship={() => {
+                setViewMode('DASHBOARD');
+                setShowHardshipModal(true);
+              }}
+              onOpenAbout={() => setShowAboutModal(true)}
+              onOpenHowItWorks={() => setShowHowItWorksModal(true)}
+              onOpenContact={() => setShowContactModal(true)}
+              onOpenAdvertiser={() => handleOpenAdvertiser('media-kit')}
+            />
+          )}
         </>
       ) : viewMode === 'CREATOR_JOIN' && creatorHandle ? (
         <Suspense fallback={creatorPageFallback}>
