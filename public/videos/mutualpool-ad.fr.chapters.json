@@ -1,6 +1,6 @@
 {
   "language": "fr",
-  "duration": 165.6,
+  "duration": 173.2,
   "chapters": [
     {
       "id": 1,
@@ -12,12 +12,12 @@
     },
     {
       "id": 3,
-      "start": 72.4
+      "start": 72.1
     },
     {
       "id": 4,
-      "start": 115.8
+      "start": 123.3
     }
   ],
-  "generatedAt": "2026-12-25T22:54:49.785Z"
+  "generatedAt": "2026-12-25T23:16:43.359Z"
 }

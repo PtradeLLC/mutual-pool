@@ -681,6 +681,8 @@ export const en = {
   "calculator.fdicStatusLabel.directPay": "Who holds the money:",
   "calculator.fdicEligible.directPay": "You do, never MutualPool",
   "dash.fdicInsuredFooter.directPay": "MutualPool never holds your money. Its fees are billed separately through Stripe.",
+  "howItWorks.step1Desc.directPay": "Start a Trusted Circle and invite people you know with a code, or join one you've been invited to.",
+  "howItWorks.step3Desc.directPay": "Each week it's one member's turn. Everyone else pays them the agreed amount directly, with Cash App, Venmo, PayPal or Zelle.",
   "footer.fdicNotice.directPay": "MutualPool is a technology platform, not a bank. It never holds members' money: members pay each other directly with their own payment apps, and MutualPool organizes, reminds and records. If a member misses a payment, MutualPool's safety net pays the recipient. Its own fees are charged separately through Stripe.",
   "createPod.stripeProtection.directPay": "Every member is identity-verified. Members pay each other directly; MutualPool records every payment, and its safety net pays the recipient if a member misses one.",
   "voiceAgent.q6Label.directPay": "How do I pay my pod?",

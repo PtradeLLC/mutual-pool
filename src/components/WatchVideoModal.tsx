@@ -52,7 +52,10 @@ export const WatchVideoModal: React.FC<WatchVideoModalProps> = ({
   // Which file set is playing. Falls back to English if this language has no dub yet.
   const [videoLang, setVideoLang] = useState(language);
   const [starts, setStarts] = useState<number[]>(FALLBACK_STARTS);
+  // When this recording was made: added to the file addresses, so a browser never replays a saved older video.
+  const [version, setVersion] = useState<string | null>(null);
   const base = filesFor(videoLang);
+  const query = version ? `?v=${version}` : '';
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -73,6 +76,7 @@ export const WatchVideoModal: React.FC<WatchVideoModalProps> = ({
         const data = await r.json();
         if (cancelled || !data?.chapters?.length) return false;
         setVideoLang(lang);
+        setVersion(encodeURIComponent(String(data.generatedAt || '1')));
         setStarts(data.chapters.map((c: { start: number }) => c.start));
         if (typeof data.duration === 'number') setDuration(prev => prev || data.duration);
         return true;
@@ -80,8 +84,11 @@ export const WatchVideoModal: React.FC<WatchVideoModalProps> = ({
         return false;
       }
     };
+    setVersion(null);
     setVideoLang(language);
-    load(language).then(ok => { if (!ok && language !== 'en' && !cancelled) load('en'); });
+    load(language)
+      .then(ok => ok || (language !== 'en' && !cancelled ? load('en') : false))
+      .then(ok => { if (!ok && !cancelled) { setVideoLang('en'); setVersion(''); } });
     return () => { cancelled = true; };
   }, [isOpen, language]);
 
@@ -98,7 +105,7 @@ export const WatchVideoModal: React.FC<WatchVideoModalProps> = ({
       setIsPlaying(false);
       setCurrentTime(0);
     };
-  }, [isOpen, base]);
+  }, [isOpen, base, version]);
 
   // Keep the caption track in sync with the CC toggle.
   useEffect(() => {
@@ -197,10 +204,10 @@ export const WatchVideoModal: React.FC<WatchVideoModalProps> = ({
         <div className="bg-slate-950 text-white relative flex flex-col select-none shrink-0">
           <div className="relative w-full aspect-video bg-black shrink-0">
             <video
-              key={base}
+              key={`${base}${query}`}
               ref={videoRef}
               className="absolute inset-0 w-full h-full"
-              src={`${base}.mp4`}
+              src={version === null ? undefined : `${base}.mp4${query}`}
               poster={`${base}.jpg`}
               playsInline
               preload="metadata"
@@ -214,7 +221,7 @@ export const WatchVideoModal: React.FC<WatchVideoModalProps> = ({
               onError={() => setLoadError(true)}
               onClick={togglePlay}
             >
-              <track kind="captions" srcLang={videoLang} label={t('watchVideo.captionsLabel')} src={`${base}.vtt`} default />
+              <track kind="captions" srcLang={videoLang} label={t('watchVideo.captionsLabel')} src={version === null ? undefined : `${base}.vtt${query}`} default />
             </video>
 
             {loadError && (
