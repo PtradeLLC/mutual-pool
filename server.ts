@@ -10507,7 +10507,7 @@ app.post('/api/campaigns/advertiser-inquiry', async (req: Request, res: Response
 // --- PARTNERS PAGE: pilot requests from employers, fleets, unions and platforms ---
 let partnerInquiries: any[] = [];
 const PARTNER_TYPES = new Set(['fleet', 'warehouse', 'hospitality', 'union', 'platform', 'other']);
-const PARTNER_INTERESTS = new Set(['pods', 'payroll', 'apparel', 'cobrand']);
+const PARTNER_INTERESTS = new Set(['pods', 'perks', 'payroll', 'apparel', 'cobrand']);
 
 app.post('/api/partners/inquiry', publicFormRateLimiter, (req: Request, res: Response) => {
   try {
@@ -10520,7 +10520,7 @@ app.post('/api/partners/inquiry', publicFormRateLimiter, (req: Request, res: Res
       return res.status(400).json({ error: 'VALIDATION', message: 'Organization, contact name and a valid work email are required.' });
     }
     const orgType = PARTNER_TYPES.has(String(b.orgType)) ? String(b.orgType) : 'other';
-    const interests = Array.isArray(b.interests) ? b.interests.map(String).filter(i => PARTNER_INTERESTS.has(i)).slice(0, 4) : [];
+    const interests = Array.isArray(b.interests) ? b.interests.map(String).filter(i => PARTNER_INTERESTS.has(i)).slice(0, 5) : [];
     const workforceSize = Number(b.workforceSize);
     const inquiry = {
       id: `pin_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
