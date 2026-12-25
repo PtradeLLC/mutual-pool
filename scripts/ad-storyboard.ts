@@ -74,9 +74,9 @@ export const SCENES: Scene[] = [
     chapter: 2,
     references: ['main', 'crew'],
     narration: {
-      en: "Here's how it works. You and your crew each put in the same amount every week. Twenty dollars, fifty, whatever your pod agrees on.",
-      es: 'Así funciona. Tú y tu equipo aportan la misma cantidad cada semana. Veinte dólares, cincuenta, lo que acuerde tu grupo.',
-      fr: 'Voilà comment ça marche. Toi et ton équipe versez le même montant chaque semaine. Vingt dollars, cinquante, ce que ton pod décide.',
+      en: 'Here\'s how it works. Your pod agrees on a weekly amount. Twenty dollars, fifty, whatever works for everyone.',
+      es: 'Así funciona. Tu grupo acuerda una cantidad semanal. Veinte dólares, cincuenta, lo que funcione para todos.',
+      fr: 'Voilà comment ça marche. Ton pod se met d\'accord sur un montant par semaine. Vingt dollars, cinquante, ce qui convient à tous.',
     },
     prompt:
       `Five gig workers in delivery jackets and work hoodies, including ${MAIN} and ${CREW}, gathered around a small cafe table. Each one places a folded twenty dollar bill into the center of the table, laughing together. Warm afternoon light through the window. ${STYLE}`,
@@ -86,9 +86,9 @@ export const SCENES: Scene[] = [
     type: 'avatar',
     chapter: 2,
     narration: {
-      en: "Each week, one member receives the whole pot. The order is set when the pod locks, so everyone knows exactly when their turn is coming.",
-      es: 'Cada semana, un miembro recibe el pozo completo. El orden se fija cuando el grupo se cierra, así que todos saben exactamente cuándo llega su turno.',
-      fr: 'Chaque semaine, un membre reçoit la cagnotte entière. L\'ordre est fixé quand le pod se verrouille, donc chacun sait exactement quand vient son tour.',
+      en: 'Each week it\'s one member\'s turn, and everyone else pays that person directly. The order is set when the pod locks, so you know exactly when your turn is coming.',
+      es: 'Cada semana le toca a un miembro, y todos los demás le pagan directamente a esa persona. El orden se fija cuando el grupo se cierra, así que sabes exactamente cuándo llega tu turno.',
+      fr: 'Chaque semaine, c\'est le tour d\'un membre, et tous les autres le paient directement. L\'ordre est fixé quand le pod se verrouille, donc tu sais exactement quand vient ton tour.',
     },
   },
   {
@@ -120,12 +120,22 @@ export const SCENES: Scene[] = [
     chapter: 3,
     references: ['main'],
     narration: {
-      en: 'You pay each other directly, with Cash App, Venmo, PayPal or Zelle. Payments open Friday and are due by Thursday night. MutualPool never holds your pod\'s money. It keeps the record and sends the reminders.',
-      es: 'Se pagan entre ustedes directamente, con Cash App, Venmo, PayPal o Zelle. Los pagos abren el viernes y vencen el jueves por la noche. MutualPool nunca guarda el dinero del grupo: lleva el registro y envía los recordatorios.',
-      fr: 'Vous vous payez directement, avec Cash App, Venmo, PayPal ou Zelle. Les paiements ouvrent le vendredi et sont dus le jeudi soir. MutualPool ne détient jamais l\'argent du pod : il tient le registre et envoie les rappels.',
+      en: 'You pay from your own phone, with Cash App, Venmo, PayPal or Zelle, between Friday and Thursday night. Then you tap I paid, and they tap Received when the money lands.',
+      es: 'Pagas desde tu propio teléfono, con Cash App, Venmo, PayPal o Zelle, entre el viernes y el jueves por la noche. Luego tocas que ya pagaste, y esa persona confirma cuando recibe el dinero.',
+      fr: 'Tu paies depuis ton propre téléphone, avec Cash App, Venmo, PayPal ou Zelle, entre le vendredi et le jeudi soir. Puis tu indiques que tu as payé, et la personne confirme quand elle reçoit l\'argent.',
     },
     prompt:
       `Close-up of ${MAIN} sitting in the driver's seat of a parked car at dusk, glancing down at his phone and breaking into a relieved smile as a payment notification arrives. Soft evening light through the windshield, city bokeh in the background. ${STYLE}`,
+  },
+  {
+    id: 's07b',
+    type: 'avatar',
+    chapter: 3,
+    narration: {
+      en: 'MutualPool never holds your pod\'s money. There\'s no balance to top up. We keep the record, and send the reminders.',
+      es: 'MutualPool nunca guarda el dinero de tu grupo. No hay ningún saldo que recargar. Nosotros llevamos el registro y enviamos los recordatorios.',
+      fr: 'MutualPool ne détient jamais l\'argent de ton pod. Il n\'y a aucun solde à alimenter. Nous tenons le registre et envoyons les rappels.',
+    },
   },
   {
     id: 's08',

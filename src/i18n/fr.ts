@@ -658,6 +658,8 @@ export const fr: Record<TranslationKey, string> = {
   "calculator.fdicStatusLabel.directPay": "Qui garde l'argent :",
   "calculator.fdicEligible.directPay": "Vous, jamais MutualPool",
   "dash.fdicInsuredFooter.directPay": "MutualPool ne garde jamais votre argent. Ses frais sont facturés à part via Stripe.",
+  "howItWorks.step1Desc.directPay": "Créez un Cercle de confiance et invitez avec un code des personnes que vous connaissez, ou rejoignez celui auquel on vous a invité.",
+  "howItWorks.step3Desc.directPay": "Chaque semaine, c'est le tour d'un membre. Tous les autres lui paient directement le montant convenu, avec Cash App, Venmo, PayPal ou Zelle.",
   "footer.fdicNotice.directPay": "MutualPool est une plateforme technologique, pas une banque. Elle ne garde jamais l'argent des membres : les membres se paient directement avec leurs propres applis de paiement, et MutualPool organise, rappelle et enregistre. Si un membre ne paie pas, le filet de sécurité de MutualPool paie la personne qui reçoit. Ses frais sont facturés à part via Stripe.",
   "createPod.stripeProtection.directPay": "Chaque membre vérifie son identité. Les membres se paient directement ; MutualPool enregistre chaque paiement, et son filet de sécurité paie la personne qui reçoit si un membre ne paie pas.",
   "voiceAgent.q6Label.directPay": "Comment payer mon groupe ?",

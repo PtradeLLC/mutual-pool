@@ -1270,7 +1270,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="flex items-center gap-1.5 text-left">
             <span className="text-sm">{country.flag}</span>
             <span>
-              <strong>{country.countryName} Market ({country.currency.code}):</strong> {country.regulations.regulatoryNotice}
+              <strong>{country.countryName} Market ({country.currency.code}):</strong> {directPay ? t('footer.fdicNotice') : country.regulations.regulatoryNotice}
             </span>
           </div>
           <div className="shrink-0 flex items-center gap-3 text-gray-400">

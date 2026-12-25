@@ -658,6 +658,8 @@ export const es: Record<TranslationKey, string> = {
   "calculator.fdicStatusLabel.directPay": "Quién guarda el dinero:",
   "calculator.fdicEligible.directPay": "Tú, nunca MutualPool",
   "dash.fdicInsuredFooter.directPay": "MutualPool nunca retiene tu dinero. Sus tarifas se cobran aparte a través de Stripe.",
+  "howItWorks.step1Desc.directPay": "Crea un Círculo de Confianza e invita con un código a personas que conoces, o únete a uno al que te invitaron.",
+  "howItWorks.step3Desc.directPay": "Cada semana le toca a un miembro. Todos los demás le pagan directamente la cantidad acordada, con Cash App, Venmo, PayPal o Zelle.",
   "footer.fdicNotice.directPay": "MutualPool es una plataforma tecnológica, no un banco. Nunca retiene el dinero de los miembros: los miembros se pagan directamente con sus propias apps de pago, y MutualPool organiza, recuerda y registra. Si un miembro no paga, la red de seguridad de MutualPool le paga a quien recibe. Sus tarifas se cobran aparte a través de Stripe.",
   "createPod.stripeProtection.directPay": "Cada miembro verifica su identidad. Los miembros se pagan directamente; MutualPool registra cada pago, y su red de seguridad le paga a quien recibe si un miembro no paga.",
   "voiceAgent.q6Label.directPay": "¿Cómo le pago a mi grupo?",
