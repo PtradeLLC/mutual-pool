@@ -16,7 +16,7 @@ test('a partner can request a pilot without an account and admins can read it', 
   const org = `Metro Fleet ${Date.now().toString(36)}`;
   const ok = await api('/api/partners/inquiry', { method: 'POST', headers: json, body: JSON.stringify({
     orgName: org, orgType: 'fleet', contactName: 'Dana Ops', contactEmail: 'dana@metrofleet.test', contactPhone: '555-0100',
-    workforceSize: 120, metro: 'Houston', payCadence: 'weekly', interests: ['pods', 'payroll', 'bogus'], notes: 'Two stations.',
+    workforceSize: 120, metro: 'Houston', payCadence: 'weekly', interests: ['pods', 'perks', 'payroll', 'bogus'], notes: 'Two stations.',
   }) });
   assert.equal(ok.status, 200);
   assert.ok(ok.body.inquiry?.id);
@@ -31,7 +31,7 @@ test('a partner can request a pilot without an account and admins can read it', 
   assert.equal(list.status, 200);
   const mine = list.body.inquiries.find((q: any) => q.orgName === org);
   assert.ok(mine, 'inquiry is listed for admins');
-  assert.deepEqual(mine.interests, ['pods', 'payroll'], 'unknown interests are dropped');
+  assert.deepEqual(mine.interests, ['pods', 'perks', 'payroll'], 'unknown interests are dropped');
   assert.equal(mine.workforceSize, 120);
   assert.equal(mine.status, 'NEW');
 });

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowLeft, ArrowRight, Truck, Warehouse, Users, Smartphone, ShieldCheck, Wallet, Scale, Handshake,
   CheckCircle2, BarChart3, Send, AlertCircle, PlayCircle, ConciergeBell, HardHat,
+  Footprints, Flower2, Utensils, Coffee, Wrench, WashingMachine, Scissors, Sparkles,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { LanguageSelector } from './LanguageSelector';
@@ -24,7 +25,22 @@ const SEGMENTS: Array<{ key: Exclude<PartnerType, 'other'>; icon: React.ElementT
 ];
 
 // ('payroll', a pay split to MutualPool, was dropped with Direct Pay: MutualPool holds no money.)
-const INTERESTS = ['pods', 'apparel', 'cobrand'] as const;
+const INTERESTS = ['pods', 'perks', 'apparel', 'cobrand'] as const;
+
+// Everyday perks: the kinds of perk the program covers (PerkCategory in
+// src/types.ts), not specific live offers. Those depend on the city.
+const PERKS: Array<{ key: 'foot' | 'body' | 'food'; icon: React.ElementType; accent: string }> = [
+  { key: 'foot', icon: Footprints, accent: 'text-rose-700 bg-rose-50' },
+  { key: 'body', icon: Flower2, accent: 'text-emerald-700 bg-emerald-50' },
+  { key: 'food', icon: Utensils, accent: 'text-amber-700 bg-amber-50' },
+];
+const MORE_PERKS: Array<{ key: string; icon: React.ElementType }> = [
+  { key: 'coffee', icon: Coffee },
+  { key: 'repair', icon: Wrench },
+  { key: 'phone', icon: Smartphone },
+  { key: 'laundry', icon: WashingMachine },
+  { key: 'grooming', icon: Scissors },
+];
 
 // The kinds of workers MutualPool serves, shown under the hero text.
 const INDUSTRIES: Array<{ key: 'gig' | 'trades' | 'hospitality'; icon: React.ElementType; accent: string }> = [
@@ -124,8 +140,46 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({ onBack, onWatchVideo
         </div>
       </section>
 
+      {/* Everyday perks */}
+      <section id="perks" className="max-w-6xl mx-auto px-4 sm:px-6 py-14">
+        <div className="text-center">
+          <span className="inline-flex items-center gap-2 text-[#005FB8] text-[11px] font-bold uppercase tracking-wider">
+            <Sparkles className="w-3.5 h-3.5" /> {k('partners.perksBadge')}
+          </span>
+          <h2 className="mt-2 text-2xl sm:text-3xl font-extrabold">{k('partners.perksTitle')}</h2>
+          <p className="mt-3 text-sm sm:text-base text-[#4B5563] max-w-2xl mx-auto leading-relaxed">{k('partners.perksSubtitle')}</p>
+        </div>
+        <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-4">
+          {PERKS.map(({ key, icon: Icon, accent }) => (
+            <div key={key} className="p-6 rounded-2xl border border-[#DDE1E6] bg-white shadow-xs">
+              <div className={`w-14 h-14 rounded-2xl flex items-center justify-center ${accent}`}><Icon className="w-7 h-7" /></div>
+              <h3 className="mt-4 font-extrabold text-lg">{k(`partners.perk.${key}.title`)}</h3>
+              <p className="mt-1.5 text-sm text-[#4B5563] leading-relaxed">{k(`partners.perk.${key}.desc`)}</p>
+            </div>
+          ))}
+        </div>
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
+          <span className="text-xs font-semibold text-[#4B5563] mr-1">{k('partners.perksMore')}:</span>
+          {MORE_PERKS.map(({ key, icon: Icon }) => (
+            <span key={key} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#DDE1E6] bg-white text-xs font-semibold text-[#111827]">
+              <Icon className="w-3.5 h-3.5 text-[#005FB8]" /> {k(`partners.perkMore.${key}`)}
+            </span>
+          ))}
+        </div>
+        <div className="mt-8 text-center">
+          <p className="text-sm text-[#4B5563] max-w-2xl mx-auto leading-relaxed">{k('partners.perksHow')}</p>
+          <a
+            href="#partner-form"
+            onClick={() => { if (!form.interests.includes('perks')) toggleInterest('perks'); }}
+            className="mt-4 inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#005FB8] hover:bg-[#004a91] text-white font-bold text-sm shadow-sm"
+          >
+            {k('partners.perksCta')} <ArrowRight className="w-4 h-4" />
+          </a>
+        </div>
+      </section>
+
       {/* Why */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 py-14">
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 py-14 border-t border-[#DDE1E6]">
         <h2 className="text-2xl font-extrabold text-center">{k('partners.whyTitle')}</h2>
         <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[
