@@ -1,6 +1,10 @@
 # Creator Pools: Product and Engineering Spec
 
-Status: built November 2026 on the wallet system. **Switched off while Direct Pay is on** (2026-12-09, owner's decision): Creator Pools need MutualPool to hold and move members' money, which waits for a bank integration. Until then:
+Status: built November 2026 on the wallet system. **Switched off while Direct Pay is on** (2026-12-09, owner's decision): they were built for MutualPool holding and moving members' money.
+
+**Decision, 2026-12-26 (owner): Creator Pools follow the same rules as live Direct Pay pods**, so they no longer wait for a bank integration. Members pay each other directly; the 5% safety-net fee is non-refundable; the safety net covers missed payments; removal is 48 hours after the deadline; the creator's 3% is paid like the Host Reward (monthly, through Stripe). Where the sections below describe the wallet system (balances, refundable buffer, 24-hour window, held payouts, bank debits), this decision wins. The Creators page already says so. **Still to build before opening:** seating, automatic start, weekly payments, seat filling, the creator's 3% and the agreement on Direct Pay. Pod size stays 20 (50 was considered and rejected the same day).
+
+Until that is built:
 - opening a pool and taking a seat are refused (`CREATOR_POOLS_COMING_SOON`);
 - creators can still sign up, build their profile and connect accounts;
 - the Creators page, join page, dashboard and Lainie say "coming soon";
