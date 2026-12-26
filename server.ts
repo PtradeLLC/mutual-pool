@@ -13626,7 +13626,7 @@ function upsertCreatorAccount(profile: CreatorProfile, input: { platform: Social
 // While members pay each other directly (Direct Pay), they're off until a bank
 // integration: creators can still sign up and are told when they can open a pool.
 const creatorPoolsComingSoon = () => directPayEnabled();
-const CREATOR_POOLS_SOON_MESSAGE = "Creator Pools are coming soon. They open once our banking integration is live, and we'll email you as soon as they're available.";
+const CREATOR_POOLS_SOON_MESSAGE = "Creator Pools are coming soon. We'll email you as soon as they're available.";
 function creatorPoolsSoonResponse(res: Response) {
   return res.status(409).json({ error: 'CREATOR_POOLS_COMING_SOON', message: CREATOR_POOLS_SOON_MESSAGE });
 }
@@ -14344,7 +14344,7 @@ app.post('/api/creators/interest', publicFormRateLimiter, (req: Request, res: Re
       language: getHeaderValue(req, 'x-app-language') || 'en',
       submittedAt: new Date().toISOString(),
       status: 'NEW',
-      // Creator Pools are off until the bank integration: email them when they open.
+      // Creator Pools are not open yet: email them when they open.
       ...(creatorPoolsComingSoon() ? { notifyWhenLive: true } : {}),
     };
     creatorInterests.unshift(interest);
@@ -14354,7 +14354,7 @@ app.post('/api/creators/interest', publicFormRateLimiter, (req: Request, res: Re
         to: interest.email,
         kind: 'creator_waitlist_confirmation',
         subject: "You're on the Creator Pools waitlist",
-        text: `Hi ${interest.name},\n\nThanks for your interest in hosting a Creator Pool on MutualPool.\n\nCreator Pools are coming soon. They open once our banking integration is live. You don't need to do anything else: we'll email you at this address as soon as you can open your first pool.\n\nIn the meantime you can sign in and start your creator profile (choose your link and connect your accounts) from the Creators page.\n\nThe MutualPool team\n${appUrl()}/creators`,
+        text: `Hi ${interest.name},\n\nThanks for your interest in hosting a Creator Pool on MutualPool.\n\nCreator Pools are coming soon. You don't need to do anything else: we'll email you at this address as soon as you can open your first pool.\n\nIn the meantime you can sign in and start your creator profile (choose your link and connect your accounts) from the Creators page.\n\nThe MutualPool team\n${appUrl()}/creators`,
         onChange: requestFlush,
       });
     }

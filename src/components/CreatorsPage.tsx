@@ -7,6 +7,7 @@ import { Logo } from './Logo';
 import { LanguageSelector } from './LanguageSelector';
 import { useTranslation, type TranslationKey } from '../i18n';
 import { FEES } from '../lib/legal';
+import { useDirectPayMode } from '../lib/directPayMode';
 
 interface CreatorsPageProps {
   onBack: () => void;
@@ -16,6 +17,8 @@ interface CreatorsPageProps {
 // Creator Pools (see CREATOR_POOLS_SPEC.md): pods of 20, $10–$60 a week in a
 // creator's first pool, a 20-week cycle, 3% of each weekly pot to the creator.
 const POD_SIZE = 20;
+// Followers per pool during the pilot (CREATOR_POOL_FOLLOWER_CAP in src/server/creatorPools.ts).
+const POOL_FOLLOWER_CAP = 5000;
 const FIRST_POOL_DEPOSITS = [10, 20, 30, 40, 50, 60] as const;
 const PLATFORMS = ['instagram', 'tiktok', 'youtube', 'other'] as const;
 
@@ -23,17 +26,20 @@ const usd = (n: number, cents = false) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: cents ? 2 : 0, minimumFractionDigits: cents ? 2 : 0 }).format(n);
 
 export const CreatorsPage: React.FC<CreatorsPageProps> = ({ onBack, onStartCreator }) => {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const num = (n: number) => n.toLocaleString(language === 'fr' ? 'fr-FR' : 'en-US');
   const k = (key: string, params?: Record<string, string | number>) => t(key as TranslationKey, params);
 
   // Earnings estimate
   const [followers, setFollowers] = useState('1000');
   const [deposit, setDeposit] = useState<number>(50);
-  const joined = Math.max(0, Math.min(Math.floor(Number(followers) || 0), 10_000_000));
+  const joined = Math.max(0, Math.min(Math.floor(Number(followers) || 0), POOL_FOLLOWER_CAP));
   const fullPods = Math.floor(joined / POD_SIZE);
-  const weekly = fullPods * POD_SIZE * deposit * FEES.hostRewardRate;
+  // Direct Pay: the member being paid that week doesn't pay, so a payout is one payment smaller.
+  const payers = useDirectPayMode() ? POD_SIZE - 1 : POD_SIZE;
+  const weekly = fullPods * payers * deposit * FEES.hostRewardRate;
   const perCycle = weekly * POD_SIZE;
-  const perPodWeekly = POD_SIZE * deposit * FEES.hostRewardRate;
+  const perPodWeekly = payers * deposit * FEES.hostRewardRate;
 
   // Early-access form
   const [form, setForm] = useState({
@@ -127,6 +133,26 @@ export const CreatorsPage: React.FC<CreatorsPageProps> = ({ onBack, onStartCreat
         </div>
       </section>
 
+      {/* Scale: 20 is one pod, not the audience */}
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-14">
+        <h2 className="text-2xl font-extrabold text-center">{k('creators.scale.title')}</h2>
+        <p className="mt-2 text-sm sm:text-base text-[#4B5563] text-center max-w-2xl mx-auto">{k('creators.scale.subtitle')}</p>
+        <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-4">
+          {([
+            ['pod', num(POD_SIZE)],
+            ['pods', k('creators.scale.upTo', { n: num(POOL_FOLLOWER_CAP / POD_SIZE) })],
+            ['pool', k('creators.scale.upTo', { n: num(POOL_FOLLOWER_CAP) })],
+          ] as const).map(([key, value]) => (
+            <div key={key} className={`p-6 rounded-2xl border text-center ${key === 'pool' ? 'border-[#005FB8] bg-blue-50/60' : 'border-[#DDE1E6] bg-white'} shadow-xs`}>
+              <div className="text-3xl sm:text-4xl font-extrabold tabular-nums text-[#005FB8]">{value}</div>
+              <div className="mt-1 font-bold text-sm">{k(`creators.scale.${key}Label`)}</div>
+              <p className="mt-2 text-xs sm:text-sm text-[#4B5563] leading-relaxed">{k(`creators.scale.${key}Desc`)}</p>
+            </div>
+          ))}
+        </div>
+        <p className="mt-4 text-sm font-semibold text-center">{k('creators.scale.example')}</p>
+      </section>
+
       {/* How it works */}
       <section className="max-w-6xl mx-auto px-4 sm:px-6 py-14">
         <h2 className="text-2xl font-extrabold text-center">{k('creators.howTitle')}</h2>
@@ -151,7 +177,7 @@ export const CreatorsPage: React.FC<CreatorsPageProps> = ({ onBack, onStartCreat
             <h2 className="text-2xl font-extrabold">{k('creators.earnTitle')}</h2>
             <p className="mt-2 text-sm text-[#4B5563] leading-relaxed">{k('creators.earnDesc')}</p>
             <p className="mt-3 text-sm font-semibold text-[#111827]">
-              {k('creators.earnPerPod', { deposit: usd(deposit), pot: usd(POD_SIZE * deposit), earn: usd(perPodWeekly, true) })}
+              {k('creators.earnPerPod', { deposit: usd(deposit), pot: usd(payers * deposit), earn: usd(perPodWeekly, true) })}
             </p>
           </div>
           <div className="lg:col-span-3 p-5 sm:p-6 rounded-2xl bg-white border border-[#DDE1E6] shadow-xs space-y-5">
@@ -160,7 +186,7 @@ export const CreatorsPage: React.FC<CreatorsPageProps> = ({ onBack, onStartCreat
                 <label className={labelCls} htmlFor="creator-calc-followers">{k('creators.calc.followers')}</label>
                 <input
                   id="creator-calc-followers"
-                  type="number" min={0} step={20} inputMode="numeric"
+                  type="number" min={0} max={POOL_FOLLOWER_CAP} step={20} inputMode="numeric"
                   className={inputCls}
                   value={followers}
                   onChange={e => setFollowers(e.target.value)}
@@ -240,7 +266,7 @@ export const CreatorsPage: React.FC<CreatorsPageProps> = ({ onBack, onStartCreat
           <p className="mt-2 text-sm text-[#6B7280]">{k('creators.formSubtitle')}</p>
           <h3 className="mt-8 text-sm font-bold uppercase tracking-wider text-slate-500">{k('creators.faqTitle')}</h3>
           <dl className="mt-3 space-y-3">
-            {[1, 2, 3, 4, 5, 6].map(n => (
+            {[7, 1, 2, 3, 4, 5, 6].map(n => (
               <div key={n} className="p-3.5 rounded-xl border border-[#DDE1E6] bg-[#F8FAFC]">
                 <dt className="font-bold text-sm">{k(`creators.faq${n}Q`)}</dt>
                 <dd className="mt-1 text-xs text-[#4B5563] leading-relaxed">{k(`creators.faq${n}A`)}</dd>

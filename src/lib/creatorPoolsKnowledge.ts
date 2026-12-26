@@ -24,28 +24,28 @@ export function isCreatorPoolsQuestion(text: string): boolean {
 }
 
 // While members pay each other directly (Direct Pay), Creator Pools are off:
-// they need MutualPool to hold and move members' money, which waits for a bank
-// integration. Creators can still sign up; they're told when it's live.
+// they were built for MutualPool holding members' money and are being moved to the
+// Direct Pay rules (CREATOR_POOLS_SPEC.md). Creators can still sign up; they're told when it's live.
 function comingSoonAnswer(language: string): LainieAnswer {
   if (language === 'es') {
     return {
-      spokenText: 'Los Creator Pools llegan pronto. Abrirán cuando nuestra integración bancaria esté lista. Si eres creador de contenido, únete a la lista de espera en la página para creadores y te avisaremos por correo en cuanto estén disponibles.',
-      displayText: '🎥 Creator Pools: muy pronto\n\n• Los Creator Pools permiten a un creador de contenido invitar a sus seguidores a ahorrar en grupos con un solo enlace, y ganar el 3% por organizarlos.\n• Aún no están abiertos: llegarán cuando nuestra integración bancaria esté lista.\n• ¿Eres creador? Únete a la lista de espera en la página para creadores. Te avisaremos por correo en cuanto puedas abrir tu primer pool.\n• ¿Eres seguidor? En el enlace de tu creador toca "Avisarme" y te avisaremos cuando abra.',
+      spokenText: 'Los Creator Pools llegan pronto. Si eres creador de contenido, únete a la lista de espera en la página para creadores y te avisaremos por correo en cuanto estén disponibles.',
+      displayText: '🎥 Creator Pools: muy pronto\n\n• Los Creator Pools permiten a un creador de contenido invitar a sus seguidores a ahorrar en grupos con un solo enlace, y ganar el 3% por organizarlos.\n• Aún no están abiertos. Seguirán las mismas reglas que los demás grupos: los miembros se pagan directamente.\n• ¿Eres creador? Únete a la lista de espera en la página para creadores. Te avisaremos por correo en cuanto puedas abrir tu primer pool.\n• ¿Eres seguidor? En el enlace de tu creador toca "Avisarme" y te avisaremos cuando abra.',
       suggestedActions: [{ label: 'Ver la página para creadores', action: 'OPEN_MODAL', modal: 'CREATORS' }],
       navigationAction: { type: 'OPEN_MODAL', target: 'CREATORS' },
     };
   }
   if (language === 'fr') {
     return {
-      spokenText: 'Les Creator Pools arrivent bientôt. Ils ouvriront quand notre intégration bancaire sera prête. Si vous êtes créateur de contenu, inscrivez-vous sur la liste d’attente de la page créateurs : nous vous préviendrons par e-mail dès qu’ils seront disponibles.',
-      displayText: '🎥 Creator Pools : bientôt disponibles\n\n• Les Creator Pools permettent à un créateur de contenu d’inviter ses abonnés à épargner en groupe avec un seul lien, et de gagner 3 % pour les animer.\n• Ils ne sont pas encore ouverts : ils arriveront quand notre intégration bancaire sera prête.\n• Créateur ? Inscrivez-vous sur la liste d’attente de la page créateurs. Nous vous préviendrons par e-mail dès que vous pourrez ouvrir votre premier pool.\n• Abonné ? Sur le lien de votre créateur, touchez « Me prévenir » et nous vous préviendrons à l’ouverture.',
+      spokenText: 'Les Creator Pools arrivent bientôt. Si vous êtes créateur de contenu, inscrivez-vous sur la liste d’attente de la page créateurs : nous vous préviendrons par e-mail dès qu’ils seront disponibles.',
+      displayText: '🎥 Creator Pools : bientôt disponibles\n\n• Les Creator Pools permettent à un créateur de contenu d’inviter ses abonnés à épargner en groupe avec un seul lien, et de gagner 3 % pour les animer.\n• Ils ne sont pas encore ouverts. Ils suivront les mêmes règles que les autres pods : les membres se paient directement.\n• Créateur ? Inscrivez-vous sur la liste d’attente de la page créateurs. Nous vous préviendrons par e-mail dès que vous pourrez ouvrir votre premier pool.\n• Abonné ? Sur le lien de votre créateur, touchez « Me prévenir » et nous vous préviendrons à l’ouverture.',
       suggestedActions: [{ label: 'Voir la page créateurs', action: 'OPEN_MODAL', modal: 'CREATORS' }],
       navigationAction: { type: 'OPEN_MODAL', target: 'CREATORS' },
     };
   }
   return {
-    spokenText: "Creator Pools are coming soon. They open once our banking integration is live. If you're a content creator, join the waitlist on the Creators page and we'll email you as soon as they're available.",
-    displayText: "🎥 Creator Pools: coming soon\n\n• Creator Pools let a content creator invite their followers to save together in pods with one link, and earn 3% for hosting.\n• They aren't open yet: they launch once our banking integration is live.\n• Creator? Join the waitlist on the Creators page. We'll email you as soon as you can open your first pool.\n• Follower? On your creator's link, tap \"Notify me\" and we'll let you know when it opens.",
+    spokenText: "Creator Pools are coming soon. If you're a content creator, join the waitlist on the Creators page and we'll email you as soon as they're available.",
+    displayText: "🎥 Creator Pools: coming soon\n\n• Creator Pools let a content creator invite their followers to save together in pods with one link, and earn 3% for hosting.\n• They aren't open yet. They'll follow the same rules as other pods: members pay each other directly.\n• Creator? Join the waitlist on the Creators page. We'll email you as soon as you can open your first pool.\n• Follower? On your creator's link, tap \"Notify me\" and we'll let you know when it opens.",
     suggestedActions: [{ label: 'See the Creators page', action: 'OPEN_MODAL', modal: 'CREATORS' }],
     navigationAction: { type: 'OPEN_MODAL', target: 'CREATORS' },
   };
@@ -89,7 +89,7 @@ export function creatorPoolsAnswer(language: string, comingSoon = false): Lainie
 // The Creator Pools section of Lainie's AI knowledge brief while they're off (Direct Pay).
 export const CREATOR_POOLS_COMING_SOON_BRIEF = `8. CATEGORY: CREATOR POOLS (CONTENT CREATORS AND THEIR FOLLOWERS): COMING SOON
 - Creator Pools let a social media content creator host savings pods for their followers with one link (themutualpool.com/c/<handle>) and earn 3% for hosting. Not the same as an ordinary pod's creator.
-- They are NOT open yet: they launch once MutualPool's banking integration is live (they need MutualPool to move members' money, and today members pay each other directly). Never say they are available now, never explain how to open a pool or take a seat, and never give a launch date.
+- They are NOT open yet. When they open they follow the same rules as every other pod: members pay each other directly, the 5% safety-net fee is non-refundable, the safety net covers missed payments, and a member who hasn't paid 48 hours after the deadline is removed. Pods hold 20; a new pod opens each time one fills, up to 5,000 followers in one pool during the pilot (so 20 is not a limit on a creator's audience). Never say they are available now, never explain how to open a pool or take a seat, and never give a launch date.
 - Creators can join the waitlist on the Creators page (/creators, "For Content Creators" on the home page); they can also start their creator profile and connect their accounts in the creator dashboard. MutualPool emails them as soon as they can open their first pool.
 - Followers who open a creator's link can tap "Notify me" to be told when it opens.
 - Navigation: send people to the Creators page with {"type":"OPEN_MODAL","target":"CREATORS"}.`;

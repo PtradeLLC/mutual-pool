@@ -46,7 +46,7 @@ interface CreatorMe {
   followerCap: number;
   pools: PoolSummary[];
   openPoolId: string | null;
-  // Creator Pools are off until the bank integration (Direct Pay is on).
+  // Creator Pools aren't open yet while Direct Pay is on (CREATOR_POOLS_SPEC.md).
   comingSoon?: boolean;
   link: string | null;
   earningsUsd: number;
