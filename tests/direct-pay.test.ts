@@ -352,6 +352,18 @@ test('Lainie: while Direct Pay is on, Creator Pools are coming soon (and she say
   assert.match(CREATOR_POOLS_COMING_SOON_BRIEF, /NOT open yet/);
 });
 
+test('Lainie: once Creator Pools are open on Direct Pay, she explains the live rules', async () => {
+  const { creatorPoolsAnswer, CREATOR_POOLS_DIRECT_BRIEF } = await import('../src/lib/creatorPoolsKnowledge');
+  for (const lang of ['en', 'es', 'fr']) {
+    const a = creatorPoolsAnswer(lang, false, true);
+    assert.doesNotMatch(a.displayText, /coming soon|pronto|bientôt|balance|buffer|saldo|solde/i, lang);
+    assert.match(a.displayText, /5\s?%/, lang);
+    assert.match(a.displayText, /3\s?%/, lang);
+  }
+  assert.match(CREATOR_POOLS_DIRECT_BRIEF, /48/);
+  assert.doesNotMatch(CREATOR_POOLS_DIRECT_BRIEF, /NOT open yet/);
+});
+
 test('Lainie: brand campaigns route to gear shipping, campaign end, advertiser approval and launch/pause/end', async () => {
   const { isCampaignQuestion, campaignAnswer, CAMPAIGN_RULES } = await import('../src/lib/campaignKnowledge');
   const title = (q: string, lang = 'en') => campaignAnswer(q, lang).displayText.split('\n')[0];

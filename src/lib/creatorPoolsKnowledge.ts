@@ -51,8 +51,43 @@ function comingSoonAnswer(language: string): LainieAnswer {
   };
 }
 
-export function creatorPoolsAnswer(language: string, comingSoon = false): LainieAnswer {
+const OPEN_ACTIONS: Record<'en' | 'es' | 'fr', [string, string]> = {
+  en: ['See the Creators page', 'Open the Creator dashboard'],
+  es: ['Ver la página para creadores', 'Abrir el panel de creador'],
+  fr: ['Voir la page créateurs', 'Ouvrir le tableau de bord créateur'],
+};
+
+// Open, on Direct Pay: the same rules as every live pod.
+function directPayAnswer(language: string): LainieAnswer {
+  const lang = language === 'es' || language === 'fr' ? language : 'en';
+  const text = {
+    en: {
+      spokenText: 'With Creator Pools, a content creator invites followers with one link. They save together in pods of 20, paying each other directly, and the creator earns 3% of what members receive for hosting.',
+      displayText: "🎥 Creator Pools: saving with your audience\n\n• One link: themutualpool.com/c/your-name. Followers join pods of 20; when one fills it starts on its own and a new one opens.\n• Members pay each other directly with Cash App, Venmo, PayPal or Zelle. MutualPool never holds the money.\n• For creators: connect Instagram, TikTok or YouTube (1,000+ followers combined), verify your identity, set up your Stripe payout account and accept the creator terms.\n• Earnings: 3% of the payments members receive, out of MutualPool's 10% platform fee, paid monthly through Stripe. Add a W-9 to be paid.\n• Weekly amounts: $10 to $60 for a first pool; $70 to $100 later, only for followers who have completed a pod.\n• Followers: taking a seat is free. You need a way to get paid and a card or bank for the weekly 5% safety-net fee (non-refundable). One creator pod at first, up to 3 after completing one. US only.\n• Missed payments: 48 hours after the deadline the member is removed, and the safety net pays the recipient.",
+    },
+    es: {
+      spokenText: 'Con los Creator Pools, un creador de contenido invita a sus seguidores con un solo enlace. Ahorran en grupos de 20 pagándose directamente, y el creador gana el 3% de lo que reciben los miembros por organizarlos.',
+      displayText: '🎥 Creator Pools: ahorro con tu audiencia\n\n• Un solo enlace: themutualpool.com/c/tu-nombre. Los seguidores se unen en grupos de 20; cuando uno se llena empieza solo y se abre otro.\n• Los miembros se pagan directamente con Cash App, Venmo, PayPal o Zelle. MutualPool nunca guarda el dinero.\n• Para creadores: conecta Instagram, TikTok o YouTube (1,000+ seguidores en total), verifica tu identidad, configura tu cuenta de cobro de Stripe y acepta los términos.\n• Ganancias: el 3% de los pagos que reciben los miembros, de la comisión del 10% de MutualPool, cada mes por Stripe. Necesitas un W-9 para cobrarlas.\n• Montos semanales: de $10 a $60 en tu primer pool; de $70 a $100 después, solo para quien ya completó un grupo.\n• Seguidores: ocupar un lugar es gratis. Necesitas una forma de cobrar y una tarjeta o banco para la comisión semanal del 5% de la red de seguridad (no reembolsable). Primero un grupo; tras completarlo, hasta 3. Solo en EE. UU.\n• Pagos no realizados: 48 horas después del plazo se retira al miembro y la red de seguridad paga a quien le tocaba cobrar.',
+    },
+    fr: {
+      spokenText: 'Avec les Creator Pools, un créateur de contenu invite ses abonnés avec un seul lien. Ils épargnent dans des pods de 20 en se payant directement, et le créateur gagne 3 % de ce que reçoivent les membres pour les animer.',
+      displayText: '🎥 Creator Pools : épargner avec votre audience\n\n• Un seul lien : themutualpool.com/c/votre-nom. Les abonnés rejoignent des pods de 20 ; quand l’un est complet, il démarre et un nouveau s’ouvre.\n• Les membres se paient directement avec Cash App, Venmo, PayPal ou Zelle. MutualPool ne détient jamais l’argent.\n• Pour les créateurs : connectez Instagram, TikTok ou YouTube (1 000+ abonnés au total), vérifiez votre identité, configurez votre compte de versement Stripe et acceptez les conditions.\n• Gains : 3 % des paiements reçus par les membres, pris sur les frais de 10 % de MutualPool, versés chaque mois via Stripe. Un W-9 est requis pour être payé.\n• Montants hebdomadaires : de 10 $ à 60 $ pour un premier pool ; de 70 $ à 100 $ ensuite, réservés à ceux qui ont terminé un pod.\n• Abonnés : prendre une place est gratuit. Il faut un moyen d’être payé et une carte ou une banque pour les frais hebdomadaires de 5 % du filet de sécurité (non remboursables). Un pod au début, jusqu’à 3 après en avoir terminé un. États-Unis uniquement.\n• Paiements manqués : 48 heures après l’échéance, le membre est retiré et le filet de sécurité paie le bénéficiaire.',
+    },
+  }[lang];
+  const [page, dashboard] = OPEN_ACTIONS[lang];
+  return {
+    ...text,
+    suggestedActions: [
+      { label: page, action: 'OPEN_MODAL', modal: 'CREATORS' },
+      { label: dashboard, action: 'OPEN_MODAL', modal: 'CREATOR_DASHBOARD' },
+    ],
+    navigationAction: { type: 'OPEN_MODAL', target: 'CREATORS' },
+  };
+}
+
+export function creatorPoolsAnswer(language: string, comingSoon = false, directPay = false): LainieAnswer {
   if (comingSoon) return comingSoonAnswer(language);
+  if (directPay) return directPayAnswer(language);
   if (language === 'es') {
     return {
       spokenText: 'Con los Creator Pools, un creador de contenido invita a sus seguidores con un solo enlace. Ellos ahorran en grupos de 20 que empiezan solos al llenarse, y el creador gana el 3% de cada bote semanal por organizarlos.',
@@ -108,4 +143,21 @@ export const CREATOR_POOLS_BRIEF = `8. CATEGORY: CREATOR POOLS (CONTENT CREATORS
 - Protections for followers: a first payout is held 3 business days if the member has no completed pod and no direct deposit (it still arrives on time in the balance); withdrawals go only to the bank account authorized for debits; a newly changed withdrawal bank waits 72 hours; if the bank account holder name doesn't match the verified name, an admin reviews it first.
 - Creator rules: disclose the commission in every promotional post (for example #ad), never promise returns or call it an investment, never ask members for money outside the app, never name members publicly. A suspended creator's pods keep running and the 3% goes to MutualPool.
 - US only at launch. Never quote earnings as guaranteed: they depend on how many followers join and keep paying.
+- Navigation: send people to the Creators page with {"type":"OPEN_MODAL","target":"CREATORS"} and to the creator dashboard with {"type":"OPEN_MODAL","target":"CREATOR_DASHBOARD"}.`;
+
+// The same section once they're open on Direct Pay.
+export const CREATOR_POOLS_DIRECT_BRIEF = `8. CATEGORY: CREATOR POOLS (CONTENT CREATORS AND THEIR FOLLOWERS)
+- Not the same as an ordinary pod's creator. A social media content creator hosts savings pods for their followers with ONE permanent link: themutualpool.com/c/<handle>. Info page: /creators. Creator dashboard: /creator (user menu → Creator dashboard).
+- Same rules as every live pod: members pay each other directly with Cash App, Venmo, PayPal or Zelle; MutualPool and the creator never hold the money. Each week opens Friday and is due by the end of Thursday ET. The recipient doesn't pay in their own week, so a pod of 20 means 19 payments.
+- Becoming a creator: choose a link name, connect Instagram, TikTok or YouTube, at least 1,000 followers combined, verify identity, set up a Stripe payout account, accept the creator terms. Approval is automatic.
+- Pools: the creator picks the weekly amount: $10 to $60 for a first pool; $70 to $100 for later pools, only for followers with a completed pod. One pool open for enrollment at a time. Enrollment closes after 8 weeks, at 5,000 followers during the pilot, or when the creator closes it.
+- Pods hold 20. Taking a seat is free. A follower must be in the US, verify identity, add how they get paid, add a card or bank for MutualPool's fees, and sign the creator pool agreement. When a pod fills it starts on its own and a new one opens. Members can leave before it starts.
+- Payout order is drawn when a pod starts: members with a completed pod first, then 90+ days on MutualPool, then everyone else, random within each group. A creator who saves in Pod 1 is paid last. Swaps need the other member's agreement.
+- Limits (creator pods only): one creator pod until the follower completes a pod, then up to 3 at a time.
+- A pod that gets no new member for 14 days, or is still filling when enrollment closes, starts with the members it has if there are 2 or more; otherwise the seat is released and nothing is owed.
+- Fees: the 5% safety-net fee on each payment (non-refundable) and the 10% platform fee on the payout, billed Fridays to the card or bank on file. The creator's 3% comes out of the 10%; it costs members nothing extra.
+- Missed payments: 48 hours after the deadline the member is removed and restricted, and the safety net pays the recipient. If they had not been paid yet and at least 2 weeks are left, their seat is offered to the next follower who joins through the link, who sees the catch-up payments and payout week before signing.
+- Creator earnings: 3% of the payments members confirm, once the platform fee on them is paid. Paid monthly through Stripe; they need a W-9 on file. MutualPool files a 1099-NEC above $2,000 a year.
+- Creator rules: disclose the commission in every promotional post (for example #ad), never promise returns or call it an investment, never ask members to send money to anyone but the member shown in the app, never name members publicly. A suspended creator's pods keep running, without the 3%.
+- US only. Never quote earnings as guaranteed.
 - Navigation: send people to the Creators page with {"type":"OPEN_MODAL","target":"CREATORS"} and to the creator dashboard with {"type":"OPEN_MODAL","target":"CREATOR_DASHBOARD"}.`;

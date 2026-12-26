@@ -64,6 +64,29 @@ function setup() {
 
 const fay = { userId: 'fay', displayName: 'fay' };
 
+test('creator pools: the seat goes to the next follower, never to a vote or a public listing, while enrollment is open', () => {
+  const s = setup();
+  let open = true;
+  initPodVacancy({ audit: () => {}, notify: userId => { s.notices.push({ userId, title: '' }); }, email: () => {}, chat: () => {}, persist: () => {}, poolOpen: () => open });
+  Object.assign(s.pod, { createdBy: 'pool:1', creatorPoolId: '1', creatorId: 'rae', creatorName: 'Rae' });
+  const v = vacancyOpened(s.pod, fay, NOW)!;
+  assert.equal(v.status, 'FOLLOWER');
+  assert.ok(s.notices.some(n => n.userId === 'rae'), 'the creator is told, though not a member');
+  assert.equal(canDecide(s.pod, 'ana'), false);
+  assert.throws(() => decideVacancy(s.pod, v.id, s.users[0], 'PUBLIC', NOW), (e: VacancyError) => e.status === 403);
+  vacancyTick(s.pods, new Date(NOW.getTime() + DECIDE_WINDOW_MS + HOUR));
+  assert.equal(v.status, 'FOLLOWER', 'not listed after 48 hours');
+  assert.equal(seatTerms(s.pod, NOW)!.payoutWeek, 6, 'last: the creator holds no slot');
+  // A creator who saves in the pod stays last.
+  s.pod.creatorId = 'eve';
+  assert.equal(seatTerms(s.pod, NOW)!.payoutWeek, 5);
+  assert.equal(seatTerms(s.pod, NOW)!.beforeCreator, true);
+  open = false;
+  vacancyTick(s.pods, NOW);
+  assert.equal(v.closedReason, 'ENROLLMENT_CLOSED');
+  assert.equal(vacancyOpened(s.pod, fay, NOW), null, 'no seat once enrollment has closed');
+});
+
 test('a seat opens for a member removed before their payout; the creator is asked first', () => {
   const s = setup();
   const v = vacancyOpened(s.pod, fay, NOW)!;

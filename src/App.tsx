@@ -64,6 +64,7 @@ const creatorHandleFromPath = (): string | null => {
 const CreateCampaignModal = lazyWithReload(() => import('./components/CreateCampaignModal').then((module) => ({ default: module.CreateCampaignModal })));
 import { onAuthStateChanged, signOut, sendEmailVerification } from 'firebase/auth';
 import { SetupGuidePanel } from './components/SetupGuidePanel';
+import { rememberReturnPath, takeReturnPath } from './lib/returnPath';
 import { buildSetupGuide, type SetupStepId } from './lib/setupGuide';
 import { openExternal, isNativeApp, openOnWebsite } from './lib/native';
 import { NativeWelcome } from './components/NativeWelcome';
@@ -314,6 +315,8 @@ export default function App() {
   };
 
   const [creatorHandle, setCreatorHandle] = useState<string | null>(() => creatorHandleFromPath());
+  // Bumped when payment details change, so the creator pages reload what's ready.
+  const [creatorViewRefresh, setCreatorViewRefresh] = useState(0);
   const handleOpenCreatorHub = () => {
     setViewMode('CREATOR_HUB');
     try { window.history.pushState({}, '', '/creator'); } catch { /* ignore */ }
@@ -321,6 +324,7 @@ export default function App() {
     if (!currentUser) setShowAuthModal(true);
   };
   const handleLeaveCreatorView = (tab: 'my-pods' | null = null) => {
+    takeReturnPath(); // they chose to leave: don't bring them back here later
     if (tab) setActiveTab(tab);
     setViewMode(currentUser ? 'DASHBOARD' : 'LANDING');
     setCreatorHandle(null);
@@ -659,6 +663,8 @@ export default function App() {
     if (!stripeReturn && !topupReturn && !mandateReturn && !feesReturn) return;
 
     const cleanUrl = () => window.history.replaceState({}, '', window.location.pathname);
+    // They left from a creator's link or the creator dashboard: take them back there.
+    const backTo = takeReturnPath();
     (async () => {
       if (stripeReturn) {
         const res = await fetch('/api/users/connect/refresh', { method: 'POST' }).catch(() => null);
@@ -711,10 +717,17 @@ export default function App() {
         if (data?.fees?.billing?.status === 'ACTIVE') toast.success('Payment method added for MutualPool fees.');
         else toast.info('Your payment method is being confirmed. Bank accounts can take a little longer.');
         void refreshBankPayments();
-        setShowPayoutMethodsModal(true);
+        if (!backTo) setShowPayoutMethodsModal(true);
       } else if (feesReturn === 'cancelled') {
         toast.error('No payment method added. You need one for MutualPool fees before your pod can start.');
-        setShowPayoutMethodsModal(true);
+        if (!backTo) setShowPayoutMethodsModal(true);
+      }
+      if (backTo) {
+        window.history.replaceState({}, '', backTo);
+        const handle = creatorHandleFromPath();
+        if (handle) setCreatorHandle(handle);
+        setViewMode(handle ? 'CREATOR_JOIN' : 'CREATOR_HUB');
+        return;
       }
       cleanUrl();
     })();
@@ -1606,6 +1619,17 @@ export default function App() {
 
   const creatorPageModals = (
     <>
+      {currentUser && showPayoutMethodsModal && (
+        <Suspense fallback={null}>
+          <PayoutMethodsModal
+            isOpen={showPayoutMethodsModal}
+            onClose={() => { setShowPayoutMethodsModal(false); setCreatorViewRefresh(n => n + 1); }}
+            defaultName={currentUser.name || currentUser.displayName}
+            onSaved={() => { setCreatorViewRefresh(n => n + 1); }}
+            onFeesChanged={() => { setCreatorViewRefresh(n => n + 1); }}
+          />
+        </Suspense>
+      )}
       <AuthModal
         isOpen={showAuthModal}
         onClose={handleCloseAuth}
@@ -1803,7 +1827,9 @@ export default function App() {
             currentUser={currentUser}
             onBack={() => handleLeaveCreatorView()}
             onOpenAuth={(mode) => handleOpenAuth(mode || 'REGISTER')}
-            onOpenKyc={() => setShowKycModal(true)}
+            refreshKey={creatorViewRefresh}
+            onOpenKyc={() => { rememberReturnPath(`/c/${creatorHandle}`); setShowKycModal(true); }}
+            onOpenPayoutMethods={() => { rememberReturnPath(`/c/${creatorHandle}`); setShowPayoutMethodsModal(true); }}
             onOpenBank={() => setShowBankModal(true)}
             onOpenAddFunds={() => setShowAddFundsModal(true)}
             onGoToMyPods={() => { handleLeaveCreatorView('my-pods'); fetchAppData(); }}
@@ -1817,7 +1843,9 @@ export default function App() {
             <CreatorDashboard
               currentUser={currentUser}
               onBack={() => handleLeaveCreatorView()}
-              onOpenKyc={() => setShowKycModal(true)}
+              refreshKey={creatorViewRefresh}
+              onOpenKyc={() => { rememberReturnPath('/creator'); setShowKycModal(true); }}
+              onOpenPayoutMethods={() => { rememberReturnPath('/creator'); setShowPayoutMethodsModal(true); }}
               onOpenBank={() => setShowBankModal(true)}
               onOpenAddFunds={() => setShowAddFundsModal(true)}
             />

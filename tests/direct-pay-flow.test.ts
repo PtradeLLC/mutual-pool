@@ -341,9 +341,9 @@ test('Direct Pay: a member removed before their payout leaves a seat; the creato
     await api(`/api/direct-pay/payments/${pay.id}/received`, { method: 'POST', headers: headers(recipient), body: '{}' });
   }
   const due = new Date(locked.body.directWeek.dueAt);
-  // (The 48-hour grace runs on the real clock, so the test's later clock is already past it.)
   await tick(new Date(due.getTime() + 60_000));
-  await tick(new Date(due.getTime() + 120_000));
+  assert.equal((await viewOf(creator)).vacancies.seats.length, 0, 'still inside the 48 hours');
+  await tick(new Date(due.getTime() + 49 * 3_600_000));
 
   // Removed before their payout: a seat opens and the creator decides.
   const seats = (await viewOf(creator)).vacancies.seats;
@@ -403,4 +403,125 @@ test('Direct Pay: Creator Pools are coming soon; creators on the waitlist are to
   assert.equal(waitlist.body.comingSoon, true);
   const lainie = await api('/api/ai/voice-guide', { method: 'POST', headers: headers(creator), body: JSON.stringify({ query: 'How do creator pools work for my followers?' }) });
   assert.match(lainie.body.displayText, /coming soon/i);
+});
+
+test('Direct Pay: an admin removal has the same consequences as the automatic one, and never more', async () => {
+  const people = ['Ada', 'Bea', 'Cal', 'Dov', 'Eli', 'Fay'].map(makeUser);
+  const creator = people[0];
+  const admin = makeUser('Admin');
+  const send = (u: TestUser, path: string, body: unknown = {}) => api(path, { method: 'POST', headers: headers(u), body: JSON.stringify(body) });
+  const remove = (podId: string, u: TestUser) => api('/api/admin/delinquency/handle', {
+    method: 'POST', headers: headers(admin, { 'x-user-role': 'Admin' }), body: JSON.stringify({ podId, memberUserId: u.id, actionChoice: 'REMOVE' }),
+  });
+  for (const u of people) { await addFeeCard(u); await addCashApp(u, `${u.name.split(' ')[0]}Tag`); }
+  const created = await send(creator, '/api/pods', { name: `DP Admin ${Date.now()}`, sizeTier: 6, depositTier: 20, podType: 'TRUSTED_CIRCLE', activationPolicy: 'MANUAL' });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const podId = created.body.id;
+  const viewOf = async (u: TestUser) => (await api(`/api/pods/${podId}/direct-pay`, { headers: headers(u) })).body;
+  const extra = makeUser('Gus');
+  const joinPod = (u: TestUser) => send(u, `/api/pods/${podId}/join`, { inviteCode: created.body.inviteCode });
+  for (const u of people.slice(1, 5)) assert.equal((await joinPod(u)).status, 200);
+
+  // Still filling: the member just leaves, and the pod stays private.
+  assert.equal((await joinPod(extra)).status, 200);
+  const early = await remove(podId, extra);
+  assert.equal(early.status, 200, JSON.stringify(early.body));
+  assert.equal(early.body.podListedPublicly, false);
+  assert.equal(early.body.pod.podType, 'TRUSTED_CIRCLE');
+  assert.equal((await joinPod(people[5])).status, 200);
+  for (const u of people) await send(u, `/api/pods/${podId}/agreement/sign`, { signatureName: u.name });
+  const locked = await send(creator, `/api/pods/${podId}/lock`);
+  assert.equal(locked.status, 200, JSON.stringify(locked.body));
+
+  const recipientId = (await viewOf(creator)).week.recipient.userId;
+  const recipient = people.find(u => u.id === recipientId)!;
+  const members = locked.body.members as Array<{ userId: string; rotationIndex: number }>;
+  const slotOf = (u: TestUser) => members.find(m => m.userId === u.id)!.rotationIndex;
+  const others = people.filter(u => u !== recipient && u !== creator).sort((a, b) => slotOf(a) - slotOf(b));
+  const [sender, late, , upToDate] = others;
+
+  // Up to date and not paid yet: owes nothing, isn't restricted, and leaves a seat.
+  assert.equal((await api('/api/admin/delinquency/handle', { method: 'POST', headers: headers(creator), body: JSON.stringify({ podId, memberUserId: upToDate.id, actionChoice: 'REMOVE' }) })).status, 403, 'admins only');
+  const clean = await remove(podId, upToDate);
+  assert.equal(clean.status, 200, JSON.stringify(clean.body));
+  assert.equal(clean.body.owedUsd, 0);
+  assert.match(clean.body.message, /owe nothing/);
+  assert.equal(clean.body.pod.podType, 'TRUSTED_CIRCLE');
+  assert.equal(clean.body.pod.members.length, 5);
+  assert.ok(!(await api('/api/users/current', { headers: headers(upToDate) })).body.accountRestriction);
+  let v = await viewOf(creator);
+  assert.equal(v.week.expectedCount, 4, 'their open payment is cancelled');
+  assert.equal(v.vacancies.seats[0].status, 'DECIDING');
+
+  // Money in flight is settled first.
+  const paySent = async (u: TestUser) => {
+    const p = (await viewOf(u)).myPayments[0];
+    assert.equal((await send(u, `/api/direct-pay/payments/${p.id}/sent`, { method: 'CASHAPP' })).status, 200);
+    return p.id;
+  };
+  const sentId = await paySent(sender);
+  assert.equal((await remove(podId, sender)).body.error, 'PAYMENT_UNCONFIRMED');
+  assert.equal((await remove(podId, recipient)).body.error, 'PAYOUT_WEEK_OPEN');
+  await send(recipient, `/api/direct-pay/payments/${sentId}/received`);
+  for (const u of [creator, ...others.filter(o => o !== sender && o !== late && o !== upToDate)]) {
+    const id = await paySent(u);
+    await send(recipient, `/api/direct-pay/payments/${id}/received`);
+  }
+
+  // Behind, still inside the 48 hours: owes only the missed payment; the safety net pays the recipient.
+  const due = new Date(locked.body.directWeek.dueAt);
+  await tick(new Date(due.getTime() + 60_000));
+  assert.equal((await remove(podId, recipient)).body.error, 'PAID_AND_UP_TO_DATE', 'the safety net is not made to pay for someone who pays');
+  const behind = await remove(podId, late);
+  assert.equal(behind.status, 200, JSON.stringify(behind.body));
+  assert.equal(behind.body.owedUsd, 20, 'the missed payment, not the rest of the rotation');
+  assert.equal(behind.body.pod.members.length, 4);
+  assert.equal((await api('/api/users/current', { headers: headers(late) })).body.accountRestriction.owedUsd, 20);
+  await tick(new Date(due.getTime() + 120_000));
+  v = await viewOf(recipient);
+  assert.equal(v.safetyNet.covered.length, 1);
+  assert.equal(v.safetyNet.covered[0].netUsd, 18);
+  assert.equal((await remove(podId, late)).status, 404, 'already gone');
+});
+
+test('Direct Pay: an admin removes a member who missed after being paid; the safety net covers each later week as it comes', async () => {
+  const people = ['Hal', 'Ira', 'Joy', 'Kim'].map(makeUser);
+  const creator = people[0];
+  const admin = makeUser('Admin');
+  const send = (u: TestUser, path: string, body: unknown = {}) => api(path, { method: 'POST', headers: headers(u), body: JSON.stringify(body) });
+  for (const u of people) { await addFeeCard(u); await addCashApp(u, `${u.name.split(' ')[0]}Tag`); }
+  const created = await send(creator, '/api/pods', { name: `DP Paid ${Date.now()}`, sizeTier: 4, depositTier: 20, podType: 'TRUSTED_CIRCLE', activationPolicy: 'MANUAL' });
+  const podId = created.body.id;
+  for (const u of people.slice(1)) await send(u, `/api/pods/${podId}/join`, { inviteCode: created.body.inviteCode });
+  for (const u of people) await send(u, `/api/pods/${podId}/agreement/sign`, { signatureName: u.name });
+  const locked = await send(creator, `/api/pods/${podId}/lock`);
+  assert.equal(locked.status, 200, JSON.stringify(locked.body));
+  const viewOf = async (u: TestUser) => (await api(`/api/pods/${podId}/direct-pay`, { headers: headers(u) })).body;
+  const first = people.find(u => u.id === locked.body.members.find((m: any) => m.rotationIndex === 0).userId)!;
+  const payWeek = async (skip?: TestUser) => {
+    const w = (await viewOf(creator)).week;
+    const to = people.find(u => u.id === w.recipient.userId)!;
+    for (const u of people) {
+      if (u === to || u === skip) continue;
+      const p = (await viewOf(u)).myPayments.find((x: any) => x.cycleWeek === w.cycleWeek);
+      await send(u, `/api/direct-pay/payments/${p.id}/sent`, { method: 'CASHAPP' });
+      await send(to, `/api/direct-pay/payments/${p.id}/received`);
+    }
+    return new Date(w.dueAt);
+  };
+  await tick(new Date((await payWeek()).getTime() + 60_000));
+  const due2 = await payWeek(first);
+  await addFeeCard(first, 'pm_demo_decline_paid');
+  await tick(new Date(due2.getTime() + 60_000));
+
+  const removed = await api('/api/admin/delinquency/handle', { method: 'POST', headers: headers(admin, { 'x-user-role': 'Admin' }), body: JSON.stringify({ podId, memberUserId: first.id, actionChoice: 'REMOVE' }) });
+  assert.equal(removed.status, 200, JSON.stringify(removed.body));
+  assert.equal(removed.body.owedUsd, 20, 'only the week they missed so far');
+  assert.equal(removed.body.pod.totalCycles, 4, 'nobody loses their turn');
+  await tick(new Date(due2.getTime() + 120_000));
+  const owed = async () => (await api('/api/users/current', { headers: headers(first) })).body.accountRestriction?.owedUsd;
+  const third = people.find(u => u.id === locked.body.members.find((m: any) => m.rotationIndex === 2).userId)!;
+  const covered = (await viewOf(third)).safetyNet.covered;
+  assert.deepEqual(covered.map((c: any) => c.cycleWeek), [2, 3], 'the missed week, and this week now that it is open');
+  assert.equal(await owed(), 40, 'week 4 is added when it comes');
 });

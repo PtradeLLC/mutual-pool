@@ -29,6 +29,7 @@ import { ShiftPayoutsPanel } from './ShiftPayoutsPanel';
 import { FourthwallSetupPanel } from './FourthwallSetupPanel';
 import { AdvertiserInquiriesPanel } from './AdvertiserInquiriesPanel';
 import { CampaignGearShippingPanel } from './CampaignGearShippingPanel';
+import { useConfirm } from './ConfirmDialog';
 import { SleeveScansPanel } from './SleeveScansPanel';
 import { FourthwallOrderModal } from './FourthwallOrderModal';
 import { 
@@ -62,6 +63,8 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
   const [selectedMemberUserId, setSelectedMemberUserId] = useState('');
   const [actionChoice, setActionChoice] = useState<'GRACE_PERIOD' | 'COVER_GAP' | 'REMOVE'>('COVER_GAP');
   const [handlingDelinquency, setHandlingDelinquency] = useState(false);
+  const [delinquencyFailed, setDelinquencyFailed] = useState(false);
+  const { confirm, dialog: confirmDialog } = useConfirm();
   const [delinquencyResult, setDelinquencyResult] = useState<string | null>(null);
   const [injectingSpot, setInjectingSpot] = useState<string | null>(null);
 
@@ -147,6 +150,8 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
   };
 
   const activePod = allPods.find(p => p.id === selectedPodId);
+  // Members of Direct Pay pods pay each other: there is no balance to deduct from.
+  const directPodSelected = activePod?.paymentRail === 'DIRECT';
 
   // Calculate Real-Time Aggregate Delinquency & System Spotting Metrics
   let totalDelinquentMembers = 0;
@@ -248,9 +253,21 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
   const handleDelinquencyAction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPodId || !selectedMemberUserId) return;
+    const choice = directPodSelected ? 'REMOVE' : actionChoice;
+    if (choice === 'REMOVE') {
+      const name = activePod?.members.find(m => m.userId === selectedMemberUserId)?.displayName || 'this member';
+      const answer = await confirm({
+        title: `Remove ${name}?`,
+        body: `They'll be removed from "${activePod?.name || 'the pod'}" now. This can't be undone.`,
+        confirmLabel: 'Remove member',
+        tone: 'danger',
+      });
+      if (!answer.confirmed) return;
+    }
 
     setHandlingDelinquency(true);
     setDelinquencyResult(null);
+    setDelinquencyFailed(false);
 
     try {
       const res = await fetch('/api/admin/delinquency/handle', {
@@ -262,22 +279,26 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
         body: JSON.stringify({
           podId: selectedPodId,
           memberUserId: selectedMemberUserId,
-          actionChoice,
+          actionChoice: choice,
         }),
       });
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || data.error || 'Action failed');
 
-      if (data.removedFromPod) {
+      if (choice === 'REMOVE') {
+        setDelinquencyResult(data.message || `Member removed.${data.podListedPublicly ? ' The pod is now listed publicly for a replacement.' : ''}`);
+        setSelectedMemberUserId('');
+      } else if (data.removedFromPod) {
         setDelinquencyResult(`⚠️ Insufficient Balance: $${(data.balanceDeducted || 0).toFixed(2)} deducted from balance, remainder $${(data.welcomeMatchUsed || 0).toFixed(2)} covered by Welcome Match Reserve. Member was removed from Pod due to missed deposit default, and Pod is now publicly listed as Open Pod with replacement priority.`);
       } else if (data.outcome === 'FULL_BALANCE_DEDUCTED') {
         setDelinquencyResult(`💳 Full deposit of $${(data.balanceDeducted || 0).toFixed(2)} auto-deducted directly from member's account balance. Delinquency resolved and member remains active in pod.`);
       } else {
-        setDelinquencyResult(`Action "${actionChoice}" executed for selected member.`);
+        setDelinquencyResult(`Action "${choice}" executed for selected member.`);
       }
       onRefreshData();
     } catch (err: unknown) {
+      setDelinquencyFailed(true);
       setDelinquencyResult(err instanceof Error ? err.message : 'Action failed');
     } finally {
       setHandlingDelinquency(false);
@@ -300,7 +321,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
 
   return (
     <div className="space-y-6">
-      
+      {confirmDialog}
       {/* Banner */}
       <div className="bg-white border border-[#DDE1E6] rounded-xl p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
         <div>
@@ -725,18 +746,23 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
             <div>
               <label className="block text-[#111827] font-semibold mb-1">Action Choice</label>
               <select
-                value={actionChoice}
+                value={directPodSelected ? 'REMOVE' : actionChoice}
                 onChange={(e) => setActionChoice(e.target.value as 'GRACE_PERIOD' | 'COVER_GAP' | 'REMOVE')}
                 className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-[#111827] focus:outline-none focus:border-[#005FB8]"
               >
-                <option value="COVER_GAP">Auto-Deduct from Balance / Welcome Match & Escrow Fallback</option>
-                <option value="GRACE_PERIOD">Grant 24-Hour Grace Period</option>
+                {!directPodSelected && <option value="COVER_GAP">Auto-Deduct from Balance / Welcome Match & Escrow Fallback</option>}
+                {!directPodSelected && <option value="GRACE_PERIOD">Grant 24-Hour Grace Period</option>}
                 <option value="REMOVE">Remove Member Directly per Agreement</option>
               </select>
+              {directPodSelected && (
+                <p className="mt-2 text-gray-600 leading-relaxed">
+                  Anyone who misses a payment in this pod is removed automatically 48 hours after the deadline. Removing them here does the same thing sooner: the safety net pays the recipient and they owe what they missed. A member with no missed payments who hasn't been paid yet leaves owing nothing.
+                </p>
+              )}
             </div>
 
             {delinquencyResult && (
-              <div className="p-3 bg-green-50 border border-green-200 text-green-900 rounded-lg text-xs font-medium">
+              <div role="status" className={`p-3 border rounded-lg text-xs font-medium ${delinquencyFailed ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-green-50 border-green-200 text-green-900'}`}>
                 {delinquencyResult}
               </div>
             )}

@@ -8,6 +8,7 @@ import { initDirectPay, directPayCollection } from '../src/server/directPay';
 import { initDirectPayFees, directPayFeeCollection, directPayFeeChargeCollection, accrueFees, billingTick } from '../src/server/directPayFees';
 import {
   initHostRewards, hostRewardCollection, hostRewardPayoutCollection, payoutFeesPaid, payoutFeesReturned, hostRewardTick, memberView,
+  earningsByPod, paidInYearUsd,
 } from '../src/server/hostRewards';
 
 const NOW = new Date('2026-12-10T15:00:00Z');
@@ -25,6 +26,7 @@ function setup() {
   const transfers: Array<{ destinationAccountId: string; amountUsd: number; idempotencyKey: string }> = [];
   const accounts = new Map<string, string>();
   const restricted = new Set<string>();
+  const needTax = new Set<string>();
   initDirectPay({
     users: () => users, pods: () => pods, audit: () => {}, notify: () => {}, email: () => {}, chat: () => {}, notifyAdmins: () => {},
     recordMissed: () => null, settleMissed: () => {}, onCompleted: () => {}, persist: () => {},
@@ -41,6 +43,7 @@ function setup() {
     transfer: async req => { transfers.push(req); return { id: `tr_${transfers.length}` }; },
     payoutAccount: u => accounts.get(u.id) || null,
     ineligibleReason: host => (restricted.has(host.id) ? 'The host\'s account was restricted (a missed payment)' : null),
+    needsTaxForm: host => needTax.has(host.id),
     persist: () => {}, persistNow: async () => true,
   });
   for (const id of ['ana', 'ben', 'cy']) {
@@ -63,7 +66,7 @@ function setup() {
     accrueFees(p, NOW);
     return p;
   };
-  return { users, pods, pod, notices, transfers, accounts, restricted, confirmed };
+  return { users, pods, pod, notices, transfers, accounts, restricted, needTax, confirmed };
 }
 
 const rewards = () => hostRewardCollection.get();
@@ -151,4 +154,28 @@ test('paid monthly and when the pod ends; waits for a payout account, then pays 
   s.pod.status = 'COMPLETED';
   await hostRewardTick(new Date('2027-01-08T16:00:00Z'));
   assert.deepEqual(s.transfers.map(x => x.amountUsd), [1.2, 0.6]);
+});
+
+test('creator pools: a host who is not a member earns too, and is paid only once their W-9 is on file', async () => {
+  const s = setup();
+  s.users.push({ id: 'rae', displayName: 'Rae', email: 'rae@example.test' } as User);
+  Object.assign(s.pod, { createdBy: 'pool:1', creatorPoolId: '1', creatorId: 'rae', creatorName: 'Rae' });
+  s.accounts.set('rae', 'acct_rae');
+  s.needTax.add('rae');
+  s.confirmed('cy', 'ben', 1);
+  await billingTick(FRIDAY);
+  assert.deepEqual(rewards().map(r => [r.hostUserId, r.amountUsd]), [['rae', 0.6]]);
+  assert.equal(earningsByPod('rae').get('pod_1'), 0.6);
+  const jan = new Date('2027-01-02T15:00:00Z');
+  await hostRewardTick(jan);
+  await hostRewardTick(new Date(jan.getTime() + 60_000));
+  assert.equal(s.transfers.length, 0, 'waits for the tax form');
+  assert.equal(s.notices.filter(n => n.userId === 'rae' && /tax|W-9/i.test(n.title)).length, 1, 'asked once, not every tick');
+  s.needTax.clear();
+  await hostRewardTick(new Date(jan.getTime() + 120_000));
+  assert.deepEqual(s.transfers.map(x => [x.destinationAccountId, x.amountUsd]), [['acct_rae', 0.6]]);
+  const year = new Date(hostRewardPayoutCollection.get()[0].paidAt!).getUTCFullYear(); // the real send time
+  assert.equal(paidInYearUsd('rae', year, () => true), 0.6);
+  assert.equal(paidInYearUsd('rae', year + 1, () => true), 0, 'counted in the year it was paid');
+  assert.equal(paidInYearUsd('rae', year, () => false), 0);
 });

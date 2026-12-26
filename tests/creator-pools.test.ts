@@ -6,7 +6,7 @@ import {
   allowedDeposits, completedMembersOnly, followerPodLimit, chooseSeat, canHoldSlot, heldSlotReleaseDue, collapseSlot,
   isStalled, addBusinessDays, heldBalanceUsd, creatorReadiness, isCreatorReady, handleProblem, normalizeHandle,
   JoinQueue, activeCreatorPodCount, poolClosedReason, creatorEarnsCommission, totalFollowers, followerCountsFresh,
-  creatorPoolAgreementText, CREATOR_TERMS_VERSION,
+  creatorPoolAgreementText, CREATOR_TERMS_VERSION, creatorPoolsEnabled, creatorPoolDirectAgreementText,
 } from '../src/server/creatorPools';
 import { planRotation, creatorTrustRank, CREATOR_TRUST, creatorTrustLabel } from '../src/server/rotation';
 import { encryptTaxId, decryptTaxId, normalizeTaxId, csvCell } from '../src/server/taxIdCrypto';
@@ -270,4 +270,22 @@ test('Lainie recognizes Creator Pools questions without taking over ordinary pod
   }
   assert.match(CREATOR_POOLS_BRIEF, /1,000 followers/);
   assert.match(CREATOR_POOLS_BRIEF, /W-9/);
+});
+
+test('Direct Pay: Creator Pools open only when CREATOR_POOLS_ENABLED is exactly "true"', () => {
+  const before = process.env.CREATOR_POOLS_ENABLED;
+  try {
+    for (const [value, open] of [[undefined, false], ['', false], ['false', false], ['1', false], ['true', true]] as const) {
+      if (value === undefined) delete process.env.CREATOR_POOLS_ENABLED; else process.env.CREATOR_POOLS_ENABLED = value;
+      assert.equal(creatorPoolsEnabled(), open, String(value));
+    }
+  } finally {
+    if (before === undefined) delete process.env.CREATOR_POOLS_ENABLED; else process.env.CREATOR_POOLS_ENABLED = before;
+  }
+});
+
+test('Direct Pay agreement: live pod rules and amounts, nothing from the wallet version', () => {
+  const text = creatorPoolDirectAgreementText({ creatorName: 'Rae', depositTier: 40 });
+  for (const re of [/\$40\.00/, /19 payments/, /\$760\.00/, /\$2\.00 a week/, /48 hours/, /not refundable/, /pay each other directly/, /safety net/, /72 hours/]) assert.match(text, re);
+  assert.doesNotMatch(text, /buffer|balance|24 hours|withdraw/i);
 });

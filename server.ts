@@ -114,6 +114,7 @@ import {
   allowedDeposits, completedMembersOnly, enrollmentEndsAt, poolClosedReason, followerPodLimit, activeCreatorPodCount,
   chooseSeat, canHoldSlot, heldSlotReleaseDue, collapseSlot, isStalled, addBusinessDays, heldBalanceUsd,
   creatorEarnsCommission, JoinQueue, creatorPoolAgreementText, withdrawalBankProblem, bankAccountKey,
+  creatorPoolsEnabled, creatorPoolDirectAgreementText, CREATOR_POOL_DIRECT_AGREEMENT_VERSION, CREATOR_TERMS_DIRECT_VERSION,
 } from './src/server/creatorPools';
 import {
   defaultHeroSettings, applySettingsPatch, trendDedupeKey, isDuplicateTrend, evaluateCampaignPolicy, campaignWindow, scheduleProblem,
@@ -133,7 +134,7 @@ import {
 } from './src/lib/financialAwareness';
 import type { FinancialProfile, SavingsRange, ExpenseRecord, SavingsPurposeId } from './src/lib/financialAwareness';
 import { taxIdKey, encryptTaxId, decryptTaxId, normalizeTaxId, csvCell } from './src/server/taxIdCrypto';
-import { isCreatorPoolsQuestion, creatorPoolsAnswer, CREATOR_POOLS_BRIEF, CREATOR_POOLS_COMING_SOON_BRIEF } from './src/lib/creatorPoolsKnowledge';
+import { isCreatorPoolsQuestion, creatorPoolsAnswer, CREATOR_POOLS_BRIEF, CREATOR_POOLS_DIRECT_BRIEF, CREATOR_POOLS_COMING_SOON_BRIEF } from './src/lib/creatorPoolsKnowledge';
 import { isDirectPayQuestion, directPayAnswer, DIRECT_PAY_RULES } from './src/lib/directPayKnowledge';
 import { isCampaignQuestion, campaignAnswer, CAMPAIGN_RULES } from './src/lib/campaignKnowledge';
 import {
@@ -149,10 +150,10 @@ import { payShift, payDueShifts, resolveShiftPayout, payoutAccountReady, campaig
 import { initBankPods, isBankPod, membersNotReady, startWeekContributions, finishWeek, handleFailedContribution } from './src/server/bankPods';
 import { setRailProvider, RailError } from './src/server/bankRail';
 import { initDirectPayFees, directPayFeesEnabled, directPayFeeCollection, directPayFeeChargeCollection, accrueFees, billingTick as directPayBillingTick, settleFeeCharge, isFeeCharge, payNow as payDirectPayFeesNow, resolveCharge as resolveDirectPayFeeCharge, setFeeBilling, feeMandateRevoked, feeSummary as directPayFeeSummary, adminFeeView as directPayAdminFeeView, membersWithoutFeeBilling, feesRestricted, hasFeeBilling, FeeError } from './src/server/directPayFees';
-import { initHostRewards, hostRewardCollection, hostRewardPayoutCollection, payoutFeesPaid as hostRewardFeesPaid, payoutFeesReturned as hostRewardFeesReturned, hostRewardTick, adminPayoutAction as hostRewardPayoutAction, memberView as hostRewardMemberView, podView as hostRewardPodView, adminView as hostRewardAdminView, HostRewardError } from './src/server/hostRewards';
-import { initPodVacancy, vacancyOpened, decideVacancy, vacancyTick, seatTerms, fillSeat, openSeat, vacancyView, VacancyError } from './src/server/podVacancy';
+import { initHostRewards, hostRewardCollection, hostRewardPayoutCollection, payoutFeesPaid as hostRewardFeesPaid, payoutFeesReturned as hostRewardFeesReturned, hostRewardTick, adminPayoutAction as hostRewardPayoutAction, memberView as hostRewardMemberView, podView as hostRewardPodView, adminView as hostRewardAdminView, earningsByPod as hostRewardEarningsByPod, paidInYearUsd as hostRewardPaidInYearUsd, HostRewardError } from './src/server/hostRewards';
+import { initPodVacancy, vacancyOpened, decideVacancy, vacancyTick, seatTerms, fillSeat, openSeat, openVacancies, vacancyView, VacancyError } from './src/server/podVacancy';
 import { initSafetyNet, safetyNetChargeCollection, safetyNetPayoutCollection, safetyNetLedgerCollection, safetyNetSettingsCollection, usesSafetyNet, safetyNetFeesPaid, safetyNetFeesReturned, memberRemoved as safetyNetMemberRemoved, settleCharge as settleSafetyNetCharge, isSafetyNetCharge, chargeReversed as safetyNetChargeReversed, resolveCharge as resolveSafetyNetCharge, chargeRepayment as chargeSafetyNetRepayment, safetyNetTick, addMoney as addSafetyNetMoney, setLowBalanceAlert as setSafetyNetLowBalanceAlert, adminPayoutAction as safetyNetPayoutAction, memberView as safetyNetMemberView, podView as safetyNetPodView, adminView as safetyNetAdminView, SafetyNetError } from './src/server/safetyNet';
-import { initDirectPay, DIRECT_PAY_AGREEMENT_VERSION, directPayEnabled, isDirectPod, directPayCollection, openWeek as openDirectPayWeek, directPayTick, membersWithoutPayoutMethod, validatePayoutMethods, podView as directPayPodView, memberOverview as directPayMemberOverview, canViewPod as canViewDirectPayPod, logAppOpened, markSent as markDirectPaymentSent, confirmReceived as confirmDirectPayment, reportNotReceived as reportDirectPaymentNotReceived, nudge as nudgeDirectPayment, resolvePayment as resolveDirectPayment, reviewQueue as directPayReviewQueue, recipientRemoved as directPayRecipientRemoved, DirectPayError, DIRECT_PAY_GRACE_MS, PAYOUT_METHOD_LABELS, displayHandle } from './src/server/directPay';
+import { initDirectPay, DIRECT_PAY_AGREEMENT_VERSION, directPayEnabled, isDirectPod, directPayCollection, openWeek as openDirectPayWeek, directPayTick, membersWithoutPayoutMethod, validatePayoutMethods, podView as directPayPodView, memberOverview as directPayMemberOverview, canViewPod as canViewDirectPayPod, logAppOpened, markSent as markDirectPaymentSent, confirmReceived as confirmDirectPayment, reportNotReceived as reportDirectPaymentNotReceived, nudge as nudgeDirectPayment, resolvePayment as resolveDirectPayment, reviewQueue as directPayReviewQueue, recipientRemoved as directPayRecipientRemoved, cancelOpenPayments as cancelDirectPayments, adminRemovalProblem, DirectPayError, DIRECT_PAY_GRACE_MS, PAYOUT_METHOD_LABELS, displayHandle } from './src/server/directPay';
 import { astraProvider, initAstra, connectUrl as astraConnectUrl, completeConnect as completeAstraConnect, refreshMember as refreshAstraMember, refreshAllTokens as refreshAstraTokens, handleWebhook as handleAstraWebhook, memberView as astraMemberView, asRailError as astraRailError } from './src/server/astraRail';
 import { verifyWebhookSignature as verifyAstraSignature } from './src/services/astra';
 
@@ -1983,7 +1984,7 @@ function recordDirectPayDefault(pod: Pod, member: PodMembership, payment: Direct
   refreshDefaultStatus(d);
   d.memberNotifiedAt = nowIso;
   d.podNotifiedAt = nowIso;
-  d.removalDueAt = new Date(Date.now() + DIRECT_PAY_GRACE_MS).toISOString();
+  d.removalDueAt = new Date(new Date(payment.lateAt || nowIso).getTime() + DIRECT_PAY_GRACE_MS).toISOString();
   const hoursText = `${Math.round(DIRECT_PAY_GRACE_MS / 3_600_000)} hours`;
   const amount = `$${payment.amountUsd.toFixed(2)}`;
   const tookPayout = d.payoutReceivedUsd > 0 ? ' They have already received their own payout in this pod.' : '';
@@ -2101,11 +2102,13 @@ function applySafetyNetRepayment(userId: string, amountUsd: number, ref: string)
   saveUsersToDisk();
 }
 
-// Grace period over and still unpaid: out of the pod and restricted.
-function removeDirectPayDefaulter(d: DepositDefault, now: Date): void {
+// Still unpaid when the grace period ends (or an admin ends it early): out of
+// the pod and restricted.
+function removeDirectPayDefaulter(d: DepositDefault, now: Date, byAdmin?: User): void {
   const pod = pods.find(p => p && p.id === d.podId);
   const user = users.find(u => u && u.id === d.userId);
   const hoursText = `${Math.round(DIRECT_PAY_GRACE_MS / 3_600_000)} hours`;
+  const unpaidText = byAdmin ? 'was missed' : `wasn't made within ${hoursText} of the deadline`;
   d.autoRemovedAt = now.toISOString();
   if (pod && pod.status === 'ACTIVE') {
     const member = pod.members.find(m => m && m.userId === d.userId);
@@ -2118,19 +2121,24 @@ function removeDirectPayDefaulter(d: DepositDefault, now: Date): void {
         if (weeksLeft > 0) d.remainingObligationUsd = roundCents((d.remainingObligationUsd || 0) + weeksLeft * (Number(pod.depositTier) || 0));
       }
       d.memberRemoved = true;
+      // Other weeks they missed in this pod are part of the same removal.
+      for (const x of openDirectDefaults(pod, d.userId)) {
+        x.memberRemoved = true;
+        x.autoRemovedAt = d.autoRemovedAt;
+      }
       refreshDefaultStatus(d);
       if (safetyNet) safetyNetMemberRemoved(pod, member, d.id, now);
       removeMemberFromRotation(pod, d.userId);
       directPayRecipientRemoved(pod, d.userId, now);
       // Removed before their payout: their seat can be filled. The creator is asked first.
       const seat = safetyNet && !member.hasReceivedPayout ? vacancyOpened(pod, member, now) : null;
-      addAuditLog(pod.id, 'SYSTEM', 'MutualPool Default Monitor', 'MEMBER_AUTO_REMOVED',
-        `${member.displayName} was removed from "${pod.name}": the week ${d.cycleWeek} payment was not made within ${hoursText} of the deadline (Direct Pay). Still owed: $${defaultRemainingUsd(d).toFixed(2)}.`,
+      addAuditLog(pod.id, byAdmin?.id || 'SYSTEM', byAdmin?.displayName || 'MutualPool Default Monitor', byAdmin ? 'MEMBER_REMOVED' : 'MEMBER_AUTO_REMOVED',
+        `${member.displayName} was removed from "${pod.name}"${byAdmin ? ' by an admin' : ''}: the week ${d.cycleWeek} payment ${unpaidText} (Direct Pay). Still owed: $${defaultRemainingUsd(d).toFixed(2)}.`,
         { defaultId: d.id, memberUserId: d.userId, remainingMembers: pod.memberCount });
       notifyPodMembers(pod, {
         type: 'STATUS_CHANGE',
         title: 'Member removed after missed payment',
-        message: `${member.displayName} was removed from "${pod.name}" after not paying week ${d.cycleWeek} within ${hoursText}. ${safetyNet ? `MutualPool's safety net pays the recipient instead. ${member.hasReceivedPayout ? 'They had already received their payout, so the safety net also covers their share in each later week.' : `Later payout weeks move up by one.${seat ? ' Their seat can be filled: see the pod page.' : ''}`}` : (member.hasReceivedPayout ? 'They had already received their payout; MutualPool is following up on what they owe.' : 'Later payout weeks move up by one.')}`,
+        message: `${member.displayName} was removed from "${pod.name}" after not paying week ${d.cycleWeek}${byAdmin ? '' : ` within ${hoursText}`}. ${safetyNet ? `MutualPool's safety net pays the recipient instead. ${member.hasReceivedPayout ? 'They had already received their payout, so the safety net also covers their share in each later week.' : `Later payout weeks move up by one.${!seat ? '' : seat.status === 'FOLLOWER' ? ' Their seat is open to the next follower who joins.' : ' Their seat can be filled: see the pod page.'}`}` : (member.hasReceivedPayout ? 'They had already received their payout; MutualPool is following up on what they owe.' : 'Later payout weeks move up by one.')}`,
         excludeUserId: d.userId,
         metadata: { defaultId: d.id, memberUserId: d.userId },
       });
@@ -2151,8 +2159,8 @@ function removeDirectPayDefaulter(d: DepositDefault, now: Date): void {
       type: 'STATUS_CHANGE',
       title: 'Removed from pod after missed payment',
       message: usesSafetyNet(pod)
-        ? `You were removed from "${d.podName}" because your week ${d.cycleWeek} payment wasn't made within ${hoursText} of the deadline. MutualPool's safety net is paying the recipient, so you now owe that amount to MutualPool (not the recipient). We'll charge your card or bank on file; you can also pay it in "How you pay and get paid". Your account is restricted until it's repaid.`
-        : `You were removed from "${d.podName}" because your week ${d.cycleWeek} payment wasn't made within ${hoursText} of the deadline. Your account is restricted until it's settled: pay the member you owe from the pod page.`,
+        ? `You were removed from "${d.podName}" because your week ${d.cycleWeek} payment ${unpaidText}. MutualPool's safety net is paying the recipient, so you now owe that amount to MutualPool (not the recipient). We'll charge your card or bank on file; you can also pay it in "How you pay and get paid". Your account is restricted until it's repaid.`
+        : `You were removed from "${d.podName}" because your week ${d.cycleWeek} payment ${unpaidText}. Your account is restricted until it's settled: pay the member you owe from the pod page.`,
       podId: d.podId,
       podName: d.podName,
       metadata: { defaultId: d.id },
@@ -2160,6 +2168,62 @@ function removeDirectPayDefaulter(d: DepositDefault, now: Date): void {
     restrictAccount(user, d);
   }
   d.updatedAt = now.toISOString();
+}
+
+// Payments a member missed in a Direct Pay pod and still owes, oldest first.
+function openDirectDefaults(pod: Pod, userId: string): DepositDefault[] {
+  return depositDefaults
+    .filter(d => d.podId === pod.id && d.userId === userId && d.trigger === 'DIRECT_PAY_MISSED' && !d.memberRemoved && (d.status === 'OPEN' || d.status === 'COLLECTING'))
+    .sort((a, b) => a.cycleWeek - b.cycleWeek);
+}
+
+// An admin removes a member of a running Direct Pay pod. Behind on a payment:
+// exactly what happens after the grace period (safety net, restriction, open
+// seat), only now. Up to date and not paid out yet: they owe nothing, and their
+// seat can be filled. Check adminRemovalProblem first.
+function adminRemoveDirectMember(pod: Pod, member: PodMembership, admin: User, now: Date): { owedUsd: number; message: string } {
+  const missed = openDirectDefaults(pod, member.userId);
+  const seatText = () => {
+    const seat = [...(pod.directPayVacancies || [])].reverse().find(v => v.removedUserId === member.userId && v.status !== 'CLOSED' && v.status !== 'FILLED');
+    return !seat ? '' : seat.status === 'FOLLOWER' ? ' Their seat is open to the next follower who joins.' : ' Their seat can now be filled from the pod page.';
+  };
+  if (missed.length) {
+    const safetyNet = usesSafetyNet(pod);
+    const paidOut = Boolean(member.hasReceivedPayout);
+    removeDirectPayDefaulter(missed[0], now, admin);
+    const owedUsd = roundCents(missed.reduce((s, d) => s + defaultRemainingUsd(d), 0));
+    const covered = !safetyNet ? '' : ` The safety net pays the recipient instead.${paidOut ? ' They had already been paid, so it also covers their later weeks, and each one is added to what they owe when it comes due.' : ''}`;
+    return { owedUsd, message: `${member.displayName} was removed and their account is restricted. They owe $${owedUsd.toFixed(2)}.${covered}${seatText()}` };
+  }
+  cancelDirectPayments(pod, member);
+  removeMemberFromRotation(pod, member.userId);
+  directPayRecipientRemoved(pod, member.userId, now);
+  vacancyOpened(pod, member, now, 'ADMIN');
+  const seat = seatText();
+  addAuditLog(pod.id, admin.id, admin.displayName, 'MEMBER_REMOVED',
+    `${member.displayName} was removed from "${pod.name}" by an admin before their payout and with no missed payments. They owe nothing.${seat}`,
+    { memberUserId: member.userId, remainingMembers: pod.memberCount });
+  notifyPodMembers(pod, {
+    type: 'STATUS_CHANGE',
+    title: 'A member was removed',
+    message: `MutualPool removed ${member.displayName} from "${pod.name}". Later payout weeks move up by one.${seat}`,
+    excludeUserId: member.userId,
+    metadata: { memberUserId: member.userId },
+  });
+  try {
+    postPodMessage(pod, { senderId: 'system', senderName: 'MutualPool', content: `${member.displayName} was removed from the pod by MutualPool.`, type: 'SYSTEM', metadata: { kind: 'direct_pay_member_removed' } });
+  } catch (err) {
+    console.warn('[Direct Pay] chat', err);
+  }
+  createNotification({
+    userId: member.userId,
+    type: 'STATUS_CHANGE',
+    title: `Removed from "${pod.name}"`,
+    message: `MutualPool removed you from "${pod.name}". You don't owe any more payments in this pod, so please don't send one. If you have questions, contact support.`,
+    podId: pod.id,
+    podName: pod.name,
+  });
+  return { owedUsd: 0, message: `${member.displayName} was removed. They had no missed payments, so they owe nothing.${seat}` };
 }
 
 // Deposits the member still owes under the Pod Agreement if they drop out now.
@@ -4138,7 +4202,8 @@ app.get(['/api/health', '/health'], (req, res) => {
         savePodsToDisk();
         saveUsersToDisk();
         requestFlush();
-        return res.json({ success: true, pod, refunded: true });
+        // Direct Pay seats are free, so there is nothing to refund.
+        return res.json({ success: true, pod, refunded: !isDirectPod(pod) });
       }
 
       // MutualPool-hosted pods: the same before the pod starts, so nobody's
@@ -9019,6 +9084,17 @@ Return ONLY a valid JSON object in this exact schema:
     const member = pod.members.find(m => m.userId === memberUserId);
     if (!member) return res.status(404).json({ error: 'Member not found in this pod' });
 
+    // Direct Pay: the same consequences as the automatic removal, never the wallet's.
+    if (isDirectPod(pod) && actionChoice === 'REMOVE' && pod.status !== 'FORMING') {
+      if (pod.status !== 'ACTIVE') return res.status(409).json({ error: 'POD_NOT_RUNNING', message: 'Members can only be removed before a pod starts or while it is running.' });
+      const problem = adminRemovalProblem(pod, member, openDirectDefaults(pod, member.userId).length > 0);
+      if (problem) return res.status(409).json(problem);
+      const removal = adminRemoveDirectMember(pod, member, user, new Date());
+      savePodsToDisk();
+      saveUsersToDisk();
+      return res.json({ success: true, outcome: 'MEMBER_REMOVED', balanceDeducted: 0, welcomeMatchUsed: 0, removedFromPod: true, podListedPublicly: false, pod, ...removal });
+    }
+
     const memberUser = users.find(u => u.id === memberUserId);
     const requiredDeposit = pod.depositTier || 20;
 
@@ -9048,7 +9124,8 @@ Return ONLY a valid JSON object in this exact schema:
       const creatorOutcome = pod.creatorPoolId ? removeCreatorPodMember(pod, member) : null;
       if (!creatorOutcome) removeMemberFromRotation(pod, memberUserId);
       if (removalDefault) restrictAccount(memberUser, removalDefault);
-      if (!creatorOutcome) {
+      // Direct Pay pods are invite-only: one that is still filling stays private.
+      if (!creatorOutcome && !isDirectPod(pod)) {
         pod.podType = 'OPEN_POD';
         pod.isPrioritizedForReplacement = true;
         pod.replacementVacanciesCount = (pod.replacementVacanciesCount || 0) + 1;
@@ -9064,7 +9141,7 @@ Return ONLY a valid JSON object in this exact schema:
         'MEMBER_REMOVED',
         creatorOutcome
           ? `Removed member ${member.displayName} from creator pod "${pod.name}". ${creatorRemovalText(creatorOutcome)}`
-          : `Removed member ${member.displayName} from pod "${pod.name}" per mutual agreement. Pod is now publicly listed as Open Pod with replacement priority.`,
+          : `Removed member ${member.displayName} from pod "${pod.name}" per mutual agreement.${podListedPublicly ? ' Pod is now publicly listed as Open Pod with replacement priority.' : ''}`,
         { memberUserId, actionChoice, remainingMembers: pod.memberCount }
       );
     } else if (actionChoice === 'COVER_GAP') {
@@ -9913,7 +9990,8 @@ MutualPool`,
     const user = getCurrentUser(req);
     if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
     const pod = pods.find(p => p && p.id === req.params.id);
-    const terms = pod ? seatTerms(pod) : null;
+    // Creator pools: the seat is taken through the creator's link (/api/c/:handle/join).
+    const terms = pod && !pod.creatorPoolId ? seatTerms(pod) : null;
     if (!pod || !terms) return res.status(404).json({ error: 'NO_OPEN_SEAT', message: 'This pod has no open seat right now.' });
     res.json({ podId: pod.id, podName: pod.name, ...terms });
   });
@@ -9927,6 +10005,7 @@ MutualPool`,
     try {
       const pod = pods.find(p => p && p.id === req.params.id);
       if (!pod || !isDirectPod(pod)) return res.status(404).json({ error: 'NOT_FOUND', message: 'Pod not found.' });
+      if (pod.creatorPoolId) return res.status(400).json({ error: 'CREATOR_POOL_POD', message: "This pod belongs to a creator's pool. Join through the creator's link." });
       const seat = openSeat(pod);
       if (!seat) return res.status(409).json({ error: 'NO_OPEN_SEAT', message: 'This pod has no open seat right now.' });
       const me = users.find(u => u && u.id === user.id) || user;
@@ -12862,6 +12941,14 @@ app.post('/api/admin/hosted-pods', (req: Request, res: Response) => {
 const CREATOR_POOL_REF = (poolId: string) => `pool:${poolId}`;
 const creatorSafetyNotice = (creatorName: string) =>
   `Safety notice: MutualPool and ${creatorName} will never ask you to pay outside the app. Deposits only happen inside MutualPool. If anyone asks you to send money another way, report them.`;
+// Direct Pay (members pay each other): the pools opened while it is on.
+const creatorDirectNotice = (creatorName: string) =>
+  `Safety notice: each week, pay only the member shown on this pod's page, to the account shown there. MutualPool and ${creatorName} will never message you asking for money or tell you to pay a different account. If anyone does, report them.`;
+const isDirectPool = (pool?: CreatorPool | null): boolean => pool?.paymentRail === 'DIRECT';
+const agreementVersionFor = (direct: boolean): string => (direct ? CREATOR_POOL_DIRECT_AGREEMENT_VERSION : CREATOR_POOL_AGREEMENT_VERSION);
+const agreementTextFor = (direct: boolean, input: { creatorName: string; depositTier: number }): string =>
+  (direct ? creatorPoolDirectAgreementText(input) : creatorPoolAgreementText(input));
+const creatorTermsVersion = (): string => (directPayEnabled() ? CREATOR_TERMS_DIRECT_VERSION : CREATOR_TERMS_VERSION);
 const CREATOR_JOIN_RATE_PER_MINUTE = Math.max(10, Number(process.env.CREATOR_JOIN_RATE_PER_MINUTE) || 300);
 const creatorJoinQueues = new Map<string, JoinQueue>();
 const creatorLastAnnouncementAt = new Map<string, number>();
@@ -12884,6 +12971,11 @@ function poolPodsOf(pool: CreatorPool): Pod[] {
 }
 function openPoolOf(creatorId: string): CreatorPool | undefined {
   return creatorPools.find(p => p && p.creatorId === creatorId && p.status === 'OPEN');
+}
+// The pool followers can join now: enrollment open, and on the payment system in use.
+function joinablePoolOf(creatorId: string, now: Date): CreatorPool | undefined {
+  const pool = openPoolOf(creatorId);
+  return pool && !poolClosedReason(pool, now) && isDirectPool(pool) === directPayEnabled() ? pool : undefined;
 }
 function creatorLink(handle: string): string {
   return `${appUrl()}/c/${handle}`;
@@ -13008,7 +13100,9 @@ function createPoolPod(pool: CreatorPool, now: Date): Pod {
     status: 'FORMING',
     currentCycleWeek: 1,
     totalCycles: CREATOR_POD_SIZE,
-    agreementVersion: CREATOR_POOL_AGREEMENT_VERSION,
+    agreementVersion: agreementVersionFor(isDirectPool(pool)),
+    // Direct Pay: members pay each other, with the safety net, like every live pod.
+    ...(isDirectPool(pool) ? { paymentRail: 'DIRECT' as const, directPayFeeModel: 'SAFETY_NET' as const } : {}),
     holdingFinAccountId: `fa_pod_holding_${Date.now()}`,
     createdBy: CREATOR_POOL_REF(pool.id),
     creatorName: pool.creatorName,
@@ -13039,7 +13133,7 @@ function createPoolPod(pool: CreatorPool, now: Date): Pod {
   pool.podIds.push(id);
   pool.updatedAt = nowIso;
   try {
-    postPodMessage(pod, { senderId: 'system', senderName: 'MutualPool', content: creatorSafetyNotice(pool.creatorName), type: 'SYSTEM', metadata: { pinned: true, kind: 'creator_safety_notice' } });
+    postPodMessage(pod, { senderId: 'system', senderName: 'MutualPool', content: isDirectPool(pool) ? creatorDirectNotice(pool.creatorName) : creatorSafetyNotice(pool.creatorName), type: 'SYSTEM', metadata: { pinned: true, kind: 'creator_safety_notice' } });
   } catch (err) {
     console.warn('[Creator pools] safety notice not posted:', err);
   }
@@ -13159,9 +13253,118 @@ function seatMember(pool: CreatorPool, user: User, opts: {
   return { ok: true, pod, member, kind: choice.kind };
 }
 
+// --- Direct Pay: seats are free, and the live pod rules run the pod -----------
+
+// Why a member can't hold a seat in a pod that is starting, or null. The same
+// things are checked when they join.
+function directSeatProblem(user: User | undefined): { status: number; error: string; message: string } | null {
+  if (!user) return { status: 404, error: 'USER_NOT_FOUND', message: 'Your account could not be found.' };
+  if (user.kycStatus !== 'VERIFIED') return { status: 403, error: 'KYC_REQUIRED', message: 'Verify your identity before taking a seat.' };
+  if (user.isHardshipInactive) return { status: 403, error: 'HARDSHIP_HOLD', message: 'Your account is on hold until your hardship balance is repaid.' };
+  if (user.riskHold) return { status: 403, error: 'RISK_HOLD', message: 'Your account is on hold. Contact support.' };
+  if (restrictionFor(user)) return { status: 403, error: 'ACCOUNT_RESTRICTED', message: 'Your account is restricted until what you owe is paid.' };
+  if (feesRestricted(user)) return { status: 403, error: 'FEES_OVERDUE', message: 'Pay your overdue MutualPool fees first, in "How you pay and get paid".' };
+  if (!(user.payoutMethods || []).length) return { status: 400, error: 'PAYOUT_METHOD_REQUIRED', message: 'Add how you get paid (Cash App, Venmo, PayPal or Zelle) in "How you pay and get paid" first.' };
+  if (!hasFeeBilling(user)) return { status: 400, error: 'FEE_METHOD_REQUIRED', message: 'Add a card or bank for MutualPool fees in "How you pay and get paid" first. Nothing is charged until your pod is running.' };
+  return null;
+}
+
+// The open seat (a member removed before their payout) this follower could take
+// in one of the pool's running pods, oldest first.
+function openCreatorSeat(pool: CreatorPool, userId: string): { pod: Pod; vacancyId: string } | null {
+  const seats = poolPodsOf(pool)
+    .filter(p => p.status === 'ACTIVE' && isDirectPod(p)
+      && !p.members.some(m => m && m.userId === userId)
+      && !(p.directPayVacancies || []).some(v => v.removedUserId === userId))
+    .map(p => ({ pod: p, seat: openSeat(p) }))
+    .filter((x): x is { pod: Pod; seat: NonNullable<ReturnType<typeof openSeat>> } => Boolean(x.seat))
+    .sort((a, b) => a.seat.removedAt.localeCompare(b.seat.removedAt));
+  return seats.length ? { pod: seats[0].pod, vacancyId: seats[0].seat.id } : null;
+}
+
+// Take a seat for free. With `openSeatIn`, the open seat of that running pod
+// (catch-up payments first); otherwise the pod that is filling, or a new one,
+// which starts when this seat fills it. Synchronous, so a seat is taken once.
+function seatDirectMember(pool: CreatorPool, user: User, opts: {
+  signatureName: string;
+  evidence: DebitAuthorizationEvidence;
+  asCreator?: boolean;
+  openSeatIn?: Pod;
+  now: Date;
+}): { pod: Pod; member: PodMembership; kind: 'HELD' | 'FORMING' | 'NEW_POD' } {
+  const { now } = opts;
+  const nowIso = now.toISOString();
+  let pod: Pod;
+  let member: PodMembership;
+  let kind: 'HELD' | 'FORMING' | 'NEW_POD';
+  if (opts.openSeatIn) {
+    pod = opts.openSeatIn;
+    kind = 'HELD';
+    member = fillSeat(pod, user, opts.signatureName, now).member;
+    member.authorization = opts.evidence;
+  } else {
+    const choice = chooseSeat(poolPodsOf(pool), user.id);
+    kind = choice.kind === 'FORMING' ? 'FORMING' : 'NEW_POD';
+    pod = choice.kind === 'FORMING' ? choice.pod : createPoolPod(pool, now);
+    member = {
+      id: `pm_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      podId: pod.id,
+      userId: user.id,
+      displayName: user.displayName && user.displayName !== 'Verified Member' ? user.displayName : (user.email ? user.email.split('@')[0] : 'Member'),
+      email: user.email,
+      avatarUrl: user.avatarUrl || '',
+      platform: user.platform || 'DoorDash',
+      rotationIndex: pod.members.length,
+      hasReceivedPayout: false,
+      delinquencyStatus: 'CLEAN',
+      joinedAt: nowIso,
+      agreementSignedAt: nowIso,
+      agreementSignatureName: opts.signatureName,
+      authorization: opts.evidence,
+    };
+    pod.members.push(member);
+    pod.memberCount = pod.members.length;
+    if (!opts.asCreator) {
+      createNotification({
+        userId: user.id, type: 'POD_JOINED', title: `You're in "${pod.name}"`,
+        message: `${pod.members.length} of ${CREATOR_POD_SIZE} seats are taken. The pod starts as soon as it's full, and your payout week is drawn then. Nothing to pay until it starts.`,
+        podId: pod.id, podName: pod.name,
+      });
+    }
+  }
+  pod.lastJoinAt = nowIso;
+  if (!opts.asCreator) pool.seatedCount += 1;
+  pool.updatedAt = nowIso;
+  addAuditLog(pod.id, user.id, member.displayName, 'CREATOR_SEAT_TAKEN',
+    `${member.displayName} took ${kind === 'HELD' ? 'an open seat' : 'a seat'} in "${pod.name}" (Direct Pay, nothing charged). Agreement ${opts.evidence.agreementVersion} signed as "${opts.signatureName}".`,
+    { poolId: pool.id, kind, rotationIndex: member.rotationIndex, agreementTextSha256: opts.evidence.agreementTextSha256 });
+  if (pod.status === 'FORMING' && pod.members.length >= CREATOR_POD_SIZE) startCreatorPod(pod, now, true);
+  if (!opts.asCreator && pool.status === 'OPEN' && pool.seatedCount >= pool.followerCap) closeCreatorPool(pool, 'FOLLOWER_CAP', now);
+  savePodsToDisk();
+  requestFlush();
+  return { pod, member, kind };
+}
+
+// A pod is about to start: members who can no longer pay or be paid lose their
+// seat, so the others aren't held up or left short.
+function releaseUnreadySeats(pod: Pod): void {
+  for (const m of [...pod.members]) {
+    const problem = directSeatProblem(userById(m.userId));
+    if (!problem) continue;
+    returnCreatorSeat(pod, m, `not ready when the pod was starting: ${problem.error}`);
+    createNotification({ userId: m.userId, type: 'STATUS_CHANGE', title: 'Your seat was released', message: `"${pod.name}" was ready to start, but your account wasn't: ${problem.message} You can take a new seat through ${pod.creatorName}'s link while enrollment is open.`, podName: pod.name });
+  }
+}
+
 // Give back a seat in a pod that never started: deposit and buffer
 // contribution return to the member's balance.
 function refundFormingSeat(pod: Pod, member: PodMembership, reason: string): void {
+  if (isDirectPod(pod) && pod.creatorPoolId) {
+    pod.members = pod.members.filter(m => m && m.userId !== member.userId);
+    pod.memberCount = pod.members.length;
+    addAuditLog(pod.id, 'SYSTEM', 'MutualPool Creator Pools', 'CREATOR_SEAT_RELEASED', `${member.displayName}'s seat in "${pod.name}" was released (${reason}). Nothing had been charged.`, { userId: member.userId, reason });
+    return;
+  }
   const user = userById(member.userId);
   const seatDeposits = deposits.filter(d => d && d.podId === pod.id && d.userId === member.userId && d.status === 'COMPLETE');
   const depositTotal = roundCents(seatDeposits.reduce((s, d) => s + (Number(d.amount) || 0), 0));
@@ -13199,8 +13402,13 @@ function creatorRemovalText(outcome: 'HELD' | 'PAID' | 'COLLAPSED' | 'RETURNED')
 }
 
 // The pod is full (or enrollment ended): draw the payout order and start.
-function startCreatorPod(pod: Pod, now: Date): boolean {
+function startCreatorPod(pod: Pod, now: Date, onlyIfFull = false): boolean {
   if (pod.status !== 'FORMING' || pod.members.length < 2) return false;
+  const direct = isDirectPod(pod);
+  if (direct) {
+    releaseUnreadySeats(pod);
+    if (pod.members.length < (onlyIfFull ? CREATOR_POD_SIZE : 2)) return false;
+  }
   const nowIso = now.toISOString();
   const rankOf = (userId: string): number => {
     const u = userById(userId);
@@ -13209,7 +13417,8 @@ function startCreatorPod(pod: Pod, now: Date): boolean {
       cleanCompletedPods: cleanCompletedPods(u),
       accountAgeDays: calculateAccountAgeDays(u.createdAt, u.accountAgeDays),
       hasDebitMandate: hasActiveDebitMandate(u),
-      hasEarningsDeposit: (u.earningsDeposit?.count || 0) > 0,
+      // Direct Pay: gig earnings don't arrive at MutualPool, so they don't rank members.
+      hasEarningsDeposit: !direct && (u.earningsDeposit?.count || 0) > 0,
     }, EARLY_SLOT_TENURE_DAYS);
   };
   const creatorMember = pod.members.find(m => m && m.userId === pod.creatorId);
@@ -13243,19 +13452,21 @@ function startCreatorPod(pod: Pod, now: Date): boolean {
   pod.totalCycles = ordered.length;
   pod.weeklyPoolTarget = potUsd;
   addAuditLog(pod.id, 'SYSTEM', 'MutualPool Creator Pools', 'CREATOR_POD_STARTED',
-    `"${pod.name}" started with ${ordered.length} members ($${potUsd.toLocaleString()} weekly pot). Payout order drawn at random within trust levels (completed pod, direct deposit, 90+ days, new).`,
+    `"${pod.name}" started with ${ordered.length} members ($${potUsd.toLocaleString()} weekly pot). Payout order drawn at random within trust levels (completed pod, ${direct ? '' : 'direct deposit, '}90+ days, new).`,
     { members: ordered.length, potUsd, order: ordered.map(m => ({ userId: m.userId, slot: m.rotationIndex + 1, trust: m.trustAtLock })) });
   for (const m of ordered) {
     createNotification({
       userId: m.userId, type: 'STATUS_CHANGE', title: '🚀 Your pod has started',
-      message: `"${pod.name}" has started with ${ordered.length} members. Your payout is in week ${m.rotationIndex + 1} of ${ordered.length}. Deposits of $${pod.depositTier.toFixed(2)} are taken every Thursday. Want to be paid sooner? Request a swap with another member.`,
+      message: `"${pod.name}" has started with ${ordered.length} members. Your payout is in week ${m.rotationIndex + 1} of ${ordered.length}. ${direct ? `Every other week, send $${pod.depositTier.toFixed(2)} to that week's recipient by the end of Thursday, from the pod page.` : `Deposits of $${pod.depositTier.toFixed(2)} are taken every Thursday.`} Want to be paid sooner? Request a swap with another member.`,
       podId: pod.id, podName: pod.name, metadata: { slot: m.rotationIndex + 1 },
     });
   }
   const creator = userById(pod.creatorId);
   if (creator && !creatorMember) {
-    createNotification({ userId: creator.id, type: 'STATUS_CHANGE', title: `Pod ${pod.poolSequence} has started`, message: `"${pod.name}" started with ${ordered.length} members. You earn 3% of its pot every week.`, podId: pod.id, podName: pod.name });
+    createNotification({ userId: creator.id, type: 'STATUS_CHANGE', title: `Pod ${pod.poolSequence} has started`, message: `"${pod.name}" started with ${ordered.length} members. ${direct ? 'You earn 3% of the payments its members receive, paid monthly.' : 'You earn 3% of its pot every week.'}`, podId: pod.id, podName: pod.name });
   }
+  // Direct Pay: week 1 opens now (due the end of the first Thursday at least 4 days away).
+  if (direct) openDirectPayWeek(pod, now);
   savePodsToDisk();
   return true;
 }
@@ -13265,6 +13476,19 @@ function startCreatorPod(pod: Pod, now: Date): boolean {
 // at least two, otherwise the seat is returned.
 function resolveStalledPod(pod: Pod, pool: CreatorPool, now: Date): void {
   if (pod.status !== 'FORMING') return;
+  if (isDirectPod(pod)) {
+    // Nobody is moved into a running pod's open seat: it comes with catch-up
+    // payments they haven't agreed to.
+    if (startCreatorPod(pod, now)) return;
+    for (const m of [...pod.members]) {
+      returnCreatorSeat(pod, m, 'the pod did not fill');
+      createNotification({ userId: m.userId, type: 'STATUS_CHANGE', title: 'Your seat was released', message: `"${pod.name}" didn't get enough members to start, so your seat was released. You owe nothing.${pool.status === 'OPEN' ? ` You can take a new seat through ${pool.creatorName}'s link.` : ''}`, podName: pod.name });
+    }
+    pods = pods.filter(p => p && p.id !== pod.id);
+    pool.podIds = pool.podIds.filter(id => id !== pod.id);
+    pool.updatedAt = now.toISOString();
+    return;
+  }
   const followers = pod.members.filter(m => m && m.userId !== pod.creatorId)
     .sort((a, b) => new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime());
   for (const m of followers) {
@@ -13336,7 +13560,7 @@ function completeCreatorPod(pod: Pod): void {
   notifyPodMembers(pod, {
     type: 'POD_COMPLETED',
     title: '🎉 Pod complete',
-    message: `Every member of "${pod.name}" has been paid. Members who made every deposit can now be in up to 3 creator pods at a time.`,
+    message: `Every member of "${pod.name}" has been paid. Members who made every ${isDirectPod(pod) ? 'payment' : 'deposit'} can now be in up to 3 creator pods at a time.`,
     metadata: { completedAt: nowIso },
   });
   if (pod.creatorId && !pod.members.some(m => m && m.userId === pod.creatorId)) {
@@ -13507,8 +13731,10 @@ function creatorReadinessFor(user: User, profile?: CreatorProfile) {
   return creatorReadiness({
     accounts: profile?.accounts || [],
     kycVerified: user.kycStatus === 'VERIFIED',
-    hasDebitMandate: hasActiveDebitMandate(user),
+    // Direct Pay: the 3% is paid to their Stripe payout account.
+    hasDebitMandate: directPayEnabled() ? Boolean(safetyNetPayoutAccount(user)) : hasActiveDebitMandate(user),
     termsAcceptedVersion: profile?.termsAcceptedVersion,
+    termsVersion: creatorTermsVersion(),
   });
 }
 
@@ -13523,13 +13749,36 @@ function refreshCreatorApproval(profile: CreatorProfile, user: User): void {
   createNotification({ userId: user.id, type: 'STATUS_CHANGE', title: "🎉 You're approved as a creator", message: `You can now open your first pool. Your link: ${creatorLink(profile.handle)}` });
 }
 
+// Direct Pay: how the last closed week went in each of these pods (this week's
+// payments aren't due yet).
+function lastWeekPaidByPod(list: Pod[]): Map<string, { expected: number; missed: number }> {
+  const weekOf = new Map(list.filter(p => isDirectPod(p) && p.status === 'ACTIVE').map(p => [p.id, (p.currentCycleWeek || 1) - 1]));
+  const out = new Map<string, { expected: number; missed: number }>();
+  for (const p of directPayCollection.get()) {
+    if (p.catchUp || weekOf.get(p.podId) !== p.cycleWeek) continue;
+    const row = out.get(p.podId) || { expected: 0, missed: 0 };
+    row.expected += 1;
+    if (p.late) row.missed += 1;
+    out.set(p.podId, row);
+  }
+  return out;
+}
+const openSeatsIn = (p: Pod): number => (isDirectPod(p) ? openVacancies(p).length : (p.heldSlots || []).length);
+
 function poolSummary(pool: CreatorPool) {
   const poolPods = poolPodsOf(pool);
+  const direct = isDirectPool(pool);
+  const lastWeek = lastWeekPaidByPod(poolPods);
+  const earned = direct ? hostRewardEarningsByPod(pool.creatorId) : null;
   const count = (s: Pod['status']) => poolPods.filter(p => p.status === s).length;
   let expected = 0;
   let missed = 0;
+  for (const row of lastWeek.values()) {
+    expected += row.expected;
+    missed += row.missed;
+  }
   for (const p of poolPods) {
-    if (p.status !== 'ACTIVE') continue;
+    if (direct || p.status !== 'ACTIVE') continue;
     const week = p.currentCycleWeek || 1;
     const missedHere = depositDefaults.filter(d => d.podId === p.id && d.cycleWeek === week && isUnsettled(d)).length;
     expected += p.members.length + missedHere;
@@ -13541,10 +13790,10 @@ function poolSummary(pool: CreatorPool) {
     link: creatorLink(pool.handle),
     podCounts: { forming: count('FORMING'), active: count('ACTIVE'), paused: count('PAUSED'), completed: count('COMPLETED'), total: poolPods.length },
     membersNow: poolPods.reduce((s, p) => s + p.members.filter(m => m && m.userId !== pool.creatorId).length, 0),
-    openSlots: poolPods.reduce((s, p) => s + (p.heldSlots || []).length, 0),
+    openSlots: poolPods.reduce((s, p) => s + openSeatsIn(p), 0),
     missedThisWeek: missed,
     onTimeRateThisWeek: expected > 0 ? Math.round(((expected - missed) / expected) * 1000) / 10 : null,
-    earningsUsd: roundCents(poolPods.reduce((s, p) => s + (Number(p.creatorStewardshipEarningsUsd) || 0), 0)),
+    earningsUsd: roundCents(poolPods.reduce((s, p) => s + (earned ? earned.get(p.id) || 0 : Number(p.creatorStewardshipEarningsUsd) || 0), 0)),
     enrollmentDaysLeft: pool.status === 'OPEN' ? Math.max(0, Math.ceil((new Date(pool.enrollmentEndsAt).getTime() - now.getTime()) / 86_400_000)) : 0,
   };
 }
@@ -13565,7 +13814,8 @@ function creatorSelfView(user: User) {
     minFollowers: CREATOR_MIN_FOLLOWERS,
     platforms: Object.fromEntries(SOCIAL_PLATFORMS.map(p => [p, platformConfigured(p)])),
     demoConnect: DEMO_MODE,
-    termsVersion: CREATOR_TERMS_VERSION,
+    termsVersion: creatorTermsVersion(),
+    directPay: directPayEnabled(),
     depositOptions: allowedDeposits(isFirstPool),
     isFirstPool,
     completedOnlyFromUsd: 70,
@@ -13574,7 +13824,9 @@ function creatorSelfView(user: User) {
     pools: pools.map(poolSummary),
     openPoolId: pools.find(p => p.status === 'OPEN')?.id || null,
     link: profile ? creatorLink(profile.handle) : null,
-    earningsUsd: profile?.earningsUsd || 0,
+    // Direct Pay: 3% of confirmed payments, paid monthly through Stripe (src/server/hostRewards.ts).
+    earningsUsd: roundCents((profile?.earningsUsd || 0) + pools.filter(isDirectPool).reduce((s, p) => s + poolSummary(p).earningsUsd, 0)),
+    hostReward: directPayEnabled() ? hostRewardMemberView(fresh) : null,
     taxForm: tax ? { legalName: tax.legalName, businessName: tax.businessName, tinType: tax.tinType, tinLast4: tax.tinLast4, signedAt: tax.signedAt, tinMatch: tax.tinMatch } : null,
     withdrawalHoldUsd: withdrawalHoldUsd(fresh),
     waitlistCount: creatorWaitlist.filter(w => w.creatorId === user.id && !w.notifiedAt).length,
@@ -13622,21 +13874,23 @@ function upsertCreatorAccount(profile: CreatorProfile, input: { platform: Social
 
 // --- Public pool page and joining -------------------------------------------------
 
-// Creator Pools need MutualPool to hold and move members' money (the wallet).
-// While members pay each other directly (Direct Pay), they're off until a bank
-// integration: creators can still sign up and are told when they can open a pool.
-const creatorPoolsComingSoon = () => directPayEnabled();
+// On Direct Pay, Creator Pools follow the live pod rules but stay closed until
+// CREATOR_POOLS_ENABLED=true (the owner's decision): creators can still sign up
+// and are told when they can open a pool. Pods already running keep running.
+const creatorPoolsComingSoon = () => directPayEnabled() && !creatorPoolsEnabled();
 const CREATOR_POOLS_SOON_MESSAGE = "Creator Pools are coming soon. We'll email you as soon as they're available.";
 function creatorPoolsSoonResponse(res: Response) {
   return res.status(409).json({ error: 'CREATOR_POOLS_COMING_SOON', message: CREATOR_POOLS_SOON_MESSAGE });
 }
 
 function publicCreatorView(profile: CreatorProfile, viewer: User | null, req: Request) {
-  const pool = creatorPoolsComingSoon() ? undefined : openPoolOf(profile.userId);
   const now = new Date();
-  const open = pool && !poolClosedReason(pool, now) ? pool : undefined;
+  const open = creatorPoolsComingSoon() ? undefined : joinablePoolOf(profile.userId, now);
+  const direct = isDirectPool(open);
   const owner = userById(profile.userId);
-  const pot = open ? CREATOR_POD_SIZE * open.depositTier : 0;
+  // Direct Pay: the recipient doesn't pay in their own week.
+  const payers = CREATOR_POD_SIZE - (direct ? 1 : 0);
+  const pot = open ? payers * open.depositTier : 0;
   const forming = open ? poolPodsOf(open).filter(p => p.status === 'FORMING').sort((a, b) => (a.poolSequence || 0) - (b.poolSequence || 0))[0] : undefined;
   let viewerInfo: Record<string, unknown> = { signedIn: false };
   if (viewer) {
@@ -13659,9 +13913,31 @@ function publicCreatorView(profile: CreatorProfile, viewer: User | null, req: Re
       meetsCompletedRequirement: !open?.completedMembersOnly || done >= 1,
       onWaitlist: creatorWaitlist.some(w => w.creatorId === profile.userId && !w.notifiedAt && w.userId === v.id),
       myPods: myPods.map(p => ({ id: p.id, name: p.name, status: p.status, members: p.members.length })),
+      ...(direct ? {
+        hasPayoutMethod: (v.payoutMethods || []).length > 0,
+        hasFeeMethod: hasFeeBilling(v),
+        feesOverdue: feesRestricted(v),
+      } : {}),
     };
+    // An open seat in a running pod they could take instead, with what it costs.
+    const seat = open && direct && v.id !== profile.userId ? openCreatorSeat(open, v.id) : null;
+    const terms = seat ? seatTerms(seat.pod, now) : null;
+    if (seat && terms) {
+      viewerInfo.openSeat = {
+        vacancyId: seat.vacancyId,
+        podName: seat.pod.name,
+        payoutWeek: terms.payoutWeek,
+        catchUps: terms.catchUps.map(c => ({ cycleWeek: c.cycleWeek, recipientName: c.recipientName })),
+        catchUpUsd: roundCents(terms.catchUps.length * terms.weeklyUsd),
+        catchUpDueAt: terms.catchUpDueAt,
+        laterPayments: terms.laterPayments,
+        payUsd: terms.payUsd,
+        receiveUsd: roundCents(terms.receiveUsd * (1 - FEES.payoutFeeRate)),
+      };
+    }
   }
   return {
+    comingSoon: creatorPoolsComingSoon(),
     creator: {
       handle: profile.handle,
       displayName: profile.displayName,
@@ -13685,8 +13961,9 @@ function publicCreatorView(profile: CreatorProfile, viewer: User | null, req: Re
       enrollmentEndsAt: open.enrollmentEndsAt,
       seatsTakenInCurrentPod: forming ? forming.members.length : 0,
       podsRunning: poolPodsOf(open).filter(p => p.status === 'ACTIVE').length,
-      agreementVersion: CREATOR_POOL_AGREEMENT_VERSION,
-      agreementText: creatorPoolAgreementText({ creatorName: profile.displayName, depositTier: open.depositTier }),
+      agreementVersion: agreementVersionFor(direct),
+      agreementText: agreementTextFor(direct, { creatorName: profile.displayName, depositTier: open.depositTier }),
+      directPay: direct,
     } : null,
     viewer: viewerInfo,
   };
@@ -13706,8 +13983,8 @@ app.post('/api/c/:handle/join', (req: Request, res: Response) => {
   const profile = creatorProfileByHandle(normalizeHandle(req.params.handle));
   if (!profile || profile.status !== 'APPROVED') return res.status(404).json({ error: 'CREATOR_NOT_FOUND', message: "This creator's pool isn't available." });
   const now = new Date();
-  const pool = openPoolOf(profile.userId);
-  if (!pool || poolClosedReason(pool, now)) {
+  const pool = joinablePoolOf(profile.userId, now);
+  if (!pool) {
     return res.status(409).json({ error: 'POOL_CLOSED', message: `Enrollment is closed. Ask to be notified when ${profile.displayName}'s next pool opens.` });
   }
   if (profile.userId === user.id) return res.status(400).json({ error: 'OWN_POOL', message: 'You host this pool.' });
@@ -13716,9 +13993,15 @@ app.post('/api/c/:handle/join', (req: Request, res: Response) => {
   const target = userById(user.id) || user;
   if (target.kycStatus !== 'VERIFIED') return res.status(403).json({ error: 'KYC_REQUIRED', message: 'Verify your identity before taking a seat.' });
   if (target.isHardshipInactive) return res.status(403).json({ error: 'HARDSHIP_HOLD', message: 'Your account is on hold until your hardship balance is repaid.' });
-  if (!hasActiveDebitMandate(target)) return debitMandateRequiredResponse(res);
+  const direct = isDirectPool(pool);
+  if (!direct && !hasActiveDebitMandate(target)) return debitMandateRequiredResponse(res);
   if (target.riskHold) return riskHoldResponse(res, target);
   if (restrictionFor(target)) return accountRestrictedResponse(res, target);
+  if (direct) {
+    if (feesRestricted(target)) return feesOverdueResponse(res);
+    const problem = directSeatProblem(target);
+    if (problem) return res.status(problem.status).json({ error: problem.error, message: problem.message });
+  }
   const done = cleanCompletedPods(target);
   if (pool.completedMembersOnly && done < 1) {
     return res.status(403).json({ error: 'COMPLETED_POD_REQUIRED', message: `This pool ($${pool.depositTier} a week) is for members who have completed a pod. Complete one first, then come back.` });
@@ -13737,7 +14020,7 @@ app.post('/api/c/:handle/join', (req: Request, res: Response) => {
   if (b.agreementAccepted !== true || signatureName.length < 2) {
     return res.status(400).json({ error: 'AGREEMENT_REQUIRED', message: 'Read and sign the agreement to take your seat.' });
   }
-  if (b.agreementVersion && b.agreementVersion !== CREATOR_POOL_AGREEMENT_VERSION) {
+  if (b.agreementVersion && b.agreementVersion !== agreementVersionFor(direct)) {
     return res.status(409).json({ error: 'AGREEMENT_CHANGED', message: 'The agreement was updated. Please read it again before signing.' });
   }
   let queue = creatorJoinQueues.get(pool.id);
@@ -13750,19 +14033,40 @@ app.post('/api/c/:handle/join', (req: Request, res: Response) => {
     return res.status(429).json({ error: 'QUEUED', ticket: wait.ticket, position: wait.position, retryAfterSeconds: 5, message: `You're #${wait.position} in line. We'll hold your place.` });
   }
   const total = roundCents(pool.depositTier * (1 + FEES.depositFeeRate));
-  if ((Number(target.treasury?.balanceUsd) || 0) < total) return insufficientFunds(res, total, target);
+  if (!direct && (Number(target.treasury?.balanceUsd) || 0) < total) return insufficientFunds(res, total, target);
 
-  const agreementText = creatorPoolAgreementText({ creatorName: profile.displayName, depositTier: pool.depositTier });
+  const agreementText = agreementTextFor(direct, { creatorName: profile.displayName, depositTier: pool.depositTier });
   const evidence: DebitAuthorizationEvidence = {
     at: now.toISOString(),
     ip: req.ip,
     userAgent: String(req.headers['user-agent'] || '').slice(0, 300),
-    agreementVersion: CREATOR_POOL_AGREEMENT_VERSION,
+    agreementVersion: agreementVersionFor(direct),
     agreementTextSha256: sha256Hex(agreementText),
     signatureName,
-    mandateId: target.debitMandate?.mandateId,
-    mandateLast4: target.debitMandate?.last4,
+    mandateId: direct ? target.feeBilling?.mandateId : target.debitMandate?.mandateId,
+    mandateLast4: direct ? target.feeBilling?.last4 : target.debitMandate?.last4,
   };
+  if (direct) {
+    // An open seat comes with catch-up payments: they get exactly the terms they
+    // were shown, or are asked to look again.
+    let openSeatIn: Pod | undefined;
+    if (b.openSeat) {
+      const seat = openCreatorSeat(pool, target.id);
+      const terms = seat ? seatTerms(seat.pod, now) : null;
+      if (!seat || !terms || seat.vacancyId !== b.openSeat.vacancyId || terms.payoutWeek !== Number(b.openSeat.payoutWeek) || terms.catchUps.length !== Number(b.openSeat.catchUps)) {
+        return res.status(409).json({ error: 'SEAT_CHANGED', message: 'This open seat was just taken or its terms changed. Please check the updated options.' });
+      }
+      openSeatIn = seat.pod;
+    }
+    const taken = seatDirectMember(pool, target, { signatureName, evidence, openSeatIn, now });
+    return res.json({
+      success: true,
+      pod: { id: taken.pod.id, name: taken.pod.name, status: taken.pod.status, members: taken.pod.members.length, poolSequence: taken.pod.poolSequence },
+      kind: taken.kind,
+      payoutWeek: taken.pod.status === 'ACTIVE' ? taken.member.rotationIndex + 1 : null,
+      user: target,
+    });
+  }
   const seated = seatMember(pool, target, { signatureName, evidence, now });
   if (!seated.ok) return insufficientFunds(res, (seated as SeatFailure).totalUsd, target);
   res.json({
@@ -13785,10 +14089,10 @@ app.get('/api/pods/:id/creator-agreement', (req: Request, res: Response) => {
   if (!member && pod.creatorId !== user.id && !checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN' });
   const pool = creatorPools.find(p => p && p.id === pod.creatorPoolId);
   const creatorName = creatorProfileOf(pod.creatorId)?.displayName || pool?.creatorName || pod.creatorName;
-  const text = creatorPoolAgreementText({ creatorName, depositTier: pod.depositTier });
+  const text = agreementTextFor(isDirectPod(pod), { creatorName, depositTier: pod.depositTier });
   const auth = member?.authorization;
   res.json({
-    version: CREATOR_POOL_AGREEMENT_VERSION,
+    version: agreementVersionFor(isDirectPod(pod)),
     text,
     creatorName,
     signature: member ? {
@@ -13863,7 +14167,7 @@ app.post('/api/creator/profile', (req: Request, res: Response) => {
   }
   if (typeof b.bio === 'string') profile.bio = b.bio.trim().slice(0, 300);
   if (b.acceptTerms === true) {
-    profile.termsAcceptedVersion = CREATOR_TERMS_VERSION;
+    profile.termsAcceptedVersion = creatorTermsVersion();
     profile.termsAcceptedAt = nowIso;
   }
   profile.updatedAt = nowIso;
@@ -13936,6 +14240,9 @@ app.post('/api/creator/pools', (req: Request, res: Response) => {
   if (openPoolOf(user.id)) return res.status(409).json({ error: 'POOL_ALREADY_OPEN', message: 'You already have a pool open. Close its enrollment before opening the next one.' });
   if (!followerCountsFresh(profile.accounts, now)) return res.status(403).json({ error: 'FOLLOWERS_STALE', message: 'Reconnect your accounts to refresh your follower counts before opening a pool.' });
   if (totalFollowers(profile.accounts) < CREATOR_MIN_FOLLOWERS) return res.status(403).json({ error: 'FOLLOWERS_BELOW_MIN', message: `You need at least ${CREATOR_MIN_FOLLOWERS.toLocaleString()} followers across your connected accounts.` });
+  const direct = directPayEnabled();
+  // Creators approved under earlier terms accept the current ones first.
+  if (direct && profile.termsAcceptedVersion !== creatorTermsVersion()) return res.status(403).json({ error: 'CREATOR_TERMS_REQUIRED', message: 'Accept the updated creator terms before opening a pool.' });
   const b = req.body || {};
   const name = typeof b.name === 'string' ? b.name.trim().slice(0, 60) : '';
   if (name.length < 3) return res.status(400).json({ error: 'INVALID_NAME', message: 'Give your pool a name (at least 3 characters).' });
@@ -13950,7 +14257,9 @@ app.post('/api/creator/pools', (req: Request, res: Response) => {
   const total = roundCents(depositTier * (1 + FEES.depositFeeRate));
   if (participates) {
     if (restrictionFor(user)) return accountRestrictedResponse(res, user);
-    if ((Number(user.treasury?.balanceUsd) || 0) < total) return insufficientFunds(res, total, user);
+    const problem = direct ? directSeatProblem(user) : null;
+    if (problem) return res.status(problem.status).json({ error: problem.error, message: problem.message });
+    if (!direct && (Number(user.treasury?.balanceUsd) || 0) < total) return insufficientFunds(res, total, user);
   }
   const nowIso = now.toISOString();
   const pool: CreatorPool = {
@@ -13964,6 +14273,7 @@ app.post('/api/creator/pools', (req: Request, res: Response) => {
     depositTier: depositTier as CreatorPool['depositTier'],
     completedMembersOnly: completedMembersOnly(depositTier),
     creatorParticipates: participates,
+    ...(direct ? { paymentRail: 'DIRECT' as const } : {}),
     status: 'OPEN',
     openedAt: nowIso,
     enrollmentEndsAt: enrollmentEndsAt(now).toISOString(),
@@ -13975,7 +14285,15 @@ app.post('/api/creator/pools', (req: Request, res: Response) => {
   };
   creatorPools.unshift(pool);
   createPoolPod(pool, now);
-  if (participates) {
+  if (participates && direct) {
+    const text = agreementTextFor(true, { creatorName: profile.displayName, depositTier });
+    seatDirectMember(pool, user, {
+      signatureName: profile.displayName,
+      asCreator: true,
+      now,
+      evidence: { at: nowIso, ip: req.ip, userAgent: String(req.headers['user-agent'] || '').slice(0, 300), agreementVersion: agreementVersionFor(true), agreementTextSha256: sha256Hex(text), signatureName: profile.displayName, mandateId: user.feeBilling?.mandateId, mandateLast4: user.feeBilling?.last4 },
+    });
+  } else if (participates) {
     const text = creatorPoolAgreementText({ creatorName: profile.displayName, depositTier });
     const seated = seatMember(pool, user, {
       signatureName: profile.displayName,
@@ -14010,6 +14328,8 @@ app.get('/api/creator/pools/:id', (req: Request, res: Response) => {
   const ctx = creatorPoolFor(req, res);
   if (!ctx) return;
   const poolPods = poolPodsOf(ctx.pool).sort((a, b) => (a.poolSequence || 0) - (b.poolSequence || 0));
+  const lastWeek = lastWeekPaidByPod(poolPods);
+  const earned = hostRewardEarningsByPod(ctx.user.id);
   res.json({
     pool: poolSummary(ctx.pool),
     pods: poolPods.map(p => ({
@@ -14020,10 +14340,10 @@ app.get('/api/creator/pools/:id', (req: Request, res: Response) => {
       members: p.members.filter(m => m && m.userId !== ctx.pool.creatorId).length,
       currentCycleWeek: p.currentCycleWeek,
       totalCycles: p.totalCycles,
-      openSlots: (p.heldSlots || []).length,
-      missedThisWeek: depositDefaults.filter(d => d.podId === p.id && d.cycleWeek === p.currentCycleWeek && isUnsettled(d)).length,
+      openSlots: openSeatsIn(p),
+      missedThisWeek: isDirectPod(p) ? lastWeek.get(p.id)?.missed || 0 : depositDefaults.filter(d => d.podId === p.id && d.cycleWeek === p.currentCycleWeek && isUnsettled(d)).length,
       pauseVoteOpen: p.pauseVote?.status === 'OPEN',
-      earningsUsd: roundCents(Number(p.creatorStewardshipEarningsUsd) || 0),
+      earningsUsd: isDirectPod(p) ? earned.get(p.id) || 0 : roundCents(Number(p.creatorStewardshipEarningsUsd) || 0),
     })),
   });
 });
@@ -14066,6 +14386,8 @@ app.get('/api/creator/pods/:podId', (req: Request, res: Response) => {
   if (!pod) return res.status(404).json({ error: 'POD_NOT_FOUND' });
   const unsettled = depositDefaults.filter(d => d.podId === pod.id && isUnsettled(d));
   const missedIds = new Set(unsettled.map(d => d.userId));
+  const direct = isDirectPod(pod);
+  const week = direct ? directPayCollection.get().filter(p => p.podId === pod.id && p.cycleWeek === pod.directWeek?.cycleWeek) : [];
   res.json({
     id: pod.id,
     name: pod.name,
@@ -14075,8 +14397,15 @@ app.get('/api/creator/pods/:podId', (req: Request, res: Response) => {
     currentCycleWeek: pod.currentCycleWeek,
     totalCycles: pod.totalCycles,
     startedAt: pod.cycleStartDate || null,
-    potUsd: pod.members.length * pod.depositTier,
-    earningsUsd: roundCents(Number(pod.creatorStewardshipEarningsUsd) || 0),
+    potUsd: Math.max(0, pod.members.length - (direct ? 1 : 0)) * pod.depositTier,
+    earningsUsd: direct ? hostRewardEarningsByPod(ctx.user.id).get(pod.id) || 0 : roundCents(Number(pod.creatorStewardshipEarningsUsd) || 0),
+    // Direct Pay: how this week's payments are going (no names of who hasn't paid yet: it isn't due).
+    payments: direct && pod.directWeek ? {
+      expected: week.length,
+      sent: week.filter(p => p.status === 'SENT' || p.status === 'CONFIRMED' || p.status === 'DISPUTED').length,
+      confirmed: week.filter(p => p.status === 'CONFIRMED').length,
+      dueAt: pod.directWeek.dueAt,
+    } : null,
     pauseVote: pod.pauseVote ? { status: pod.pauseVote.status, closesAt: pod.pauseVote.closesAt, outcome: pod.pauseVote.outcome } : null,
     members: [...pod.members].sort((a, b) => a.rotationIndex - b.rotationIndex).map(m => ({
       userId: m.userId,
@@ -14088,7 +14417,7 @@ app.get('/api/creator/pods/:podId', (req: Request, res: Response) => {
       missedDeposit: missedIds.has(m.userId),
       isCreator: m.userId === ctx.user.id,
     })),
-    openSlots: (pod.heldSlots || []).map(s => ({ slot: s.rotationIndex + 1 })),
+    openSlots: direct ? openVacancies(pod).map(() => ({ slot: null })) : (pod.heldSlots || []).map(s => ({ slot: s.rotationIndex + 1 })),
     missed: unsettled.map(d => ({ userId: d.userId, displayName: d.userName, cycleWeek: d.cycleWeek, removed: Boolean(d.memberRemoved) || !pod.members.some(m => m.userId === d.userId) })),
   });
 });
@@ -14154,7 +14483,9 @@ app.post('/api/creator/tax-form', (req: Request, res: Response) => {
 function creatorEarningsInYear(userId: string, year: number): number {
   return roundCents(custodyMovements
     .filter(m => m && m.purpose === 'HOST_REWARD' && m.to?.kind === 'member' && (m.to as { userId?: string }).userId === userId && new Date(m.createdAt).getUTCFullYear() === year)
-    .reduce((s, m) => s + (Number(m.amountUsd) || 0), 0));
+    .reduce((s, m) => s + (Number(m.amountUsd) || 0), 0)
+    // Direct Pay creator pods: the 3% paid through Stripe.
+    + hostRewardPaidInYearUsd(userId, year, podId => Boolean(pods.find(p => p && p.id === podId)?.creatorPoolId)));
 }
 
 app.get('/api/admin/creators', (req: Request, res: Response) => {
@@ -15413,7 +15744,7 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
 
       // Creator Pools (content creators and their followers) come first, so
       // "what is a creator pool" doesn't get the generic answer.
-      if (isCreatorPoolsQuestion(q)) return creatorPoolsAnswer(language, creatorPoolsComingSoon());
+      if (isCreatorPoolsQuestion(q)) return creatorPoolsAnswer(language, creatorPoolsComingSoon(), directPayEnabled());
       // Direct Pay: members pay each other; the ledger answers below don't apply.
       if (directPayEnabled() && isDirectPayQuestion(q)) return directPayAnswer(q, language);
       // Brand campaigns: courier shifts and gear, advertisers (src/lib/campaignKnowledge.ts).
@@ -16105,7 +16436,7 @@ ${CAMPAIGN_RULES}
 7. CATEGORY: GIG PERKS MARKETPLACE
 - Everyday perks (not offered by the delivery platforms): discounted quick meals at food trucks, coffee refills with restroom access, flat-tire patches and mobile mechanics, car washes, fuel delivery and EV charging, phone data plans and screen repair, chair massages, gym day passes, laundry, downtown parking, e-bike tune-ups, rain gear, haircuts, drop-in childcare and dog walking.
 
-${creatorPoolsComingSoon() ? CREATOR_POOLS_COMING_SOON_BRIEF : CREATOR_POOLS_BRIEF}
+${creatorPoolsComingSoon() ? CREATOR_POOLS_COMING_SOON_BRIEF : directPayEnabled() ? CREATOR_POOLS_DIRECT_BRIEF : CREATOR_POOLS_BRIEF}
 
 ====================================================
 RESPONSE GUIDELINES:
@@ -16552,6 +16883,7 @@ function registerPersistentState(): void {
       if (pod.creatorPoolId && creatorProfileOf(host.id)?.status !== 'APPROVED') return 'The creator account was not active';
       return null;
     },
+    needsTaxForm: (host, podIds) => !taxFormOf(host.id) && podIds.some(id => pods.find(p => p && p.id === id)?.creatorPoolId),
     persist: () => { requestFlush(); },
     persistNow: () => persistNow(),
   });
@@ -16569,6 +16901,10 @@ function registerPersistentState(): void {
     },
     chat: (pod, content, metadata) => {
       try { postPodMessage(pod, { senderId: 'system', senderName: 'MutualPool', content, type: 'SYSTEM', metadata }); } catch (err) { console.warn('[seat chat]', err); }
+    },
+    poolOpen: pod => {
+      const pool = creatorPools.find(p => p && p.id === pod.creatorPoolId);
+      return Boolean(pool && !poolClosedReason(pool, new Date()));
     },
     persist: () => { savePodsToDisk(); requestFlush(); },
   });
