@@ -6,6 +6,7 @@
 // and each pod starts on its own when full. The creator earns 3% of every
 // weekly pot. Pure functions only: no I/O, no server state.
 
+import { FEES } from '../lib/legal';
 import type { CreatorPool, CreatorProfile, CreatorSocialAccount, DepositTier, HeldSlot, Pod } from '../types';
 
 const env: Record<string, string | undefined> = typeof process !== 'undefined' && process.env ? process.env : {};
@@ -32,6 +33,14 @@ export const FOLLOWER_POD_LIMIT_COMPLETED = 3;
 export const FIRST_PAYOUT_HOLD_BUSINESS_DAYS = 3;
 export const CREATOR_TERMS_VERSION = 'creator-terms-2026-11';
 export const CREATOR_POOL_AGREEMENT_VERSION = 'creator-pool-agreement-2026-11';
+// Pools whose pods run on Direct Pay (members pay each other).
+export const CREATOR_TERMS_DIRECT_VERSION = 'creator-terms-direct-2026-12';
+export const CREATOR_POOL_DIRECT_AGREEMENT_VERSION = 'creator-pool-direct-2026-12';
+
+/** Direct Pay creator pools stay closed ("coming soon") until CREATOR_POOLS_ENABLED=true. */
+export function creatorPoolsEnabled(): boolean {
+  return String(env.CREATOR_POOLS_ENABLED || '').toLowerCase() === 'true';
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -74,12 +83,14 @@ export function creatorReadiness(input: {
   kycVerified: boolean;
   hasDebitMandate: boolean;
   termsAcceptedVersion?: string;
+  /** The terms version in force (the wallet terms by default). */
+  termsVersion?: string;
 }): CreatorReadiness {
   return {
     followers: totalFollowers(input.accounts) >= CREATOR_MIN_FOLLOWERS,
     identity: input.kycVerified,
     bank: input.hasDebitMandate,
-    terms: input.termsAcceptedVersion === CREATOR_TERMS_VERSION,
+    terms: input.termsAcceptedVersion === (input.termsVersion || CREATOR_TERMS_VERSION),
   };
 }
 
@@ -342,5 +353,33 @@ export function creatorPoolAgreementText(input: { creatorName: string; depositTi
     `8. If this is my first payout and I have no completed pod or direct deposit, the payout reaches my MutualPool balance on time but can be withdrawn only after ${FIRST_PAYOUT_HOLD_BUSINESS_DAYS} business days.`,
     '9. Withdrawals go only to the bank account I authorized for debits.',
     '10. I can swap payout weeks with another member if they agree.',
+  ].join('\n');
+}
+
+// The same for pools on Direct Pay: the live pod rules (the Pod Agreement in
+// src/components/PodAgreementModal.tsx), plus what is specific to a creator pool.
+export function creatorPoolDirectAgreementText(input: { creatorName: string; depositTier: number }): string {
+  const usd = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const amount = input.depositTier;
+  const payers = CREATOR_POD_SIZE - 1;
+  const pct = (r: number) => `${Math.round(r * 100)}%`;
+  const fee = amount * FEES.depositFeeRate;
+  const host = input.creatorName;
+  return [
+    `MutualPool Creator Pool Agreement (${CREATOR_POOL_DIRECT_AGREEMENT_VERSION})`,
+    '',
+    `1. How it works. I join a savings pod of up to ${CREATOR_POD_SIZE} members hosted by ${host}. Each week every member except that week's recipient pays the recipient ${usd(amount)}. In a pod of ${CREATOR_POD_SIZE} I make ${payers} payments, and in my payout week I receive ${payers} (${usd(amount * payers)} before fees). The other members may be people I don't know.`,
+    `2. We pay each other directly, with Cash App, Venmo, PayPal or Zelle. MutualPool and ${host} never receive, hold or move this money, except payments to ${host} if they save in the pod as a member. I pay only the member and account shown on the pod page. A payment counts once the recipient confirms it, or MutualPool confirms it after a review.`,
+    `3. Deadlines. Each week opens on Friday and is due by the end of Thursday, Eastern Time. I commit to paying every week until the pod ends, including after I have received my own payout.`,
+    `4. Confirming honestly. I mark a payment as sent only when I have sent it, and in my payout week I confirm each payment that arrives.`,
+    `5. The start. Taking my seat is free. The pod starts when it is full; if it stops filling, or enrollment closes, it can start with fewer members (at least 2), which means fewer payments and a smaller payout. If it doesn't start, I owe nothing. I can leave before it starts. If I no longer meet the joining requirements when it starts, my seat is released.`,
+    `6. Payout order. It is drawn when the pod starts: members with a completed pod first, then members with 90+ days on MutualPool, then everyone else, at random within each group. If ${host} saves in this pod as a member, they are paid last. I can swap payout weeks with another member if they agree.`,
+    `7. Missed payments. If I haven't paid 48 hours after the deadline, I am removed from the pod and my account is restricted. MutualPool's safety net pays the recipient the missed amount, less the ${pct(FEES.payoutFeeRate)} platform fee, and I owe that payment to MutualPool. If I had already received my payout, the safety net also pays each later recipient the payment I would have made, and I owe all of it to MutualPool. A recipient needs a Stripe payout account to receive a safety-net payment.`,
+    `8. Open seats. When a member is removed before their payout and at least 2 weeks are left after the current one, their seat is offered to the next follower who joins through ${host}'s link while enrollment is open. If nobody takes it, the pod continues with one member fewer.`,
+    `9. If I take an open seat, I first make the catch-up payments shown to me before I signed (at least 72 hours to pay them), then pay every week like everyone else. I am paid in the payout week shown to me: the last one, or just before ${host}'s if ${host} saves in the pod.`,
+    `10. MutualPool's fees. A ${pct(FEES.depositFeeRate)} safety-net fee on each payment I owe (${usd(fee)} a week), including one I miss, and a ${pct(FEES.payoutFeeRate)} platform fee on the payments I confirm in my payout week. Both are billed on Fridays to my card or bank on file, never in advance. The safety-net fee funds a safety net shared by all Direct Pay pods and is not refundable.`,
+    `11. What ${host} earns. ${pct(FEES.hostRewardRate)} of the payments members receive, paid by MutualPool out of its ${pct(FEES.payoutFeeRate)} platform fee. It costs me nothing extra.`,
+    `12. I authorize MutualPool to charge my card or bank on file for its fees and for amounts I owe it under this agreement.`,
+    `13. What others see. Members and ${host} see my name, photo, payment status and payment record. My payout accounts are shown only to the members who are due to pay me.`,
   ].join('\n');
 }

@@ -15,7 +15,8 @@
 //              account, with the shift-pay idempotency rules (as safetyNet.ts)
 //
 // Creator pools (social media creators) host pods without holding a slot: when
-// those pods run on Direct Pay, the creator is the host here too.
+// those pods run on Direct Pay, the creator is the host here too. Their payouts
+// wait for a W-9 (they are reported on a 1099-NEC).
 
 import { FEES } from '../lib/legal';
 import type { DirectPayFee, HostReward, HostRewardPayout, NotificationType, Pod, User } from '../types';
@@ -63,6 +64,8 @@ export interface HostRewardDeps {
   payoutAccount: (user: User) => string | null;
   /** Why the host can't earn a reward now (e.g. account restricted), or null. */
   ineligibleReason: (host: User, pod: Pod) => string | null;
+  /** True when a payout must wait for the host's tax details (W-9): creators of creator pools. */
+  needsTaxForm?: (host: User, podIds: string[]) => boolean;
   persist: () => void;
   persistNow: () => Promise<boolean>;
 }
@@ -190,11 +193,18 @@ function gatherPayouts(now: Date): number {
   return made;
 }
 
-function remind(po: HostRewardPayout, now: Date): void {
+function remind(po: HostRewardPayout, now: Date, taxForm = false): void {
   const d = need();
   if (po.lastReminderAt && now.getTime() - new Date(po.lastReminderAt).getTime() < REWARD_REMINDER_MS) return;
   po.lastReminderAt = now.toISOString();
   const waiting = round2(payouts.filter(x => x.hostUserId === po.hostUserId && x.status === 'AWAITING_ACCOUNT').reduce((t, x) => t + x.amountUsd, 0));
+  if (taxForm) {
+    d.notify(po.hostUserId, 'PAYOUT_READY', `Add your tax details to be paid ${money(waiting)}`,
+      `You've earned ${money(waiting)} for hosting your pods. Add your tax details (W-9) in your Creator dashboard, and we'll pay it automatically.`, { payoutId: po.id });
+    d.email(userById(po.hostUserId), 'host_reward_tax_form', `Add your tax details to be paid ${money(waiting)}`,
+      `You've earned ${money(waiting)} for hosting your pods: 3% of the payments your followers received, out of MutualPool's platform fee.\n\nTo receive it, open your Creator dashboard in MutualPool and add your tax details (W-9). We pay it automatically once they're on file.`);
+    return;
+  }
   d.notify(po.hostUserId, 'PAYOUT_READY', `Your Host Reward: ${money(waiting)}`,
     `You've earned ${money(waiting)} in Host Rewards for hosting your pods. Set up your Stripe payout account in "How you pay and get paid" to receive it. It's paid automatically as soon as the account is ready.`, { payoutId: po.id });
   d.email(userById(po.hostUserId), 'host_reward_waiting', `Your Host Reward: ${money(waiting)}`,
@@ -210,6 +220,10 @@ async function processPayout(po: HostRewardPayout, now: Date): Promise<'PAID' | 
     if (t - new Date(po.lastAttemptAt).getTime() < wait) return 'SKIPPED';
   }
   const host = userById(po.hostUserId);
+  if (host && po.attempts === 0 && d.needsTaxForm?.(host, rewards.filter(r => po.rewardIds.includes(r.id)).map(r => r.podId))) {
+    remind(po, now, true);
+    return 'WAITING';
+  }
   const account = host ? d.payoutAccount(host) : null;
   if (!account) {
     if (po.status === 'PROCESSING' && po.attempts > 0) return 'SKIPPED'; // an attempt is outstanding; keep its key
@@ -332,6 +346,23 @@ export function adminPayoutAction(admin: User, id: string, action: unknown, inpu
 // ---------------------------------------------------------------------------
 
 const sum = (list: HostReward[]) => round2(list.reduce((t, r) => t + r.amountUsd, 0));
+
+/** What a host has earned from each of their pods (rewards less anything taken back). */
+export function earningsByPod(hostUserId: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const r of rewards) {
+    if (r.hostUserId === hostUserId && r.status !== 'VOID') out.set(r.podId, round2((out.get(r.podId) || 0) + r.amountUsd));
+  }
+  return out;
+}
+
+/** Rewards paid to a host in a calendar year (UTC) from the pods that match, for the 1099-NEC. */
+export function paidInYearUsd(hostUserId: string, year: number, podMatches: (podId: string) => boolean): number {
+  const paidIds = new Set(payouts
+    .filter(p => p.hostUserId === hostUserId && p.status === 'PAID' && p.paidAt && new Date(p.paidAt).getUTCFullYear() === year)
+    .flatMap(p => p.rewardIds));
+  return sum(rewards.filter(r => paidIds.has(r.id) && podMatches(r.podId)));
+}
 
 /** The host's side, for "How you pay and get paid". */
 export function memberView(user: User) {

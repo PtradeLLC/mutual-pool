@@ -9,6 +9,7 @@ import { useTranslation, type TranslationKey } from '../i18n';
 import { useChat } from '../context/ChatContext';
 import type { User, CreatorProfile, CreatorPool } from '../types';
 import { openExternal } from '../lib/native';
+import { rememberReturnPath } from '../lib/returnPath';
 
 // The creator's side of Creator Pools (CREATOR_POOLS_SPEC.md sections 2, 3, 9
 // and 11): profile and approval checklist, the permanent link, opening and
@@ -20,7 +21,10 @@ interface CreatorDashboardProps {
   onBack: () => void;
   onOpenKyc: () => void;
   onOpenBank: () => void;
+  onOpenPayoutMethods: () => void;
   onOpenAddFunds: () => void;
+  /** Changes when the creator's payment details change. */
+  refreshKey?: number;
 }
 
 type PoolSummary = CreatorPool & {
@@ -48,6 +52,9 @@ interface CreatorMe {
   openPoolId: string | null;
   // Creator Pools aren't open yet while Direct Pay is on (CREATOR_POOLS_SPEC.md).
   comingSoon?: boolean;
+  // Members pay each other; the 3% is paid monthly through Stripe.
+  directPay?: boolean;
+  hostReward?: null | { paidUsd: number; earnedUsd: number; waitingForAccountUsd: number; processingUsd: number };
   link: string | null;
   earningsUsd: number;
   taxForm: null | { legalName: string; tinType: string; tinLast4: string; signedAt: string; tinMatch: string };
@@ -60,7 +67,8 @@ interface PodDetail {
   id: string; name: string; status: string; currentCycleWeek: number; totalCycles: number; potUsd: number; earningsUsd: number;
   pauseVote: null | { status: string; closesAt: string };
   members: { userId: string; displayName: string; avatarUrl: string; slot: number | null; paid: boolean; missedDeposit: boolean; isCreator: boolean }[];
-  openSlots: { slot: number }[];
+  openSlots: { slot: number | null }[];
+  payments?: null | { expected: number; sent: number; confirmed: number; dueAt: string };
   missed: { userId: string; displayName: string; cycleWeek: number; removed: boolean }[];
 }
 
@@ -68,7 +76,7 @@ const PLATFORMS = ['instagram', 'tiktok', 'youtube'] as const;
 const PLATFORM_LABEL: Record<string, string> = { instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' };
 const usd = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }).format(n);
 
-export const CreatorDashboard: React.FC<CreatorDashboardProps> = ({ currentUser, onBack, onOpenKyc, onOpenBank, onOpenAddFunds }) => {
+export const CreatorDashboard: React.FC<CreatorDashboardProps> = ({ currentUser, onBack, onOpenKyc, onOpenBank, onOpenPayoutMethods, onOpenAddFunds, refreshKey }) => {
   const { t } = useTranslation();
   const k = (key: string, params?: Record<string, string | number>) => t(key as TranslationKey, params);
   const { startDirectChat } = useChat();
@@ -86,6 +94,7 @@ export const CreatorDashboard: React.FC<CreatorDashboardProps> = ({ currentUser,
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         if (data.error === 'INSUFFICIENT_FUNDS') onOpenAddFunds();
+        if (data.error === 'PAYOUT_METHOD_REQUIRED' || data.error === 'FEE_METHOD_REQUIRED') onOpenPayoutMethods();
         setError(data.message || k('creatorHub.requestFailed'));
         return null;
       }
@@ -97,7 +106,7 @@ export const CreatorDashboard: React.FC<CreatorDashboardProps> = ({ currentUser,
     } finally {
       setBusy(false);
     }
-  }, [onOpenAddFunds]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [onOpenAddFunds, onOpenPayoutMethods]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // First load failed even after retries: show an error with "Try again"
   // instead of an endless spinner. Later refreshes keep the last view.
@@ -122,7 +131,7 @@ export const CreatorDashboard: React.FC<CreatorDashboardProps> = ({ currentUser,
     setLoading(false);
   }, []);
 
-  useEffect(() => { void load(2); }, [load, currentUser.kycStatus, currentUser.debitMandate?.status]);
+  useEffect(() => { void load(2); }, [load, currentUser.kycStatus, currentUser.debitMandate?.status, currentUser.treasury?.status, refreshKey]);
   useEffect(() => {
     const onFocus = () => { void load(); };
     window.addEventListener('focus', onFocus);
@@ -134,6 +143,19 @@ export const CreatorDashboard: React.FC<CreatorDashboardProps> = ({ currentUser,
     if (q.get('connect_error')) setError(k(q.get('connect_error') === 'account_in_use' ? 'creatorHub.connectInUse' : 'creatorHub.connectFailed'));
     if (q.get('connected') || q.get('connect_error')) window.history.replaceState({}, '', '/creator');
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Direct Pay: the 3% goes to a Stripe payout account, set up on Stripe's page.
+  const setUpPayouts = async () => {
+    try {
+      const res = await fetch('/api/users/connect/onboarding-link', { method: 'POST', headers: { Accept: 'application/json' } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.url) throw new Error('no link');
+      rememberReturnPath('/creator');
+      void openExternal(data.url);
+    } catch {
+      setError(k('creatorHub.requestFailed'));
+    }
+  };
 
   const card = 'rounded-2xl border border-[#DDE1E6] bg-white shadow-xs p-5 sm:p-6';
   const inputCls = 'w-full px-3 py-2.5 rounded-xl border border-[#DDE1E6] bg-white text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#005FB8]/30 focus:border-[#005FB8]';
@@ -184,14 +206,21 @@ export const CreatorDashboard: React.FC<CreatorDashboardProps> = ({ currentUser,
 
         {me?.profile && me.profile.status === 'PENDING' && (
           <Checklist k={k} me={me} busy={busy} card={card} inputCls={inputCls} btn={btn} btnGhost={btnGhost}
-            onOpenKyc={onOpenKyc} onOpenBank={onOpenBank} call={call} setError={setError} />
+            onOpenKyc={onOpenKyc} onOpenBank={me.directPay ? setUpPayouts : onOpenBank} call={call} setError={setError} />
         )}
 
         {me?.profile && me.profile.status !== 'PENDING' && (
           <>
             <LinkCard k={k} me={me} card={card} btnGhost={btnGhost} />
             <EarningsCard k={k} me={me} card={card} inputCls={inputCls} labelCls={labelCls} btn={btn} btnGhost={btnGhost} busy={busy} call={call} />
-            {me.profile.status === 'APPROVED' && !me.openPoolId && !me.comingSoon && (
+            {me.profile.status === 'APPROVED' && me.directPay && !me.readiness.terms && (
+              <section className={card}>
+                <h2 className="text-lg font-extrabold">{k('creatorHub.termsUpdateTitle')}</h2>
+                <p className="mt-1 mb-3 text-sm text-[#6B7280]">{k('creatorHub.termsUpdateDesc')}</p>
+                <TermsForm k={k} busy={busy} btn={btn} call={call} />
+              </section>
+            )}
+            {me.profile.status === 'APPROVED' && !me.openPoolId && !me.comingSoon && (!me.directPay || me.readiness.terms) && (
               <OpenPool k={k} me={me} card={card} inputCls={inputCls} labelCls={labelCls} btn={btn} busy={busy} call={call} />
             )}
             {me.pools.map(pool => (
@@ -248,8 +277,23 @@ const SetupProfile: React.FC<{ k: K; busy: boolean; card: string; inputCls: stri
   );
 };
 
+const TermsForm: React.FC<{ k: K; busy: boolean; btn: string; call: Call }> = ({ k, busy, btn, call }) => {
+  const [checked, setChecked] = useState(false);
+  return (
+    <>
+      <ul className="space-y-1.5 text-sm text-[#374151] list-disc pl-5">
+        {[1, 2, 3, 4, 5].map(n => <li key={n}>{k(`creatorHub.term${n}`)}</li>)}
+      </ul>
+      <label className="mt-3 flex items-start gap-2 text-sm cursor-pointer">
+        <input type="checkbox" className="accent-[#005FB8] mt-1" checked={checked} onChange={e => setChecked(e.target.checked)} />
+        <span>{k('creatorHub.acceptTerms')}</span>
+      </label>
+      <button type="button" disabled={busy || !checked} onClick={() => call('/api/creator/profile', { acceptTerms: true })} className={`${btn} mt-3`}>{k('creatorHub.acceptTermsButton')}</button>
+    </>
+  );
+};
+
 const Checklist: React.FC<{ k: K; me: CreatorMe; busy: boolean; card: string; inputCls: string; btn: string; btnGhost: string; onOpenKyc: () => void; onOpenBank: () => void; call: Call; setError: (e: string | null) => void }> = ({ k, me, busy, card, inputCls, btn, btnGhost, onOpenKyc, onOpenBank, call, setError }) => {
-  const [termsChecked, setTermsChecked] = useState(false);
   const [demo, setDemo] = useState<Record<string, { handle: string; followers: string }>>({});
   const connect = async (platform: string) => {
     const res = await fetch(`/api/creator/connect/${platform}/start`);
@@ -309,16 +353,7 @@ const Checklist: React.FC<{ k: K; me: CreatorMe; busy: boolean; card: string; in
         </Step>
         <Step ok={me.readiness.terms} title={k('creatorHub.stepTerms')} desc={k('creatorHub.stepTermsDesc')}>
           {!me.readiness.terms && (
-            <>
-              <ul className="space-y-1.5 text-sm text-[#374151] list-disc pl-5">
-                {[1, 2, 3, 4, 5].map(n => <li key={n}>{k(`creatorHub.term${n}`)}</li>)}
-              </ul>
-              <label className="mt-3 flex items-start gap-2 text-sm cursor-pointer">
-                <input type="checkbox" className="accent-[#005FB8] mt-1" checked={termsChecked} onChange={e => setTermsChecked(e.target.checked)} />
-                <span>{k('creatorHub.acceptTerms')}</span>
-              </label>
-              <button type="button" disabled={busy || !termsChecked} onClick={() => call('/api/creator/profile', { acceptTerms: true })} className={`${btn} mt-3`}>{k('creatorHub.acceptTermsButton')}</button>
-            </>
+            <TermsForm k={k} busy={busy} btn={btn} call={call} />
           )}
         </Step>
       </ul>
@@ -374,6 +409,7 @@ const EarningsCard: React.FC<{ k: K; me: CreatorMe; card: string; inputCls: stri
           <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#005FB8]"><Wallet className="w-4 h-4" /> {k('creatorHub.earningsTitle')}</div>
           <div className="mt-1 text-3xl font-extrabold tabular-nums">{usd(me.earningsUsd)}</div>
           <p className="text-xs text-[#6B7280]">{k('creatorHub.earningsDesc')}</p>
+          {me.hostReward && <p className="mt-1 text-xs font-semibold text-[#374151]">{k('creatorHub.earningsPaid', { paid: usd(me.hostReward.paidUsd), pending: usd(me.hostReward.earnedUsd + me.hostReward.waitingForAccountUsd + me.hostReward.processingUsd) })}</p>}
         </div>
         <div className="sm:text-right">
           {me.taxForm ? (
@@ -431,7 +467,7 @@ const OpenPool: React.FC<{ k: K; me: CreatorMe; card: string; inputCls: string; 
   const [description, setDescription] = useState('');
   const [deposit, setDeposit] = useState<number>(me.depositOptions.includes(50) ? 50 : me.depositOptions[0]);
   const [participates, setParticipates] = useState(false);
-  const pot = deposit * 20;
+  const pot = deposit * (me.directPay ? 19 : 20); // Direct Pay: the recipient doesn't pay in their own week
   return (
     <section className={card}>
       <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#005FB8]"><PlayCircle className="w-4 h-4" /> {k('creatorHub.openTitle')}</div>
@@ -455,7 +491,7 @@ const OpenPool: React.FC<{ k: K; me: CreatorMe; card: string; inputCls: string; 
         </div>
         <label className="flex items-start gap-2 text-sm cursor-pointer">
           <input type="checkbox" className="accent-[#005FB8] mt-1" checked={participates} onChange={e => setParticipates(e.target.checked)} />
-          <span>{k('creatorHub.participate', { amount: usd(deposit * 1.05) })}</span>
+          <span>{k('creatorHub.participate', { amount: usd(me.directPay ? deposit : deposit * 1.05) })}</span>
         </label>
         <button type="submit" disabled={busy || name.trim().length < 3 || !me.followerCountsFresh} className={btn}>{k('creatorHub.openButton')}</button>
       </form>
@@ -591,6 +627,9 @@ const PoolCard: React.FC<{ k: K; pool: PoolSummary; card: string; inputCls: stri
               <button type="button" onClick={() => setDetail(null)} aria-label="Close"><X className="w-5 h-5" /></button>
             </div>
             {detail.pauseVote?.status === 'OPEN' && <div className="mt-3"><Banner tone="error">{k('creatorHub.voteOpen', { date: new Date(detail.pauseVote.closesAt).toLocaleString() })}</Banner></div>}
+            {detail.payments && (
+              <p className="mt-3 p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-sm">{k('creatorHub.podPayments', { confirmed: detail.payments.confirmed, expected: detail.payments.expected, date: new Date(new Date(detail.payments.dueAt).getTime() - 60_000).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }) })}</p>
+            )}
             {detail.missed.length > 0 && (
               <div className="mt-4">
                 <div className="text-xs font-bold uppercase tracking-wider text-rose-700">{k('creatorHub.missedTitle')}</div>
@@ -621,9 +660,9 @@ const PoolCard: React.FC<{ k: K; pool: PoolSummary; card: string; inputCls: stri
                   )}
                 </li>
               ))}
-              {detail.openSlots.map(s => (
-                <li key={`open_${s.slot}`} className="py-2 flex items-center gap-2 text-sm text-[#6B7280]">
-                  <span className="w-7 h-7 rounded bg-blue-50 text-[#005FB8] font-mono text-xs font-bold flex items-center justify-center">#{s.slot}</span>
+              {detail.openSlots.map((s, i) => (
+                <li key={`open_${i}`} className="py-2 flex items-center gap-2 text-sm text-[#6B7280]">
+                  <span className="w-7 h-7 rounded bg-blue-50 text-[#005FB8] font-mono text-xs font-bold flex items-center justify-center">{s.slot ? `#${s.slot}` : '+'}</span>
                   {k('creatorHub.openSlot')}
                 </li>
               ))}

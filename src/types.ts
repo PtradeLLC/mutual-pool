@@ -492,6 +492,8 @@ export interface CreatorPool {
   completedMembersOnly: boolean;
   // The creator also takes the last slot of Pod 1.
   creatorParticipates: boolean;
+  // DIRECT: its pods run on Direct Pay (members pay each other). Absent: the wallet system.
+  paymentRail?: 'DIRECT';
   status: CreatorPoolStatus;
   openedAt: string;
   enrollmentEndsAt: string;
@@ -674,7 +676,8 @@ export interface DirectPayVacancy {
   // The first week whose recipient is one payment short (a newcomer pays it as a catch-up).
   firstShortWeek: number;
   // DECIDING: the creator is choosing. INVITE / PUBLIC: open to an invited / any verified member.
-  status: 'DECIDING' | 'INVITE' | 'PUBLIC' | 'FILLED' | 'CLOSED';
+  // FOLLOWER: creator pools, open to the next follower who joins through the creator's link.
+  status: 'DECIDING' | 'INVITE' | 'PUBLIC' | 'FOLLOWER' | 'FILLED' | 'CLOSED';
   // Undecided by then: listed publicly.
   decideBy: string;
   decidedByUserId?: string;
@@ -684,7 +687,7 @@ export interface DirectPayVacancy {
   filledByName?: string;
   filledAt?: string;
   closedAt?: string;
-  closedReason?: 'NO_REPLACEMENT' | 'TOO_LATE' | 'POD_ENDED';
+  closedReason?: 'NO_REPLACEMENT' | 'TOO_LATE' | 'POD_ENDED' | 'ENROLLMENT_CLOSED';
 }
 
 export interface FeeBillingMethod {

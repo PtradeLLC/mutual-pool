@@ -2,15 +2,43 @@
 
 Status: built November 2026 on the wallet system. **Switched off while Direct Pay is on** (2026-12-09, owner's decision): they were built for MutualPool holding and moving members' money.
 
-**Decision, 2026-12-26 (owner): Creator Pools follow the same rules as live Direct Pay pods**, so they no longer wait for a bank integration. Members pay each other directly; the 5% safety-net fee is non-refundable; the safety net covers missed payments; removal is 48 hours after the deadline; the creator's 3% is paid like the Host Reward (monthly, through Stripe). Where the sections below describe the wallet system (balances, refundable buffer, 24-hour window, held payouts, bank debits), this decision wins. The Creators page already says so. **Still to build before opening:** seating, automatic start, weekly payments, seat filling, the creator's 3% and the agreement on Direct Pay. Pod size stays 20 (50 was considered and rejected the same day).
+**Decision, 2026-12-26 (owner): Creator Pools follow the same rules as live Direct Pay pods**, so they no longer wait for a bank integration. Where the sections below describe the wallet system (balances, refundable buffer, 24-hour window, held payouts, bank debits), section 0 wins. Pod size stays 20 (50 was considered and rejected the same day).
 
-Until that is built:
+**Built on Direct Pay and switched off** (`CREATOR_POOLS_ENABLED`, default off; it only matters while `DIRECT_PAY_ENABLED=true`). While it is off:
 - opening a pool and taking a seat are refused (`CREATOR_POOLS_COMING_SOON`);
 - creators can still sign up, build their profile and connect accounts;
 - the Creators page, join page, dashboard and Lainie say "coming soon";
-- waitlist sign-ups get a confirmation email and are flagged `notifyWhenLive` in `creatorInterests`. Email them when pools open.
+- waitlist sign-ups get a confirmation email and are flagged `notifyWhenLive` in `creatorInterests`. Nobody is emailed automatically when the switch is turned on.
 
-Switching Direct Pay off turns Creator Pools back on unchanged.
+Switching Direct Pay off returns Creator Pools to the wallet version, unchanged.
+
+## 0. Creator Pools on Direct Pay (current rules)
+
+| Topic | Rule |
+|---|---|
+| **Creator approval** | Section 2, with a Stripe payout account in place of a bank for withdrawals, and terms `creator-terms-direct-2026-12`. |
+| **Joining** | US, identity verified, no restriction or overdue fees, at least one way to be paid (Cash App, Venmo, PayPal, Zelle), a card or bank for fees, and a signed agreement (`creator-pool-direct-2026-12`). The seat is free. |
+| **Start** | Automatically at 20. Members who no longer meet the joining requirements are released first. A pod that stops filling, or whose enrollment closes, starts with 2 or more members; otherwise its seats are released and nobody owes anything. |
+| **Weekly payments** | As in live pods: opens Friday, due end of Thursday ET, the recipient doesn't pay (19 payments in a full pod). |
+| **Missed payments** | 48 hours, then removal and restriction; the safety net pays the recipient. |
+| **Open seats** | Offered only through the creator's link while enrollment is open (vacancy status `FOLLOWER`): no member vote, no public listing. The follower chooses between it and a filling pod after seeing the catch-up payments and payout week, and must accept those exact terms (`SEAT_CHANGED` otherwise). Followers are never moved into one automatically. |
+| **A creator who saves** | Meets the same requirements as followers and is paid last. |
+| **Creator's 3%** | A Host Reward (SAFETY_NET_SPEC.md section 13): earned when the recipient's 10% fee is paid, sent monthly through Stripe. Waits for the W-9. Included in the 1099 export. |
+| **What the creator sees** | Payment statuses in the pods they host; never members' payout accounts or payment notes. |
+
+**Before turning the switch on:**
+1. Lawyer review: strangers paying each other, the creator's commission, safety-net exposure, the new agreement and creator terms.
+2. Set the `TAX_ID_ENCRYPTION_KEY` Fly secret, or W-9s are refused and creators can't be paid.
+3. Instagram, TikTok and Google keys (section 18), or verify accounts by hand in Admin Ops.
+4. Decide how much the safety net can cover: one pool can hold 5,000 people who don't know each other.
+5. Native Spanish and French review of the new text.
+6. Email the waitlist (`notifyWhenLive`).
+
+**Admin removals** follow the live Direct Pay rules (`adminRemoveDirectMember` in `server.ts`): a member who missed a payment gets the 48-hour consequences early; a member who is up to date and not yet paid leaves owing nothing; a member who has been paid and is up to date can't be removed.
+
+Tests: `tests/creator-pools-direct-flow.test.ts` (`npm run test:creators-direct`), plus cases in `pod-vacancy`, `host-rewards`, `creator-pools` and `direct-pay`.
+
+---
 
 Creator Pools let a social media creator invite their followers into savings pods with one permanent link. Followers are placed automatically into pods of 20, and a new pod is created whenever the current one fills. The creator hosts every pod and earns 3% of each weekly pot.
 
@@ -377,7 +405,7 @@ Moving to real tables is part of the multi-server work in [NEXT_FEATURES.md](NEX
 
 ---
 
-## 18. Implementation status (November 2026)
+## 18. Implementation status of the wallet version (November 2026)
 
 Built and tested (`tests/creator-pools.test.ts`, `tests/creator-pools-flow.test.ts`):
 

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, BadgeCheck, Bell, CheckCircle2, Circle, Landmark, Loader2, Lock, MapPin,
-  ShieldCheck, Users, Wallet, AlertCircle, FileSignature, Info,
+  ShieldCheck, Users, Wallet, AlertCircle, CreditCard, FileSignature, Info,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { LanguageSelector } from './LanguageSelector';
@@ -11,8 +11,9 @@ import { step as trackStep, askFeedback } from '../lib/telemetry';
 
 // Public page behind a creator's permanent link: themutualpool.com/c/<handle>.
 // Shows the creator's open pool, walks a follower through every joining step
-// (sign in, US, identity, bank authorization, balance, agreement) and takes
-// their seat. See CREATOR_POOLS_SPEC.md sections 3-6.
+// (sign in, US, identity, then how they get paid and a card for fees on Direct
+// Pay, or bank authorization and balance on the wallet; agreement) and takes
+// their seat. See CREATOR_POOLS_SPEC.md.
 
 interface CreatorJoinPageProps {
   handle: string;
@@ -21,21 +22,31 @@ interface CreatorJoinPageProps {
   onOpenAuth: (mode?: 'LOGIN' | 'REGISTER') => void;
   onOpenKyc: () => void;
   onOpenBank: () => void;
+  onOpenPayoutMethods: () => void;
+  /** Changes when the viewer's payment details change. */
+  refreshKey?: number;
   onOpenAddFunds: () => void;
   onGoToMyPods: () => void;
   onUserUpdated?: (user: User) => void;
 }
 
+interface OpenSeat {
+  vacancyId: string; podName: string; payoutWeek: number; catchUps: { cycleWeek: number; recipientName: string }[]; catchUpUsd: number;
+  catchUpDueAt: string; laterPayments: number; payUsd: number; receiveUsd: number;
+}
+
 interface PublicView {
+  comingSoon?: boolean;
   creator: { handle: string; displayName: string; bio: string; avatarUrl: string; totalFollowers: number; accounts: { platform: string; handle: string; followers: number }[] };
   pool: null | {
     id: string; name: string; description: string; depositTier: number; podSize: number; potUsd: number; payoutUsd: number;
     creatorCommissionUsd: number; bufferContributionUsd: number; completedMembersOnly: boolean; creatorParticipates: boolean;
-    enrollmentEndsAt: string; seatsTakenInCurrentPod: number; podsRunning: number; agreementVersion: string; agreementText: string;
+    enrollmentEndsAt: string; seatsTakenInCurrentPod: number; podsRunning: number; agreementVersion: string; agreementText: string; directPay?: boolean;
   };
   viewer: {
     signedIn: boolean; isCreator?: boolean; inUS?: boolean; kycVerified?: boolean; hasDebitMandate?: boolean; restricted?: boolean;
     balanceUsd?: number; requiredUsd?: number; podLimit?: number; activeCreatorPods?: number; meetsCompletedRequirement?: boolean;
+    hasPayoutMethod?: boolean; hasFeeMethod?: boolean; feesOverdue?: boolean; openSeat?: OpenSeat;
     onWaitlist?: boolean; myPods?: { id: string; name: string; status: string; members: number }[];
   };
 }
@@ -45,7 +56,7 @@ const fmtCount = (n: number) => new Intl.NumberFormat('en-US', { notation: n >= 
 const PLATFORM_LABEL: Record<string, string> = { instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' };
 
 export const CreatorJoinPage: React.FC<CreatorJoinPageProps> = ({
-  handle, currentUser, onBack, onOpenAuth, onOpenKyc, onOpenBank, onOpenAddFunds, onGoToMyPods, onUserUpdated,
+  handle, currentUser, onBack, onOpenAuth, onOpenKyc, onOpenBank, onOpenPayoutMethods, onOpenAddFunds, onGoToMyPods, onUserUpdated, refreshKey,
 }) => {
   const { t } = useTranslation();
   const k = (key: string, params?: Record<string, string | number>) => t(key as TranslationKey, params);
@@ -55,6 +66,8 @@ export const CreatorJoinPage: React.FC<CreatorJoinPageProps> = ({
   const [signature, setSignature] = useState('');
   const [accepted, setAccepted] = useState(false);
   const [joining, setJoining] = useState(false);
+  // With an open seat in a running pod, the follower picks it or a new pod.
+  const [seatChoice, setSeatChoice] = useState<'OPEN' | 'NEW' | null>(null);
   const [queue, setQueue] = useState<{ ticket: number; position: number } | null>(null);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [joined, setJoined] = useState<{ podName: string; payoutWeek: number | null; held: boolean } | null>(null);
@@ -75,7 +88,7 @@ export const CreatorJoinPage: React.FC<CreatorJoinPageProps> = ({
     }
   }, [handle]);
 
-  useEffect(() => { void load(); }, [load, currentUser?.id, currentUser?.kycStatus, currentUser?.debitMandate?.status, currentUser?.treasury?.balanceUsd]);
+  useEffect(() => { void load(); }, [load, currentUser?.id, currentUser?.kycStatus, currentUser?.debitMandate?.status, currentUser?.treasury?.balanceUsd, refreshKey]);
   useEffect(() => {
     const onFocus = () => { void load(); };
     window.addEventListener('focus', onFocus);
@@ -90,14 +103,21 @@ export const CreatorJoinPage: React.FC<CreatorJoinPageProps> = ({
   const v = data?.viewer;
   const balanceOk = Boolean(v?.signedIn && (v.balanceUsd || 0) >= (v.requiredUsd || 0));
   const limitOk = Boolean(v?.signedIn && (v.activeCreatorPods || 0) < (v.podLimit || 1));
+  const direct = Boolean(pool?.directPay);
+  const openSeat = v?.openSeat;
   const steps = v?.signedIn ? [
     { key: 'us', ok: Boolean(v.inUS), icon: MapPin },
     { key: 'identity', ok: Boolean(v.kycVerified), icon: BadgeCheck, action: onOpenKyc },
-    { key: 'bank', ok: Boolean(v.hasDebitMandate), icon: Landmark, action: onOpenBank },
-    { key: 'balance', ok: balanceOk, icon: Wallet, action: onOpenAddFunds },
+    ...(direct ? [
+      { key: 'payout', ok: Boolean(v.hasPayoutMethod), icon: Wallet, action: onOpenPayoutMethods },
+      { key: 'fees', ok: Boolean(v.hasFeeMethod), icon: CreditCard, action: onOpenPayoutMethods },
+    ] : [
+      { key: 'bank', ok: Boolean(v.hasDebitMandate), icon: Landmark, action: onOpenBank },
+      { key: 'balance', ok: balanceOk, icon: Wallet, action: onOpenAddFunds },
+    ]),
   ] : [];
-  const allReady = Boolean(v?.signedIn && !v.isCreator && !v.restricted && v.meetsCompletedRequirement && limitOk && steps.every(s => s.ok));
-  const canSign = allReady && accepted && signature.trim().length >= 2 && !joining;
+  const allReady = Boolean(v?.signedIn && !v.isCreator && !v.restricted && !v.feesOverdue && v.meetsCompletedRequirement && limitOk && steps.every(s => s.ok));
+  const canSign = allReady && accepted && signature.trim().length >= 2 && !joining && (!openSeat || seatChoice !== null);
   useEffect(() => { if (v?.signedIn && pool) trackStep('creator_link_signed_in'); }, [v?.signedIn, pool]);
   useEffect(() => { if (allReady && pool) trackStep('follower_checklist_ready'); }, [allReady, pool]);
 
@@ -110,7 +130,8 @@ export const CreatorJoinPage: React.FC<CreatorJoinPageProps> = ({
       const res = await fetch(`/api/c/${encodeURIComponent(handle)}/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agreementAccepted: true, signatureName: signature.trim(), agreementVersion: pool.agreementVersion, ticket }),
+        body: JSON.stringify({ agreementAccepted: true, signatureName: signature.trim(), agreementVersion: pool.agreementVersion, ticket,
+          ...(openSeat && seatChoice === 'OPEN' ? { openSeat: { vacancyId: openSeat.vacancyId, payoutWeek: openSeat.payoutWeek, catchUps: openSeat.catchUps.length } } : {}) }),
       });
       const body = await res.json().catch(() => ({}));
       if (res.status === 429 && body.error === 'QUEUED') {
@@ -123,7 +144,9 @@ export const CreatorJoinPage: React.FC<CreatorJoinPageProps> = ({
         if (body.error === 'KYC_REQUIRED') onOpenKyc();
         else if (body.error === 'DEBIT_MANDATE_REQUIRED') onOpenBank();
         else if (body.error === 'INSUFFICIENT_FUNDS') onOpenAddFunds();
-        else if (body.error === 'AGREEMENT_CHANGED') void load();
+        else if (body.error === 'PAYOUT_METHOD_REQUIRED' || body.error === 'FEE_METHOD_REQUIRED' || body.error === 'FEES_OVERDUE') onOpenPayoutMethods();
+        else if (body.error === 'SEAT_CHANGED') { setSeatChoice(null); void load(); }
+        else if (body.error === 'AGREEMENT_CHANGED') { setAccepted(false); void load(); }
         setJoinError(body.message || k('creatorJoin.joinFailed'));
         return;
       }
@@ -203,8 +226,8 @@ export const CreatorJoinPage: React.FC<CreatorJoinPageProps> = ({
             {!pool && (
               <section className={`${card} p-6 text-center`}>
                 <Bell className="w-7 h-7 text-[#005FB8] mx-auto" />
-                <h2 className="mt-2 text-lg font-extrabold">{k('creatorJoin.closedTitle')}</h2>
-                <p className="mt-1 text-sm text-[#6B7280]">{k('creatorJoin.closedDesc', { name: data.creator.displayName })}</p>
+                <h2 className="mt-2 text-lg font-extrabold">{k(data.comingSoon === false ? 'creatorJoin.enrollmentClosedTitle' : 'creatorJoin.closedTitle')}</h2>
+                <p className="mt-1 text-sm text-[#6B7280]">{k(data.comingSoon === false ? 'creatorJoin.enrollmentClosedDesc' : 'creatorJoin.closedDesc', { name: data.creator.displayName })}</p>
                 {waitDone || v?.onWaitlist ? (
                   <p className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-emerald-700"><CheckCircle2 className="w-4 h-4" /> {k('creatorJoin.waitlistDone')}</p>
                 ) : (
@@ -302,10 +325,40 @@ export const CreatorJoinPage: React.FC<CreatorJoinPageProps> = ({
                           </li>
                         ))}
                       </ul>
+                      {v.feesOverdue && <p className="mt-3 text-sm text-rose-700">{k('creatorJoin.feesOverdue')} <button type="button" onClick={onOpenPayoutMethods} className="font-bold underline">{k('creatorJoin.feesOverdueAction')}</button></p>}
                       {v.restricted && <p className="mt-3 text-sm text-rose-700">{k('creatorJoin.restricted')}</p>}
                       {!v.meetsCompletedRequirement && <p className="mt-3 text-sm text-amber-800">{k('creatorJoin.completedOnly')}</p>}
                       {!limitOk && <p className="mt-3 text-sm text-amber-800">{k(v.podLimit === 1 ? 'creatorJoin.limitNew' : 'creatorJoin.limitFull')}</p>}
                     </div>
+
+                    {openSeat && (
+                      <fieldset>
+                        <legend className="text-base font-extrabold">{k('creatorJoin.seatChoiceTitle')}</legend>
+                        <div className="mt-3 space-y-2">
+                          <label className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer ${seatChoice === 'NEW' ? 'border-[#005FB8] bg-blue-50/50' : 'border-[#E2E8F0] bg-white'}`}>
+                            <input type="radio" name="cj-seat" className="accent-[#005FB8] mt-1" checked={seatChoice === 'NEW'} onChange={() => setSeatChoice('NEW')} />
+                            <span className="min-w-0">
+                              <span className="block text-sm font-semibold">{k('creatorJoin.seatNew')}</span>
+                              <span className="block text-xs text-[#6B7280]">{k('creatorJoin.seatNewHelp')}</span>
+                            </span>
+                          </label>
+                          <label className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer ${seatChoice === 'OPEN' ? 'border-[#005FB8] bg-blue-50/50' : 'border-[#E2E8F0] bg-white'}`}>
+                            <input type="radio" name="cj-seat" className="accent-[#005FB8] mt-1" checked={seatChoice === 'OPEN'} onChange={() => setSeatChoice('OPEN')} />
+                            <span className="min-w-0">
+                              <span className="block text-sm font-semibold">{k('creatorJoin.seatOpen', { pod: openSeat.podName })}</span>
+                              {openSeat.catchUps.length > 0 && (
+                                <span className="block text-xs text-amber-900">{k('creatorJoin.seatOpenCatchUp', {
+                                  amount: usd(openSeat.catchUpUsd),
+                                  list: openSeat.catchUps.map(c => k('creatorJoin.seatOpenWeek', { week: c.cycleWeek, name: c.recipientName })).join(', '),
+                                  date: new Date(new Date(openSeat.catchUpDueAt).getTime() - 60_000).toLocaleString([], { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }),
+                                })}</span>
+                              )}
+                              <span className="block text-xs text-[#6B7280]">{k('creatorJoin.seatOpenHelp', { amount: usd(pool.depositTier), later: openSeat.laterPayments, total: usd(openSeat.payUsd), week: openSeat.payoutWeek, receive: usd(openSeat.receiveUsd) })}</span>
+                            </span>
+                          </label>
+                        </div>
+                      </fieldset>
+                    )}
 
                     <div>
                       <h2 className="text-base font-extrabold flex items-center gap-2"><FileSignature className="w-4 h-4 text-[#005FB8]" /> {k('creatorJoin.agreementTitle')}</h2>

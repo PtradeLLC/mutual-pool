@@ -415,6 +415,35 @@ export function recipientOfWeek(pod: Pod, week: number): PodMembership | undefin
   return (fromPayments && pod.members.find(m => m && m.userId === fromPayments)) || weekRecipient(pod, week);
 }
 
+/**
+ * A member left the rotation before their payout: payments they hadn't missed
+ * are cancelled (the pod just gets smaller). Returns the cancelled weeks.
+ */
+export function cancelOpenPayments(pod: Pod, member: { userId: string; displayName: string }): number[] {
+  const cancel = payments.filter(p => p.podId === pod.id && p.payerUserId === member.userId && p.status === 'DUE' && !p.late && !p.defaultId);
+  if (cancel.length) {
+    payments = payments.filter(p => !cancel.includes(p));
+    need().audit(pod.id, 'SYSTEM', 'MutualPool Direct Pay', 'DIRECT_PAY_PAYMENT_CANCELLED',
+      `${member.displayName} was removed before their payout, so their ${cancel.length} open payment(s) (week ${cancel.map(p => p.cycleWeek).join(', ')}) were cancelled.`, { userId: member.userId });
+  }
+  return cancel.map(p => p.cycleWeek);
+}
+
+/** Why an admin can't remove this member from a running pod right now, or null. */
+export function adminRemovalProblem(pod: Pod, member: PodMembership, behind: boolean): { error: string; message: string } | null {
+  const mine = payments.filter(p => p.podId === pod.id);
+  if (mine.some(p => p.payerUserId === member.userId && (p.status === 'SENT' || p.status === 'DISPUTED'))) {
+    return { error: 'PAYMENT_UNCONFIRMED', message: `${member.displayName} says they sent a payment that hasn't been confirmed yet. Wait for the recipient to confirm it, or settle it in the Direct Pay review, then remove them.` };
+  }
+  if (!member.hasReceivedPayout && mine.some(p => p.recipientUserId === member.userId && (p.status === 'SENT' || p.status === 'DISPUTED' || p.status === 'CONFIRMED'))) {
+    return { error: 'PAYOUT_WEEK_OPEN', message: `This is ${member.displayName}'s payout week and members have already sent them money. Wait until the week closes.` };
+  }
+  if (member.hasReceivedPayout && !behind) {
+    return { error: 'PAID_AND_UP_TO_DATE', message: `${member.displayName} has already been paid and is up to date. Removing them now would make the safety net pay their remaining weeks. If they miss a payment, they're removed automatically.` };
+  }
+  return null;
+}
+
 const COVERED_MESSAGE = 'This payment was missed and MutualPool\'s safety net paid the recipient instead. It\'s now owed to MutualPool, not the recipient.';
 
 /**
@@ -811,6 +840,8 @@ export function reliability(userId: string, now: Date = new Date()): { onTime: n
 
 export function canViewPod(pod: Pod, viewer: User, isAdmin: boolean): boolean {
   if (isAdmin) return true;
+  // A creator sees the payment statuses of the pods they host (never handles or payment notes).
+  if (pod.creatorPoolId && pod.creatorId === viewer.id) return true;
   if (pod.members.some(m => m && m.userId === viewer.id)) return true;
   return payments.some(p => p.podId === pod.id && (p.payerUserId === viewer.id || p.recipientUserId === viewer.id));
 }

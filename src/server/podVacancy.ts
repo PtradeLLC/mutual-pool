@@ -16,6 +16,10 @@
 // CATCH_UP_LEAD_MS after joining), then pays every week like everyone else.
 // A member removed after their payout leaves no seat: the safety net covers
 // their later weeks (src/server/safetyNet.ts).
+//
+// Creator pools (CREATOR_POOLS_SPEC.md): nobody decides and nothing is listed
+// publicly. The seat (FOLLOWER) goes to the next follower who joins through the
+// creator's link while enrollment is open; a creator who saves in the pod stays last.
 
 import crypto from 'crypto';
 import type { DirectPayVacancy, NotificationType, Pod, PodMembership, User } from '../types';
@@ -41,6 +45,8 @@ export interface VacancyDeps {
   email: (userId: string, kind: string, subject: string, text: string) => void;
   chat: (pod: Pod, content: string, metadata?: Record<string, unknown>) => void;
   persist: () => void;
+  /** Creator pools: whether followers can still join through the creator's link. */
+  poolOpen?: (pod: Pod) => boolean;
 }
 
 let deps: VacancyDeps | null = null;
@@ -51,7 +57,10 @@ function need(): VacancyDeps {
 }
 
 const money = (n: number) => `$${n.toFixed(2)}`;
-const OPEN_STATUSES: DirectPayVacancy['status'][] = ['DECIDING', 'INVITE', 'PUBLIC'];
+const OPEN_STATUSES: DirectPayVacancy['status'][] = ['DECIDING', 'INVITE', 'PUBLIC', 'FOLLOWER'];
+
+/** The host, who stays last if they hold a slot: the social media creator in creator pools. */
+const hostIdOf = (pod: Pod): string => (pod.creatorPoolId ? pod.creatorId || '' : pod.createdBy);
 
 function whenLabel(iso: string): string {
   try {
@@ -73,12 +82,13 @@ export function openVacancies(pod: Pod): DirectPayVacancy[] {
 /** The seat a newcomer can take now (the creator has chosen to fill it), if any. */
 export function openSeat(pod: Pod): DirectPayVacancy | undefined {
   if (!isDirectPod(pod) || pod.status !== 'ACTIVE') return undefined;
-  return (pod.directPayVacancies || []).filter(v => v.status === 'INVITE' || v.status === 'PUBLIC')
+  return (pod.directPayVacancies || []).filter(v => v.status === 'INVITE' || v.status === 'PUBLIC' || v.status === 'FOLLOWER')
     .sort((a, b) => a.removedAt.localeCompare(b.removedAt))[0];
 }
 
 /** Who decides: the creator, or any member if the creator has left the pod. */
 export function canDecide(pod: Pod, userId: string): boolean {
+  if (pod.creatorPoolId) return false; // the next follower takes it
   const creatorIn = pod.members.some(m => m && m.userId === pod.createdBy);
   return creatorIn ? userId === pod.createdBy : pod.members.some(m => m && m.userId === userId);
 }
@@ -94,13 +104,15 @@ function close(pod: Pod, v: DirectPayVacancy, reason: NonNullable<DirectPayVacan
 }
 
 /**
- * A member was removed for a missed payment before their payout (call after
+ * A member was removed before their payout, for a missed payment or by an admin (call after
  * they left the rotation). Opens a seat and asks the creator what to do.
  */
-export function vacancyOpened(pod: Pod, removed: { userId: string; displayName: string }, now: Date = new Date()): DirectPayVacancy | null {
+export function vacancyOpened(pod: Pod, removed: { userId: string; displayName: string }, now: Date = new Date(), why: 'MISSED' | 'ADMIN' = 'MISSED'): DirectPayVacancy | null {
   const d = need();
+  const because = why === 'ADMIN' ? 'by MutualPool' : 'after a missed payment';
   if (!isDirectPod(pod) || !usesSafetyNet(pod) || pod.status !== 'ACTIVE') return null;
   if (weeksLeftAfterCurrent(pod) < MIN_WEEKS_LEFT) return null;
+  if (pod.creatorPoolId && !d.poolOpen?.(pod)) return null; // enrollment closed: nobody can take it
   const week = pod.currentCycleWeek || 1;
   // This week's recipient is short their payment unless they had already sent it.
   const paidThisWeek = directPayCollection.get().some(p => p.podId === pod.id && p.payerUserId === removed.userId && p.cycleWeek === week
@@ -113,20 +125,31 @@ export function vacancyOpened(pod: Pod, removed: { userId: string; displayName: 
     removedAt: nowIso,
     removedInWeek: week,
     firstShortWeek: paidThisWeek ? week + 1 : week,
-    status: 'DECIDING',
-    decideBy: new Date(now.getTime() + DECIDE_WINDOW_MS).toISOString(),
+    status: pod.creatorPoolId ? 'FOLLOWER' : 'DECIDING',
+    decideBy: pod.creatorPoolId ? nowIso : new Date(now.getTime() + DECIDE_WINDOW_MS).toISOString(),
   };
   (pod.directPayVacancies || (pod.directPayVacancies = [])).push(v);
+  if (pod.creatorPoolId) {
+    const host = pod.creatorName || 'the creator';
+    const text = `${removed.displayName}'s seat in "${pod.name}" is open to the next follower who joins through ${host}'s link. If nobody takes it in time, the pod continues with ${pod.members.length} members.`;
+    for (const id of new Set([hostIdOf(pod), ...pod.members.map(m => m.userId)])) {
+      if (id) d.notify(id, pod, 'STATUS_CHANGE', `A seat opened in "${pod.name}"`, text, { podId: pod.id, vacancyId: v.id });
+    }
+    d.chat(pod, text, { kind: 'direct_pay_seat_open', vacancyId: v.id });
+    d.audit(pod.id, 'SYSTEM', 'MutualPool Direct Pay', 'DIRECT_PAY_SEAT_OPENED',
+      `${removed.displayName} was removed before their payout: seat open to the next follower (first short week ${v.firstShortWeek}).`, { vacancyId: v.id, removedUserId: removed.userId });
+    return v;
+  }
   const by = whenLabel(v.decideBy);
   const n = pod.members.length;
   const choices = `invite someone to take the seat, list the pod publicly so a verified MutualPool member can take it, or continue with ${n} members`;
   const creatorIn = pod.members.some(m => m && m.userId === pod.createdBy);
   const ask = (userId: string) => {
     d.notify(userId, pod, 'POD_REPLACEMENT_VOTE', `Fill ${removed.displayName}'s seat in "${pod.name}"?`,
-      `${removed.displayName} was removed after a missed payment. On the pod page, choose: ${choices}. A new member is paid near the end, just before the creator, who stays last. If nobody chooses by ${by}, the seat is listed publicly.`,
+      `${removed.displayName} was removed ${because}. On the pod page, choose: ${choices}. A new member is paid near the end, just before the creator, who stays last. If nobody chooses by ${by}, the seat is listed publicly.`,
       { podId: pod.id, vacancyId: v.id });
     d.email(userId, 'pod_seat_decide', `Fill the open seat in "${pod.name}"?`,
-      `${removed.displayName} was removed from "${pod.name}" after a missed payment, so one seat is open.\n\nOpen the pod in MutualPool and choose:\n• Find a replacement: invite someone you know to take the seat.\n• List publicly: any verified MutualPool member can take it.\n• Continue with ${n} members.\n\nA new member is paid near the end, just before the creator (the creator stays last). They pay the members who were short a payment since ${removed.displayName} left, then pays every week like everyone else.\n\nIf nobody chooses by ${by}, the seat is listed publicly.`);
+      `${removed.displayName} was removed from "${pod.name}" ${because}, so one seat is open.\n\nOpen the pod in MutualPool and choose:\n• Find a replacement: invite someone you know to take the seat.\n• List publicly: any verified MutualPool member can take it.\n• Continue with ${n} members.\n\nA new member is paid near the end, just before the creator (the creator stays last). They pay the members who were short a payment since ${removed.displayName} left, then pay every week like everyone else.\n\nIf nobody chooses by ${by}, the seat is listed publicly.`);
   };
   if (creatorIn) {
     // The creator first, then everyone else.
@@ -151,6 +174,7 @@ export function decideVacancy(pod: Pod, vacancyId: string, user: User, choice: u
   const v = (pod.directPayVacancies || []).find(x => x.id === vacancyId);
   if (!v) throw new VacancyError(404, 'SEAT_NOT_FOUND', 'Seat not found.');
   if (!OPEN_STATUSES.includes(v.status)) throw new VacancyError(409, 'SEAT_CLOSED', v.status === 'FILLED' ? 'This seat has already been filled.' : 'This seat is closed.');
+  if (pod.creatorPoolId) throw new VacancyError(403, 'NOT_ALLOWED', 'This seat goes to the next follower who joins through the creator\'s link.');
   if (!canDecide(pod, user.id)) throw new VacancyError(403, 'NOT_ALLOWED', `${pod.creatorName || 'The pod creator'} decides what happens to the seat.`);
   if (choice !== 'INVITE' && choice !== 'PUBLIC' && choice !== 'NO_REPLACEMENT') throw new VacancyError(400, 'INVALID_CHOICE', 'Choose INVITE, PUBLIC or NO_REPLACEMENT.');
   if (choice === v.status) return v;
@@ -192,6 +216,13 @@ export function vacancyTick(pods: Pod[], now: Date = new Date()): number {
         changed += 1;
         continue;
       }
+      if (v.status === 'FOLLOWER' && !d.poolOpen?.(pod)) {
+        close(pod, v, 'ENROLLMENT_CLOSED', now);
+        changed += 1;
+        d.chat(pod, `Enrollment has closed, so ${v.removedName}'s seat won't be filled. "${pod.name}" continues with ${pod.members.length} members.`, { kind: 'direct_pay_seat_closed', vacancyId: v.id });
+        d.audit(pod.id, 'SYSTEM', 'MutualPool Direct Pay', 'DIRECT_PAY_SEAT_CLOSED', `Seat left by ${v.removedName} closed: the pool's enrollment has closed.`, { vacancyId: v.id });
+        continue;
+      }
       if (weeksLeftAfterCurrent(pod) < MIN_WEEKS_LEFT) {
         close(pod, v, 'TOO_LATE', now);
         changed += 1;
@@ -221,7 +252,7 @@ export function vacancyTick(pods: Pod[], now: Date = new Date()): number {
 /** The creator, if they're still in the pod and hold the last payout week (not yet paid). */
 function creatorHoldingLast(pod: Pod): PodMembership | undefined {
   const lastIndex = pod.members.reduce((mx, m) => Math.max(mx, m?.rotationIndex ?? -1), -1);
-  const c = pod.members.find(m => m && m.userId === pod.createdBy);
+  const c = pod.members.find(m => m && m.userId === hostIdOf(pod));
   return c && !c.hasReceivedPayout && c.rotationIndex === lastIndex ? c : undefined;
 }
 
@@ -243,7 +274,7 @@ export function seatTerms(pod: Pod, now: Date = new Date()) {
   const creator = creatorHoldingLast(pod);
   return {
     vacancyId: v.id,
-    access: v.status as 'INVITE' | 'PUBLIC',
+    access: v.status as 'INVITE' | 'PUBLIC' | 'FOLLOWER',
     // The creator keeps the last week; the newcomer is paid the week before.
     payoutWeek: creator ? total : total + 1,
     beforeCreator: Boolean(creator),
@@ -324,7 +355,7 @@ export function fillSeat(pod: Pod, user: User, signatureName: string, now: Date 
   }
   d.chat(pod, `👋 ${name} took ${v.removedName}'s seat. Their payout week is week ${terms.payoutWeek}${creator ? `; ${creator.displayName} stays last, in week ${creator.rotationIndex + 1}` : ', the last one'}.`, { kind: 'direct_pay_seat_filled', vacancyId: v.id });
   d.audit(pod.id, user.id, name, 'DIRECT_PAY_SEAT_FILLED',
-    `Took the seat left by ${v.removedName} (${terms.access === 'PUBLIC' ? 'listed publicly' : 'by invitation'}); payout week ${terms.payoutWeek}; ${made.length} catch-up payment(s) due ${dueAt.toISOString()}. Signed the Pod Agreement as "${signatureName}".`,
+    `Took the seat left by ${v.removedName} (${terms.access === 'PUBLIC' ? 'listed publicly' : terms.access === 'FOLLOWER' ? "through the creator's link" : 'by invitation'}); payout week ${terms.payoutWeek}; ${made.length} catch-up payment(s) due ${dueAt.toISOString()}. Signed the Pod Agreement as "${signatureName}".`,
     { vacancyId: v.id, payoutWeek: terms.payoutWeek, catchUps: made.map(p => p.id) });
   d.persist();
   return { member, terms };

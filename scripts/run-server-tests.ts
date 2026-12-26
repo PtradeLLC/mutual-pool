@@ -15,7 +15,8 @@ import path from 'path';
 const args = process.argv.slice(2);
 const mode = (args.find(a => a.startsWith('--env='))?.split('=')[1] || 'secure') as 'secure' | 'demo';
 const testFiles = args.filter(a => !a.startsWith('--'));
-const port = mode === 'demo' ? 3101 : 3102;
+// TEST_PORT lets suites run side by side.
+const port = Number(process.env.TEST_PORT) || (mode === 'demo' ? 3101 : 3102);
 const baseUrl = `http://127.0.0.1:${port}`;
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mutual-pool-test-'));
 

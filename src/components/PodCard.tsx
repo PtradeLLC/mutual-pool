@@ -65,8 +65,8 @@ export const PodCard: React.FC<PodCardProps> = ({
     (pod.status === 'COMPLETED' || effectiveMembers.every(m => m.hasReceivedPayout))
   );
 
-  // A MutualPool-hosted pod that has not started can be left (the deposit is refunded).
-  const canLeave = hasEveryMemberReceivedPayout || (isHosted && pod.status === 'FORMING');
+  // MutualPool-hosted and creator-pool pods can be left before they start (any deposit is refunded).
+  const canLeave = hasEveryMemberReceivedPayout || ((isHosted || Boolean(pod.creatorPoolId)) && pod.status === 'FORMING');
   const isFull = displayCount >= pod.sizeTier;
   const progressPercent = Math.min(100, Math.round((displayCount / pod.sizeTier) * 100));
 

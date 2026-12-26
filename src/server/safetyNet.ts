@@ -37,7 +37,7 @@ import type {
   DirectPayment, DirectPayFee, DirectPayFeeModel, FeeBillingMethod, NotificationType, Pod, PodMembership,
   SafetyNetCharge, SafetyNetEntry, SafetyNetPayout, SafetyNetSettings, User,
 } from '../types';
-import { isDirectPod, directPayCollection, addPaymentFor } from './directPay';
+import { isDirectPod, directPayCollection, addPaymentFor, cancelOpenPayments } from './directPay';
 import { directPayFeesEnabled, hasFeeBilling, STRIPE_MIN_CHARGE_USD, directPayFeeCollection, addSafetyNetFee } from './directPayFees';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -452,17 +452,7 @@ export function memberRemoved(pod: Pod, member: PodMembership, defaultId: string
   if (!list.some(x => x.userId === member.userId)) {
     list.push({ userId: member.userId, displayName: member.displayName, paidOut, removedAt: now.toISOString(), removedInWeek: pod.currentCycleWeek || 1, defaultId });
   }
-  if (!paidOut) {
-    const all = directPayCollection.get();
-    const cancel = all.filter(p => p.podId === pod.id && p.payerUserId === member.userId && p.status === 'DUE' && !p.late && !p.defaultId);
-    if (cancel.length) {
-      directPayCollection.set(all.filter(p => !cancel.includes(p)));
-      need().audit(pod.id, 'SYSTEM', 'MutualPool Safety Net', 'DIRECT_PAY_PAYMENT_CANCELLED',
-        `${member.displayName} was removed before their payout, so their ${cancel.length} open payment(s) (week ${cancel.map(p => p.cycleWeek).join(', ')}) were cancelled.`, { userId: member.userId });
-    }
-    return { cancelledWeeks: cancel.map(p => p.cycleWeek) };
-  }
-  return { cancelledWeeks: [] };
+  return { cancelledWeeks: paidOut ? [] : cancelOpenPayments(pod, member) };
 }
 
 function cover(pod: Pod, p: DirectPayment, now: Date): SafetyNetPayout | null {

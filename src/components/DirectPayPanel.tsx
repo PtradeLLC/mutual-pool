@@ -61,7 +61,7 @@ interface SafetyNetView {
 }
 // Seats left by members removed before their payout (src/server/podVacancy.ts).
 interface VacanciesView {
-  seats: Array<{ id: string; status: 'DECIDING' | 'INVITE' | 'PUBLIC'; decideBy: string; removedName?: string; decidedByName?: string | null; canDecide?: boolean }>;
+  seats: Array<{ id: string; status: 'DECIDING' | 'INVITE' | 'PUBLIC' | 'FOLLOWER'; decideBy: string; removedName?: string; decidedByName?: string | null; canDecide?: boolean }>;
   seat: null | { payoutWeek: number; catchUps: Array<{ cycleWeek: number; recipientName: string }>; weeklyUsd: number };
 }
 
@@ -383,6 +383,7 @@ const SeatCard: React.FC<{
       <p className="text-[11.5px] text-[#374151] leading-relaxed">
         {seat.status === 'DECIDING' && <>A new member can take it: they're paid near the end, just before the creator (who stays last), and first pay anyone who was short a payment. {seat.canDecide ? 'You decide' : `${pod.creatorName || 'The creator'} decides`} by {by}; if nobody does, it&apos;s listed publicly.</>}
         {seat.status === 'INVITE' && <>{seat.decidedByName || 'The creator'} is finding a replacement. Know someone? Share the invite code. They&apos;re paid near the end, just before the creator.</>}
+        {seat.status === 'FOLLOWER' && <>It goes to the next follower who joins through {pod.creatorName || 'the creator'}&apos;s link. They first pay anyone who was short a payment, and are paid near the end. If nobody takes it in time, the pod continues with {pod.members.length} members.</>}
         {seat.status === 'PUBLIC' && <>Listed publicly: any verified MutualPool member can take it. They&apos;re paid near the end, just before the creator.</>}
       </p>
       {seat.status === 'INVITE' && pod.inviteCode && (
