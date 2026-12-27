@@ -10,7 +10,7 @@ Draft answers for **App Store Connect → App Privacy** and **Play Console → A
   - Stripe: payments, identity verification and payouts
   - Firebase: sign-in
   - Resend: email
-  - Google Gemini, Groq and OpenAI: AI features
+  - OpenAI and Groq: AI features
   - Fourthwall: printing and shipping gear
   - Fly.io: hosting
 - **Encrypted in transit:** yes (HTTPS only).

@@ -30,7 +30,6 @@ const serverEnv: NodeJS.ProcessEnv = {
   STRIPE_SECRET_KEY: 'sk_test_runner_placeholder',
   STRIPE_WEBHOOK_SECRET: 'whsec_test_runner_secret',
   CRON_SECRET: 'test-cron-secret',
-  GEMINI_API_KEY: '',
   GROQ_API_KEY: '',
   OPENAI_API_KEY: '',
   RUNWAY_API_KEY: '',

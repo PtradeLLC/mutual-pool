@@ -71,8 +71,9 @@ import {
   createFeeBillingCheckoutSession,
   createFeeCharge,
 } from './src/services/stripe';
-import { GoogleGenAI, Modality, Type } from '@google/genai';
 import Groq from 'groq-sdk';
+import { openaiJsonReply, pickJson, parseGearVerdict, OPENAI_FAST_MODEL } from './src/server/openaiText';
+import { speak, lainieVoice, VOICE_SAMPLE_RATE } from './src/server/openaiVoice';
 import {
   setupWebSocketServer,
   configureChatManager,
@@ -156,18 +157,6 @@ import { initSafetyNet, safetyNetChargeCollection, safetyNetPayoutCollection, sa
 import { initDirectPay, DIRECT_PAY_AGREEMENT_VERSION, directPayEnabled, isDirectPod, directPayCollection, openWeek as openDirectPayWeek, directPayTick, membersWithoutPayoutMethod, validatePayoutMethods, podView as directPayPodView, memberOverview as directPayMemberOverview, canViewPod as canViewDirectPayPod, logAppOpened, markSent as markDirectPaymentSent, confirmReceived as confirmDirectPayment, reportNotReceived as reportDirectPaymentNotReceived, nudge as nudgeDirectPayment, resolvePayment as resolveDirectPayment, reviewQueue as directPayReviewQueue, recipientRemoved as directPayRecipientRemoved, cancelOpenPayments as cancelDirectPayments, adminRemovalProblem, DirectPayError, DIRECT_PAY_GRACE_MS, PAYOUT_METHOD_LABELS, displayHandle } from './src/server/directPay';
 import { astraProvider, initAstra, connectUrl as astraConnectUrl, completeConnect as completeAstraConnect, refreshMember as refreshAstraMember, refreshAllTokens as refreshAstraTokens, handleWebhook as handleAstraWebhook, memberView as astraMemberView, asRailError as astraRailError } from './src/server/astraRail';
 import { verifyWebhookSignature as verifyAstraSignature } from './src/services/astra';
-
-let geminiClient: GoogleGenAI | null = null;
-function getGeminiClient(): GoogleGenAI | null {
-  if (!process.env.GEMINI_API_KEY) return null;
-  if (!geminiClient) {
-    geminiClient = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: { timeout: 30_000 },
-    });
-  }
-  return geminiClient;
-}
 
 let groqClient: Groq | null = null;
 function getGroqClient(): Groq | null {
@@ -3441,7 +3430,7 @@ app.get(['/api/health', '/health'], (req, res) => {
       persistence,
       stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
       connectWebhookConfigured: Boolean(process.env.STRIPE_CONNECT_WEBHOOK_SECRET),
-      aiConfigured: Boolean(process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY),
+      aiConfigured: Boolean(process.env.OPENAI_API_KEY || process.env.GROQ_API_KEY),
       mailer: getMailerStatus(),
       custody: custodyStatus(),
       alertWebhookConfigured: Boolean(process.env.ALERT_WEBHOOK_URL),
@@ -6461,28 +6450,7 @@ app.get(['/api/health', '/health'], (req, res) => {
         ? campaign.gearRequired 
         : ['Branded Waterproof 45L Delivery Bag', 'Official Partner Thermal Hoodie', 'High-Visibility Reflective Armband'];
 
-      let imageUrlForGroq = typeof courierPhoto === 'string' ? courierPhoto : '';
-
-      const client = getGeminiClient();
-      if (client && courierPhoto) {
-        try {
-          const parts: any[] = [];
-
-          // Parse inline base64 image
-          if (typeof courierPhoto === 'string' && courierPhoto.startsWith('data:image/')) {
-            imageUrlForGroq = courierPhoto;
-            const match = courierPhoto.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
-            if (match) {
-              parts.push({
-                inlineData: {
-                  mimeType: match[1],
-                  data: match[2],
-                }
-              });
-            }
-          }
-
-          const prompt = `You are an AI Vision Verification Auditor for MutualPool Gig Delivery Ad Campaigns.
+      const prompt = `You are an AI Vision Verification Auditor for MutualPool Gig Delivery Ad Campaigns.
 Your job is to compare the courier's uploaded gear selfie photo against the CURRENT ACTIVE CAMPAIGN in rotation this week.
 
 CONTEXT & ACTIVE ROTATION RULE:
@@ -6512,131 +6480,33 @@ Output strictly a JSON object conforming to:
   "visualFindings": string,
   "decisionReason": string
 }`;
+      const photoMessage = [{ role: 'user' as const, content: [{ type: 'text' as const, text: prompt }, { type: 'image_url' as const, image_url: { url: String(courierPhoto || '') } }] }];
+      const verdict = (reply: string, modelUsed: string) => res.json({
+        success: true,
+        modelUsed,
+        comparedAt: new Date().toISOString(),
+        ...parseGearVerdict(reply),
+        expectedBrand,
+        matchedCampaignTitle: campaignTitle,
+      });
 
-          parts.push({ text: prompt });
-
-          const response = await client.models.generateContent({
-            model: 'gemini-3.7-flash',
-            contents: [{ role: 'user', parts }],
-            config: {
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  matched: { type: Type.BOOLEAN },
-                  status: { type: Type.STRING },
-                  confidenceScore: { type: Type.INTEGER },
-                  detectedBrand: { type: Type.STRING },
-                  expectedBrand: { type: Type.STRING },
-                  matchedCampaignTitle: { type: Type.STRING },
-                  gearItemsDetected: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING }
-                  },
-                  visualFindings: { type: Type.STRING },
-                  decisionReason: { type: Type.STRING }
-                },
-                required: ['matched', 'status', 'confidenceScore', 'detectedBrand', 'expectedBrand', 'decisionReason']
-              }
-            }
-          });
-
-          const text = response.text || '{}';
-          const parsed = JSON.parse(text);
-
-          return res.json({
-            success: true,
-            modelUsed: 'gemini-3.7-flash (Multimodal Vision)',
-            comparedAt: new Date().toISOString(),
-            ...parsed,
-            expectedBrand,
-            matchedCampaignTitle: campaignTitle,
-          });
-
-        } catch (geminiErr: any) {
-          console.warn('Gemini vision evaluation warning, trying Groq fallback:', geminiErr?.message);
-          noteAiFailure('Gemini', 'gear photo checks', geminiErr);
+      if (process.env.OPENAI_API_KEY && courierPhoto) {
+        try {
+          return verdict(await openaiJsonReply(photoMessage, { effort: 'low', maxTokens: 3000, timeoutMs: 30_000 }), OPENAI_FAST_MODEL());
+        } catch (openaiErr: any) {
+          console.warn('OpenAI gear photo check failed, trying Groq:', openaiErr?.message);
+          noteAiFailure('OpenAI', 'gear photo checks', openaiErr);
         }
       }
 
-      // Groq Vision Fallback (e.g. qwen/qwen3.6-27b) using GROQ_API_KEY
       const groq = getGroqClient();
-      if (groq && imageUrlForGroq) {
+      if (groq && courierPhoto) {
         try {
-          const groqPrompt = `You are an AI Vision Verification Auditor for MutualPool Gig Delivery Ad Campaigns.
-Compare the courier's uploaded gear photo against the CURRENT ACTIVE CAMPAIGN in rotation this week.
-
-CONTEXT & ACTIVE ROTATION RULE:
-- Active Campaign in Rotation: "${campaignTitle}"
-- Expected Brand Name: "${expectedBrand}"
-- Brand Colors / Aesthetic: ${campaign.brandColor || 'Official Brand'}
-- Required Campaign Gear Items: ${gearRequired.join(', ')}
-- Description: ${campaign.description || 'Active brand promotional rotation for gig delivery ambassadors.'}
-- Target Metro: ${campaign.targetMetro || 'National'}
-${sampleTag ? `- Photo Metadata / Test Tag: ${sampleTag}` : ''}
-
-CRITICAL VERIFICATION OBJECTIVE:
-- Prevent couriers from uploading gear from OLD EXPIRED CAMPAIGNS (e.g. wearing last week's expired campaign rotation when "${expectedBrand}" is active), competitor brands, or unbranded personal clothes.
-- Check if the apparel, bag, hoodie, jacket, cap, or decals in the photo visually match the CURRENT ACTIVE CAMPAIGN brand ("${expectedBrand}").
-- If the photo exhibits gear or logos from another brand or an expired campaign (or is tagged MISMATCH_EXPIRED_CAMPAIGN), or if it is unbranded civilian clothes (or tagged UNBRANDED), mark matched as false and status as "REJECTED".
-- If the photo matches the active campaign brand ("${expectedBrand}"), mark matched as true and status as "VERIFIED".
-
-Return ONLY a valid JSON object in this exact schema:
-  {
-  "matched": boolean,
-  "status": "VERIFIED" | "REJECTED",
-  "confidenceScore": number (between 0 and 100),
-  "detectedBrand": string,
-  "expectedBrand": "${expectedBrand}",
-  "matchedCampaignTitle": "${campaignTitle}",
-  "gearItemsDetected": string[],
-  "visualFindings": string,
-  "decisionReason": string
-}`;
-
-          const completion = await groq.chat.completions.create({
-            model: 'qwen/qwen3.6-27b',
-            messages: [
-              {
-                role: 'user',
-                content: [
-                  {
-                    type: 'text',
-                    text: groqPrompt,
-                  },
-                  {
-                    type: 'image_url',
-                    image_url: {
-                      url: imageUrlForGroq,
-                    },
-                  },
-                ],
-              },
-            ],
-            temperature: 0.6,
-            max_completion_tokens: 2048,
-            top_p: 0.95,
-          });
-
-          const rawContent = completion.choices[0]?.message?.content || '';
-          const cleanedContent = rawContent
-            .replace(/<think>[\s\S]*?<\/think>/gi, '')
-            .replace(/```(?:json)?\s*|```/g, '')
-            .trim();
-          
-          if (cleanedContent) {
-            const parsedGroq = JSON.parse(cleanedContent);
-            return res.json({
-              success: true,
-              modelUsed: 'qwen/qwen3.6-27b (Groq Vision Fallback)',
-              comparedAt: new Date().toISOString(),
-              ...parsedGroq,
-              expectedBrand,
-              matchedCampaignTitle: campaignTitle,
-            });
-          }
+          const model = 'qwen/qwen3.6-27b';
+          const completion = await groq.chat.completions.create({ model, messages: photoMessage, temperature: 0.6, max_completion_tokens: 2048, top_p: 0.95 });
+          return verdict(completion.choices[0]?.message?.content || '', model);
         } catch (groqErr: any) {
-          console.warn('Groq vision evaluation fallback warning, using smart rule evaluator:', groqErr?.message);
+          console.warn('Groq gear photo check failed:', groqErr?.message);
           noteAiFailure('Groq', 'gear photo checks', groqErr);
         }
       }
@@ -6667,7 +6537,7 @@ Return ONLY a valid JSON object in this exact schema:
           gearItemsDetected: ['Legacy Delivery Backpack', 'Non-matching apparel'],
           visualFindings: `Vision analysis detected legacy brand apparel from an expired weekly rotation. Visual emblems do not match active campaign "${expectedBrand}".`,
           decisionReason: `Campaign Mismatch Detected: The photo shows gear from a previous or different campaign. Only active rotation "${expectedBrand}" gear qualifies for daily payout.`,
-          modelUsed: 'gemini-3.7-flash (Vision Engine Fallback)',
+          modelUsed: 'demo rules',
           comparedAt: new Date().toISOString(),
         });
       }
@@ -6684,7 +6554,7 @@ Return ONLY a valid JSON object in this exact schema:
           gearItemsDetected: ['Civilian jacket', 'Generic bag'],
           visualFindings: `No official campaign insignia, thermal logos, or partner decals detected for "${expectedBrand}".`,
           decisionReason: `Unbranded Gear: Courier must wear official "${expectedBrand}" ambassador gear before shift payout can be released.`,
-          modelUsed: 'gemini-3.7-flash (Vision Engine Fallback)',
+          modelUsed: 'demo rules',
           comparedAt: new Date().toISOString(),
         });
       }
@@ -6701,7 +6571,7 @@ Return ONLY a valid JSON object in this exact schema:
         gearItemsDetected: gearRequired,
         visualFindings: `Vision model verified official "${expectedBrand}" campaign logo, colorway, and required delivery apparel in photo.`,
         decisionReason: `Full Visual Match: Courier is actively equipped with current rotation gear for "${expectedBrand}" (${campaignTitle}). Payout release authorized.`,
-        modelUsed: 'gemini-3.7-flash (Vision Engine Fallback)',
+        modelUsed: 'demo rules',
         comparedAt: new Date().toISOString(),
       });
 
@@ -11614,7 +11484,7 @@ async function heroRunDiscovery(trigger: string, actor: { id: string; displayNam
 // Starts a job in the background; the admin screen polls for the result.
 function heroStartJob(kind: HeroRun['kind'], label: string, trigger: string, work: (provider: HeroAiProvider) => Promise<string | void>): { started: boolean; reason?: string } {
   const provider = getHeroAiProvider(IS_PRODUCTION);
-  if (!provider) return { started: false, reason: 'No AI provider is configured (GEMINI_API_KEY is not set).' };
+  if (!provider) return { started: false, reason: 'No AI provider is configured (OPENAI_API_KEY is not set).' };
   if (heroBusy) return { started: false, reason: `Another job is running (${heroBusy.label}). Try again when it finishes.` };
   heroBusy = { kind, label, startedAt: new Date().toISOString() };
   work(provider)
@@ -15726,7 +15596,6 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Query string is required (max 1000 characters)' });
     }
 
-    const client = getGeminiClient();
     // Account facts come from the server-side session, never from the request body.
     const activeTab = typeof currentContext?.activeTab === 'string' && /^[a-z-]{1,40}$/.test(currentContext.activeTab) ? currentContext.activeTab : 'my-pods';
     const userName = sessionUser?.displayName || 'Guest';
@@ -16465,60 +16334,38 @@ Output MUST be strictly valid JSON matching this schema:
   "navigationAction": {"type": "NAVIGATE_TAB"|"OPEN_MODAL"|"OPEN_ADVERTISER", "target"?: "string"} | null
 }`;
 
-    if (client) {
+    const isAnswer = (v: any) => Boolean(v && (typeof v.spokenText === 'string' || typeof v.displayText === 'string') && (v.spokenText || v.displayText));
+    const messages = [
+      { role: 'system' as const, content: systemInstruction },
+      { role: 'user' as const, content: query },
+    ];
+    if (process.env.OPENAI_API_KEY) {
       try {
-        const response = await client.models.generateContent({
-          model: 'gemini-3.7-flash',
-          contents: [{ role: 'user', parts: [{ text: query }] }],
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            temperature: 0.3,
-          },
-        });
-
-        const responseText = response.text || '';
-        if (responseText) {
-          const parsedData = JSON.parse(responseText);
-          if (parsedData && (parsedData.spokenText || parsedData.displayText)) {
-            return res.json(sanitizeVoiceGuidePayload(parsedData));
-          }
-        }
-      } catch (geminiError) {
-        console.warn('Gemini API call warning in voice guide, using rich local fallback knowledge:', geminiError);
-        noteAiFailure('Gemini', 'Lainie', geminiError);
+        return res.json(sanitizeVoiceGuidePayload(pickJson(await openaiJsonReply(messages), isAnswer)));
+      } catch (openaiError: any) {
+        console.warn('OpenAI could not answer in the voice guide, trying Groq:', openaiError?.message);
+        noteAiFailure('OpenAI', 'Lainie', openaiError);
       }
     }
 
-    // Gemini unavailable (timeouts, high demand, no key): try Groq with the same
+    // OpenAI unavailable (timeouts, high demand, no key): try Groq with the same
     // knowledge base before dropping to the keyword fallback.
     const groq = getGroqClient();
     if (groq) {
       try {
         const groqModel = process.env.GROQ_TEXT_MODEL || 'qwen/qwen3.6-27b';
-        const groqMessages = [
-          { role: 'system' as const, content: systemInstruction },
-          { role: 'user' as const, content: query },
-        ];
         // Strict JSON mode first; if the model trips over it, ask again in plain
-        // text and lift the first JSON object out of the reply.
+        // text. Either way, use the object in the reply that is an answer.
         let text = '';
         try {
-          const strict = await groq.chat.completions.create({ model: groqModel, messages: groqMessages, response_format: { type: 'json_object' }, temperature: 0.3, max_tokens: 900 });
+          const strict = await groq.chat.completions.create({ model: groqModel, messages, response_format: { type: 'json_object' }, temperature: 0.3, max_tokens: 2000 });
           text = strict.choices?.[0]?.message?.content || '';
         } catch (strictErr: any) {
           if (strictErr?.status !== 400) throw strictErr;
-          const loose = await groq.chat.completions.create({ model: groqModel, messages: [...groqMessages, { role: 'user' as const, content: 'Reply with only the JSON object described above, no prose.' }], temperature: 0.2, max_tokens: 900 });
-          const raw = loose.choices?.[0]?.message?.content || '';
-          const m = raw.match(/\{[\s\S]*\}/);
-          text = m ? m[0] : '';
+          const loose = await groq.chat.completions.create({ model: groqModel, messages: [...messages, { role: 'user' as const, content: 'Reply with only the JSON object described above, no prose.' }], temperature: 0.2, max_tokens: 2000 });
+          text = loose.choices?.[0]?.message?.content || '';
         }
-        if (text) {
-          const parsed = JSON.parse(text);
-          if (parsed && (parsed.spokenText || parsed.displayText)) {
-            return res.json(sanitizeVoiceGuidePayload(parsed));
-          }
-        }
+        return res.json(sanitizeVoiceGuidePayload(pickJson(text, isAnswer)));
       } catch (groqError) {
         console.warn('Groq fallback warning in voice guide, using local fallback knowledge:', groqError);
         noteAiFailure('Groq', 'Lainie', groqError);
@@ -16563,60 +16410,31 @@ Output MUST be strictly valid JSON matching this schema:
   }
 });
 
-// --- NATURAL GEMINI TTS (SPEECH GENERATION) API ---
+// --- LAINIE'S VOICE (src/server/openaiVoice.ts) ---
 app.post('/api/ai/tts', async (req: Request, res: Response) => {
   try {
     // Visitors hear the same voice as members (the AI rate limiter and daily
     // budget cap the cost per IP); their clips are just kept shorter.
     const isGuest = !getCurrentUser(req);
-    const { text, voiceName } = req.body || {};
+    const { text, voiceName, language } = req.body || {};
     if (!text || typeof text !== 'string') {
       return res.status(400).json({ error: 'Text is required for TTS' });
     }
 
-    const client = getGeminiClient();
-    if (!client) {
-      return res.json({ fallbackToWebSpeech: true, reason: 'No Gemini API key configured' });
+    if (!process.env.OPENAI_API_KEY) {
+      return res.json({ fallbackToWebSpeech: true, reason: 'No voice provider configured' });
     }
 
-    const allowedVoices = ['Zephyr', 'Puck', 'Kore', 'Fenrir', 'Charon'];
-    const selectedVoice = allowedVoices.includes(voiceName) ? voiceName : 'Zephyr';
-    
     // Clean text of markdown or special characters before speaking
     const cleanText = text.replace(/[*_#`~\[\]]/g, '').trim().substring(0, isGuest ? 320 : 500);
 
-    const response = await client.models.generateContent({
-      model: 'gemini-3.1-flash-tts-preview',
-      contents: [{ parts: [{ text: cleanText }] }],
-      config: {
-        responseModalities: [Modality.AUDIO],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: selectedVoice },
-          },
-        },
-      },
-    });
+    if (!cleanText) return res.json({ fallbackToWebSpeech: true, reason: 'Nothing to say' });
 
-    const candidates = response.candidates;
-    if (candidates && candidates[0]?.content?.parts) {
-      for (const part of candidates[0].content.parts) {
-        if (part.inlineData && part.inlineData.mimeType?.startsWith('audio/')) {
-          return res.json({
-            audioBase64: part.inlineData.data,
-            mimeType: part.inlineData.mimeType,
-            sampleRate: 24000,
-            voice: selectedVoice,
-          });
-        }
-      }
-    }
-
-    res.json({ fallbackToWebSpeech: true, reason: 'Audio modality part not found in response' });
+    const clip = await speak(cleanText, lainieVoice(voiceName), String(language || 'en').slice(0, 2).toLowerCase());
+    res.json({ audioBase64: clip.audioBase64, mimeType: 'audio/pcm', sampleRate: VOICE_SAMPLE_RATE, voice: clip.voice });
   } catch (err: any) {
-    console.warn('Gemini TTS error (falling back to Web Speech):', err?.message);
-    noteAiFailure('Gemini', 'Lainie voice', err);
-    console.error('[/api/ai/tts] error:', err?.message);
+    console.warn('[/api/ai/tts] using the browser voice:', err?.message);
+    noteAiFailure('OpenAI', 'Lainie voice', err);
     res.json({ fallbackToWebSpeech: true, reason: 'Speech synthesis unavailable' });
   }
 });

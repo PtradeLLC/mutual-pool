@@ -33,3 +33,19 @@ test('leaves text without claims untouched', () => {
   const text = 'Treasury balance: $20.00\n• Add funds with Stripe Checkout';
   assert.equal(stripTreasuryClaims(text), text);
 });
+
+test('an honest denial stays; a claim dressed up as one does not', () => {
+  for (const text of [
+    'No. Your money is not FDIC insured with MutualPool.',
+    "Pod payments aren't FDIC insured.",
+    '• Nothing is FDIC insured through MutualPool.',
+    'No, tu dinero no está asegurado por la FDIC.',
+    "Non, votre argent n'est pas assuré par la FDIC.",
+  ]) assert.equal(stripTreasuryClaims(text), text);
+  for (const text of [
+    "It's not only FDIC insured but free.",
+    "MutualPool isn't just an app, it's FDIC insured.",
+    'Not a loan. Your savings are FDIC insured.',
+    'Your pod is not FDIC insured, but your balance is FDIC insured.',
+  ]) assert.doesNotMatch(stripTreasuryClaims(text), /FDIC/, text);
+});

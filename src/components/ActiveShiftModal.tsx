@@ -72,7 +72,7 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
   const [gearPhoto, setGearPhoto] = useState<string>('');
   const [gearVerificationError, setGearVerificationError] = useState<string | null>(null);
 
-  // Gemini LLM Vision Verification State
+  // AI photo check state
   const [isAnalyzingVision, setIsAnalyzingVision] = useState<boolean>(false);
   const [visionResult, setVisionResult] = useState<VisionVerificationResult | null>(null);
   const [sampleScenario, setSampleScenario] = useState<'MATCH' | 'MISMATCH' | 'UNBRANDED' | 'CUSTOM'>('MATCH');
@@ -81,7 +81,7 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
   // No stock placeholder photos: the courier's own capture is the only photo.
   // In demo mode the server accepts a scenario tag without a photo.
 
-  // Trigger Gemini Vision AI Verification against active campaign in rotation
+  // Run the AI photo check against active campaign in rotation
   const runVisionVerification = async (photoUrl: string, scenarioTag: 'MATCH' | 'MISMATCH' | 'UNBRANDED' | 'CUSTOM' = sampleScenario) => {
     if (!campaign) return;
     if (!photoUrl && !CLIENT_DEMO_MODE) return;
@@ -117,7 +117,13 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
         setGearVerificationError(`AI Vision Rejected: ${data.decisionReason}`);
       }
     } catch (err: any) {
-      console.warn('Vision verification API fallback:', err);
+      console.warn('Gear photo check failed:', err);
+      // Never call gear verified when the check didn't run (samples are for demo builds only).
+      if (!CLIENT_DEMO_MODE) {
+        setVisionResult(null);
+        setGearVerificationError(t('shiftModal.photoCheckUnavailable'));
+        return;
+      }
       // Resilient fallback logic matching the test scenarios
       if (scenarioTag === 'MISMATCH') {
         const res: VisionVerificationResult = {
@@ -130,7 +136,7 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
           gearItemsDetected: ['Legacy Delivery Backpack', 'Non-compliant apparel'],
           visualFindings: `Vision analysis detected branding emblems from last week's expired campaign rotation ("Liquid Death"). Mismatched against active rotation "${campaign.brandName}".`,
           decisionReason: `Campaign Mismatch Detected: The photo contains gear from an expired or different campaign. Payouts are only approved for campaigns currently in rotation ("${campaign.brandName}").`,
-          modelUsed: 'gemini-3.7-flash (Multimodal Vision)',
+          modelUsed: 'AI photo check',
           comparedAt: new Date().toISOString(),
         };
         setVisionResult(res);
@@ -146,7 +152,7 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
           gearItemsDetected: ['Civilian jacket', 'Generic bag'],
           visualFindings: `No active campaign logos, thermal hoodie branding, or safety decals detected for "${campaign.brandName}".`,
           decisionReason: `Unbranded Gear: Courier must wear official "${campaign.brandName}" partner ambassador gear before shift payout can be released.`,
-          modelUsed: 'gemini-3.7-flash (Multimodal Vision)',
+          modelUsed: 'AI photo check',
           comparedAt: new Date().toISOString(),
         };
         setVisionResult(res);
@@ -162,7 +168,7 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
           gearItemsDetected: requiredGearList,
           visualFindings: `Vision model verified official "${campaign.brandName}" campaign logo, colorway (${campaign.brandColor || '#005FB8'}), and delivery gear in photo.`,
           decisionReason: `Full Visual Match: Courier is actively equipped with current rotation gear for "${campaign.brandName}" (${campaign.title}). Daily payout release authorized.`,
-          modelUsed: 'gemini-3.7-flash (Multimodal Vision)',
+          modelUsed: 'AI photo check',
           comparedAt: new Date().toISOString(),
         };
         setVisionResult(res);
@@ -795,7 +801,7 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
           </div>
         )}
 
-        {/* VIEW 3: COURIER GEAR VERIFICATION WITH GEMINI LLM VISION AUDITOR */}
+        {/* VIEW 3: COURIER GEAR VERIFICATION WITH AI PHOTO CHECK */}
         {showGearVerification && activeSession && (
           <div className="space-y-4 animate-in fade-in duration-150">
             <div className="text-center space-y-1">
@@ -806,7 +812,7 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
                 <h3 className="text-lg font-black text-slate-950">Courier Gear Verification</h3>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-purple-100 text-purple-800 border border-purple-200 flex items-center gap-1">
                   <Sparkles className="w-3 h-3 text-purple-600" />
-                  Gemini 3.7 Vision
+                  AI photo check
                 </span>
               </div>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
@@ -904,7 +910,7 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
                       <Bot className="w-6 h-6 text-purple-300 absolute" />
                     </div>
                     <div className="text-xs font-black text-purple-200">
-                      Gemini 3.7 Vision Matching Analysis...
+                      Checking your photo...
                     </div>
                     <div className="text-[10px] text-slate-300">
                       Comparing photo against active rotation "{campaign.brandName}" gear guidelines
@@ -983,7 +989,7 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
               )}
             </div>
 
-            {/* STEP 3: GEMINI LLM VISION VERIFICATION RESULT CARD */}
+            {/* STEP 3: AI PHOTO CHECK RESULT */}
             {visionResult && !isAnalyzingVision && (
               <div className={`p-4 rounded-2xl border transition-all animate-in fade-in duration-200 ${
                 visionResult.matched
@@ -1001,8 +1007,8 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
                       <div className="flex items-center gap-2">
                         <span className="font-black text-xs sm:text-sm">
                           {visionResult.matched 
-                            ? `✓ Gemini Vision Verified: Authentic ${campaign.brandName} Match` 
-                            : `⛔ Campaign Mismatch: Rejected by Gemini Vision`}
+                            ? `✓ Photo check passed: Authentic ${campaign.brandName} Match` 
+                            : `⛔ Campaign Mismatch: Photo check failed`}
                         </span>
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase font-mono ${
                           visionResult.matched ? 'bg-emerald-200 text-emerald-900' : 'bg-rose-200 text-rose-900'
@@ -1119,7 +1125,7 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
                 ) : isAnalyzingVision ? (
                   <>
                     <Bot className="w-4 h-4 animate-spin" />
-                    <span>Gemini Vision Analyzing Gear...</span>
+                    <span>Checking your gear...</span>
                   </>
                 ) : visionResult && !visionResult.matched ? (
                   <>

@@ -9,11 +9,11 @@
 // payout text) before being renamed to <code>.ts and wired into
 // src/i18n/types.ts, src/i18n/index.ts and LanguageContext.
 //
-// Needs GEMINI_API_KEY in .env.
+// Needs OPENAI_API_KEY in .env.
 import 'dotenv/config';
 import fs from 'fs';
 import path from 'path';
-import { GoogleGenAI } from '@google/genai';
+import { openaiJsonReply } from '../src/server/openaiText';
 import { en } from '../src/i18n/en';
 
 const [code, languageName] = process.argv.slice(2);
@@ -21,12 +21,11 @@ if (!code || !languageName) {
   console.error('Usage: npx tsx scripts/draft-translation.ts <language-code> "<Language name>"');
   process.exit(1);
 }
-if (!process.env.GEMINI_API_KEY) {
-  console.error('GEMINI_API_KEY is not set in .env');
+if (!process.env.OPENAI_API_KEY) {
+  console.error('OPENAI_API_KEY is not set in .env');
   process.exit(1);
 }
 
-const client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const entries = Object.entries(en) as Array<[string, string]>;
 const BATCH = 60;
 const PLACEHOLDER = /\{[a-zA-Z0-9_]+\}|\$\{[a-zA-Z0-9_]+\}/g;
@@ -45,12 +44,7 @@ ${JSON.stringify(Object.fromEntries(batch), null, 2)}`;
 async function translateBatch(batch: Array<[string, string]>): Promise<Record<string, string>> {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const res = await client.models.generateContent({
-        model: 'gemini-3.7-flash',
-        contents: [{ role: 'user', parts: [{ text: prompt(batch) }] }],
-        config: { responseMimeType: 'application/json', temperature: 0.2 },
-      });
-      const text = res.text || '';
+      const text = await openaiJsonReply([{ role: 'user', content: prompt(batch) }], { model: process.env.TRANSLATION_MODEL || 'gpt-5.5', effort: 'low', maxTokens: 16_000, timeoutMs: 180_000 });
       const parsed = JSON.parse(text);
       if (parsed && typeof parsed === 'object') return parsed;
     } catch (err: any) {

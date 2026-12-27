@@ -129,7 +129,7 @@ How to read it:
 | Brand campaigns and shifts | Ready (test keys) | Paid by Stripe transfer up to recorded funding |
 | Gear Studio (Fourthwall) | **Needs setup** | Rebuilt for the Open API; credentials, payment method and product setup needed |
 | Creator pools | Built; depends on model and legal | Instagram, TikTok, Google keys and tax-ID key are set |
-| Hero campaigns (AI landing images) | Ready | Gemini, Groq, Runway keys set |
+| Hero campaigns (AI landing images) | Ready | OpenAI, Groq, Runway keys set |
 | AI assistant "Lainie" | Ready | Falls back to built-in answers without AI keys |
 | Chat | Works; only security checks tested | |
 | Email notifications | Ready | Resend key set |

@@ -1,6 +1,6 @@
 // AI art direction for sponsor apparel (Gear Studio).
 //
-//   1. An LLM (OpenAI; then Gemini or Groq as fallbacks) acts as the art director: for the
+//   1. An LLM (OpenAI; then Groq as a fallback) acts as the art director: for the
 //      advertiser's exact words it proposes several design specs (template,
 //      fonts, colors, line breaks, icon) and, separately, optional wording
 //      suggestions. Without either key, built-in presets are used.
@@ -14,7 +14,6 @@
 // the advertiser accepts them in Gear Studio.
 import crypto from 'crypto';
 import sharp from 'sharp';
-import { GoogleGenAI, Type } from '@google/genai';
 import Groq from 'groq-sdk';
 import type { GearColor, GearDesignZoneConfig } from '../types';
 import {
@@ -25,7 +24,6 @@ import { type DesignMetrics } from './gearDesigner';
 import { renderZoneImage } from './gearArtwork';
 import { noteAiFailure } from './alerts';
 
-const TEXT_MODEL = () => process.env.GEAR_AI_MODEL || process.env.HERO_TEXT_MODEL || 'gemini-3.7-flash';
 const GROQ_MODEL = () => process.env.GEAR_GROQ_MODEL || process.env.HERO_GROQ_MODEL || 'openai/gpt-oss-120b';
 const OPENAI_MODEL = () => process.env.GEAR_OPENAI_MODEL || 'gpt-5.5';
 const TIMEOUT_MS = 90_000;
@@ -113,53 +111,6 @@ Make ${count} clearly different variants: different templates and moods (e.g. bo
 Also suggest better wording where it would really help (optional, at most one per zone): a shorter, punchier headline (${b.zones.map(z => `${z.zone.zone} max ${z.maxCharacters || 40} characters`).join(', ')}) and/or supporting text, with one sentence on why. A suggested headline must keep the sponsor or brand name whenever the current headline contains it (the sponsor is paying to be seen). Do not invent claims, prices, guarantees or facts not in the brief. These are only suggestions; the advertiser decides.`;
 }
 
-function responseSchema(): any {
-  return {
-    type: Type.OBJECT,
-    properties: {
-      variants: {
-        type: Type.ARRAY,
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            name: { type: Type.STRING },
-            rationale: { type: Type.STRING },
-            template: { type: Type.STRING, enum: [...ART_TEMPLATES] },
-            headlineFont: { type: Type.STRING, enum: [...ART_HEADLINE_FONTS] },
-            subFont: { type: Type.STRING, enum: [...ART_SUB_FONTS] },
-            ink: { type: Type.STRING },
-            accent: { type: Type.STRING },
-            panel: { type: Type.STRING },
-            icon: { type: Type.STRING, nullable: true, enum: [...ART_ICONS] },
-            zones: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  zone: { type: Type.STRING },
-                  lines: { type: Type.ARRAY, items: { type: Type.STRING } },
-                  accentLine: { type: Type.INTEGER },
-                  hideSub: { type: Type.BOOLEAN },
-                },
-                required: ['zone', 'lines'],
-              },
-            },
-          },
-          required: ['name', 'rationale', 'template', 'headlineFont', 'subFont', 'ink', 'accent', 'panel', 'zones'],
-        },
-      },
-      suggestions: {
-        type: Type.ARRAY,
-        items: {
-          type: Type.OBJECT,
-          properties: { zone: { type: Type.STRING }, headline: { type: Type.STRING }, sub: { type: Type.STRING }, why: { type: Type.STRING } },
-          required: ['zone', 'why'],
-        },
-      },
-    },
-    required: ['variants'],
-  };
-}
 
 const JSON_SHAPE = `Reply with one JSON object and nothing else, in this shape:
 {"variants":[{"name":"","rationale":"","template":"","headlineFont":"","subFont":"","ink":"#ffffff","accent":"#fbbf24","panel":"#fbbf24","icon":null,"zones":[{"zone":"","lines":[""],"accentLine":0,"hideSub":false}]}],"suggestions":[{"zone":"","headline":"","sub":"","why":""}]}`;
@@ -168,8 +119,6 @@ const JSON_SHAPE = `Reply with one JSON object and nothing else, in this shape:
 // Providers
 // ---------------------------------------------------------------------------
 
-let geminiClient: GoogleGenAI | null = null;
-const gemini = () => (geminiClient ||= new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { timeout: TIMEOUT_MS } }));
 let groqClient: Groq | null = null;
 const groq = () => (groqClient ||= new Groq({ apiKey: process.env.GROQ_API_KEY, timeout: TIMEOUT_MS }));
 
@@ -181,18 +130,17 @@ function parseJson(text: string | undefined): any {
   return JSON.parse(s.slice(start, end + 1));
 }
 
-type Provider = 'openai' | 'gemini' | 'groq' | 'presets';
+type Provider = 'openai' | 'groq' | 'presets';
 const HAS_KEY: Record<Exclude<Provider, 'presets'>, () => boolean> = {
   openai: () => Boolean(process.env.OPENAI_API_KEY),
-  gemini: () => Boolean(process.env.GEMINI_API_KEY),
   groq: () => Boolean(process.env.GROQ_API_KEY),
 };
 
-/** Providers to try in order: GEAR_AI_PROVIDER first if set, then OpenAI, Gemini, Groq. */
+/** Providers to try in order: GEAR_AI_PROVIDER first if set, then OpenAI, Groq. */
 function providerOrder(): Array<Exclude<Provider, 'presets'>> {
   const forced = (process.env.GEAR_AI_PROVIDER || '').toLowerCase();
   if (forced === 'presets' || forced === 'stub') return [];
-  const all: Array<Exclude<Provider, 'presets'>> = ['openai', 'gemini', 'groq'];
+  const all: Array<Exclude<Provider, 'presets'>> = ['openai', 'groq'];
   const first = all.find(p => p === forced);
   return [...(first ? [first] : []), ...all.filter(p => p !== first)].filter(p => HAS_KEY[p]());
 }
@@ -217,15 +165,6 @@ async function openaiChat(content: any, json: boolean): Promise<string> {
 
 async function proposeWithOpenAI(b: ArtBrief, count: number): Promise<any> {
   return parseJson(await openaiChat(`${briefPrompt(b, count)}\n\n${JSON_SHAPE}`, true));
-}
-
-async function proposeWithGemini(b: ArtBrief, count: number): Promise<any> {
-  const r = await gemini().models.generateContent({
-    model: TEXT_MODEL(),
-    contents: briefPrompt(b, count),
-    config: { responseMimeType: 'application/json', responseSchema: responseSchema(), temperature: 0.9 },
-  });
-  return parseJson(r.text);
 }
 
 async function proposeWithGroq(b: ArtBrief, count: number): Promise<any> {
@@ -339,32 +278,11 @@ const SCORES_SHAPE = `Reply with one JSON object and nothing else: {"scores":[{"
 
 async function visionScores(variants: ArtVariant[], b: ArtBrief): Promise<Array<{ score: number; critique: string }> | null> {
   if (process.env.GEAR_AI_VISION === 'off') return null;
-  const order = providerOrder().filter(p => p !== 'groq');
-  if (!order.length) return null;
+  if (!providerOrder().includes('openai')) return null; // needs a model that sees pictures
   const sheets = await Promise.all(variants.map(contactSheet));
   const ask = `You are judging sponsor artwork for ${b.gearName} worn by delivery couriers (garment ${b.baseColor}). Each image is one design: its print areas side by side on the garment color (tall strips are sleeves). Score each design 1-10 for how well it would work in the street: readable in a second from a few metres, clear hierarchy, strong contrast, polished and professional, fits the brand "${clean(b.sponsorBrand, 80)}". Penalise cramped, tiny or hard-to-read text and clashing colors. Give one short critique sentence each. Images in order: ${variants.map((v, i) => `${i}: ${v.name}`).join(', ')}.`;
-  let raw: any;
-  if (order[0] === 'openai') {
-    const content = [{ type: 'text', text: `${ask}\n\n${SCORES_SHAPE}` }, ...sheets.map(s => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${s.toString('base64')}` } }))];
-    raw = parseJson(await openaiChat(content, true))?.scores;
-    return toScores(raw, variants);
-  }
-  const parts: any[] = [{ text: ask }];
-  sheets.forEach(s => parts.push({ inlineData: { mimeType: 'image/jpeg', data: s.toString('base64') } }));
-  const r = await gemini().models.generateContent({
-    model: TEXT_MODEL(),
-    contents: [{ role: 'user', parts }],
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: { scores: { type: Type.ARRAY, items: { type: Type.OBJECT, properties: { index: { type: Type.INTEGER }, score: { type: Type.NUMBER }, critique: { type: Type.STRING } }, required: ['index', 'score', 'critique'] } } },
-        required: ['scores'],
-      },
-    },
-  });
-  raw = parseJson(r.text)?.scores;
-  return toScores(raw, variants);
+  const content = [{ type: 'text', text: `${ask}\n\n${SCORES_SHAPE}` }, ...sheets.map(s => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${s.toString('base64')}` } }))];
+  return toScores(parseJson(await openaiChat(content, true))?.scores, variants);
 }
 
 function toScores(raw: any, variants: ArtVariant[]): Array<{ score: number; critique: string }> | null {
@@ -405,10 +323,10 @@ export async function designVariants(b: ArtBrief): Promise<ArtResult> {
   let provider: Provider = 'presets';
   let raw: any = null;
   const order = providerOrder();
-  const NAMES = { openai: 'OpenAI', gemini: 'Gemini', groq: 'Groq' } as const;
+  const NAMES = { openai: 'OpenAI', groq: 'Groq' } as const;
   for (const p of order) {
     try {
-      raw = p === 'openai' ? await proposeWithOpenAI(b, 5) : p === 'gemini' ? await proposeWithGemini(b, 5) : await proposeWithGroq(b, 5);
+      raw = p === 'openai' ? await proposeWithOpenAI(b, 5) : await proposeWithGroq(b, 5);
       provider = p;
       break;
     } catch (err) {
@@ -430,7 +348,7 @@ export async function designVariants(b: ArtBrief): Promise<ArtResult> {
   if (!rendered.length) throw new Error('No design could be drawn.');
 
   let scores: Array<{ score: number; critique: string }> | null = null;
-  try { scores = await visionScores(rendered, b); } catch (err) { console.warn('[gear art] vision scoring failed:', (err as Error)?.message); noteAiFailure(providerOrder()[0] === 'openai' ? 'OpenAI' : 'Gemini', 'Gear Studio scoring', err); }
+  try { scores = await visionScores(rendered, b); } catch (err) { console.warn('[gear art] vision scoring failed:', (err as Error)?.message); noteAiFailure('OpenAI', 'Gear Studio scoring', err); }
   rendered.forEach((v, i) => {
     const base = scores ? scores[i].score : 7;
     v.score = Math.round(Math.max(1, base - legibilityPenalty(v)) * 10) / 10;

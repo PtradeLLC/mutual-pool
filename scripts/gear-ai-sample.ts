@@ -18,7 +18,7 @@ const z = (zone: GearDesignZoneConfig['zone'], label: string, sponsorMessage: st
   ({ zone, label, sponsorMessage, subMessage, fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: true, ...extra });
 
 (async () => {
-  console.log('Gemini key present:', Boolean(process.env.GEMINI_API_KEY), '| Groq key present:', Boolean(process.env.GROQ_API_KEY));
+  console.log('OpenAI key present:', Boolean(process.env.OPENAI_API_KEY), '| Groq key present:', Boolean(process.env.GROQ_API_KEY));
   const t0 = Date.now();
   const r = await designVariants({
     gearName: 'Courier Hoodie',
