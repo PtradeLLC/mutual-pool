@@ -75,8 +75,8 @@ export function reportIncident(severity: IncidentSeverity, kind: string, message
   return incident;
 }
 
-// An AI provider refusing for billing or quota reasons (e.g. Gemini's 402
-// "prepayment credits are depleted") is reported at most once an hour per
+// An AI provider refusing for billing or quota reasons (e.g. OpenAI's 429
+// "insufficient_quota") is reported at most once an hour per
 // provider, so the admin health view shows it without flooding the webhook.
 const lastAiAlert = new Map<string, number>();
 const AI_ALERT_EVERY_MS = 60 * 60 * 1000;
@@ -91,16 +91,14 @@ export function aiBillingProblem(err: unknown): string | null {
   return null;
 }
 
-export function noteAiFailure(provider: 'Gemini' | 'Groq' | 'OpenAI', where: string, err: unknown): void {
+export function noteAiFailure(provider: 'Groq' | 'OpenAI', where: string, err: unknown): void {
   const problem = aiBillingProblem(err);
   if (!problem) return;
   const key = `${provider}:${problem}`;
   const now = Date.now();
   if (now - (lastAiAlert.get(key) || 0) < AI_ALERT_EVERY_MS) return;
   lastAiAlert.set(key, now);
-  const fix = provider === 'Gemini'
-    ? 'Add credits or billing in Google AI Studio (ai.studio > your project > Billing).'
-    : provider === 'OpenAI'
+  const fix = provider === 'OpenAI'
     ? 'Check the OpenAI account (platform.openai.com > Settings > Billing).'
     : 'Check the Groq account (console.groq.com > Billing).';
   const fallback = provider === 'Groq' ? 'built-in answers' : 'another AI provider or built-in answers';

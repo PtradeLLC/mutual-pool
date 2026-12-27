@@ -137,7 +137,7 @@ export const strictRateLimiter = rateLimit({
   keyGenerator: (req) => getClientIp(req),
 });
 
-// Paid AI model calls (Gemini / Groq): must run after the auth middleware.
+// Paid AI model calls (OpenAI / Groq): must run after the auth middleware.
 export const aiRateLimiter = rateLimit({
   ...limiterDefaults,
   windowMs: 60 * 60 * 1000,

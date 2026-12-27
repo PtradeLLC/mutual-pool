@@ -1,28 +1,22 @@
 // AI calls for hero campaigns: trend discovery, marketing analysis and copy,
 // and the hero image. One provider interface with two implementations:
 //
-//   gemini  The app's existing Gemini integration (@google/genai): Google
-//           Search grounding for trends, a structured call for copy, and an
-//           image model for the picture. Needs GEMINI_API_KEY on a paid plan
-//           (search grounding and image generation have no free quota).
+//   openai  Everything (OPENAI_API_KEY): web search for trends, copy and fact
+//           checks, and the picture (src/server/openaiImages.ts, 16:9 at 2048x1152).
 //   groq    Copy only (GROQ_API_KEY): writes the analysis and concepts when
-//           Gemini cannot. It has no web search, so it never discovers trends.
-//   openai  Images (OPENAI_API_KEY): the first choice for the picture
-//           (src/server/openaiImages.ts, 16:9 at 2048x1152).
+//           OpenAI cannot. It has no web search, so it never discovers trends.
 //   runway  Images only (RUNWAY_API_KEY): makes the picture when the others cannot.
 //   stub    Fixed, offline output for tests and local development. Selected
 //           with HERO_AI_PROVIDER=stub and never available in production.
 //
 // Copy and images each try their providers in order and move to the next when
-// one fails. Copy: Gemini, then Groq. Images: OpenAI, then Gemini, then Runway.
+// one fails. Copy: OpenAI, then Groq. Images: OpenAI, then Runway.
 // HERO_TEXT_PROVIDER / HERO_IMAGE_PROVIDER can name another to go first.
-// Trend discovery needs web search: OpenAI (web_search tool), then Gemini
-// (Google Search grounding).
+// Trend discovery needs web search, so only OpenAI does it.
 //
 // Every function either returns clean data or throws; callers record the
 // failure and the hero keeps showing what it showed before.
 
-import { GoogleGenAI, Type } from '@google/genai';
 import { generateOpenAIImages } from './openaiImages';
 import Groq from 'groq-sdk';
 import {
@@ -49,8 +43,6 @@ export interface HeroAiProvider {
   factCheck(copies: CampaignContent[]): Promise<FactCheck[]>;
 }
 
-const TEXT_MODEL = () => process.env.HERO_TEXT_MODEL || 'gemini-3.7-flash';
-const IMAGE_MODEL = () => process.env.HERO_IMAGE_MODEL || 'gemini-3.1-flash-image';
 const AI_TIMEOUT_MS = 120_000;
 
 const GROQ_MODEL = () => process.env.HERO_GROQ_MODEL || 'openai/gpt-oss-120b';
@@ -63,17 +55,17 @@ function providerOrder(preferred: string | undefined, available: Array<[string, 
   const first = (preferred || '').trim().toLowerCase();
   return names.includes(first) ? [first, ...names.filter(n => n !== first)] : names;
 }
-const copyProviders = () => providerOrder(process.env.HERO_TEXT_PROVIDER, [['gemini', Boolean(process.env.GEMINI_API_KEY)], ['groq', Boolean(process.env.GROQ_API_KEY)]]);
-const imageProviders = () => providerOrder(process.env.HERO_IMAGE_PROVIDER, [['openai', Boolean(process.env.OPENAI_API_KEY)], ['gemini', Boolean(process.env.GEMINI_API_KEY)], ['runway', Boolean(process.env.RUNWAY_API_KEY)]]);
+const copyProviders = () => providerOrder(process.env.HERO_TEXT_PROVIDER, [['openai', Boolean(process.env.OPENAI_API_KEY)], ['groq', Boolean(process.env.GROQ_API_KEY)]]);
+const imageProviders = () => providerOrder(process.env.HERO_IMAGE_PROVIDER, [['openai', Boolean(process.env.OPENAI_API_KEY)], ['runway', Boolean(process.env.RUNWAY_API_KEY)]]);
 const OPENAI_HERO_MODEL = () => process.env.HERO_OPENAI_IMAGE_MODEL || 'gpt-image-2.5-sunburst';
 const OPENAI_TEXT_MODEL = () => process.env.HERO_OPENAI_TEXT_MODEL || 'gpt-5.5';
-const discoveryProviders = () => providerOrder(process.env.HERO_DISCOVERY_PROVIDER, [['openai', Boolean(process.env.OPENAI_API_KEY)], ['gemini', Boolean(process.env.GEMINI_API_KEY)]]);
+const discoveryProviders = () => providerOrder(process.env.HERO_DISCOVERY_PROVIDER, [['openai', Boolean(process.env.OPENAI_API_KEY)]]);
 
 export interface HeroAiStatus {
   provider: string;
   // Copy and images can both be produced.
   configured: boolean;
-  // Trends can be searched for (needs Gemini).
+  // Trends can be searched for (needs OpenAI).
   discovery: boolean;
   textModel: string;
   imageModel: string;
@@ -83,8 +75,8 @@ export function heroAiStatus(isProduction: boolean): HeroAiStatus {
   if (!isProduction && process.env.HERO_AI_PROVIDER === 'stub') return { provider: 'stub', configured: true, discovery: true, textModel: 'stub', imageModel: 'stub' };
   const copy = copyProviders();
   const image = imageProviders();
-  const modelOf = (name: string) => (name === 'gemini' ? TEXT_MODEL() : name === 'groq' ? GROQ_MODEL() : name);
-  const imageModelOf = (name: string) => (name === 'openai' ? OPENAI_HERO_MODEL() : name === 'gemini' ? IMAGE_MODEL() : name === 'runway' ? `runway ${RUNWAY_MODEL}` : name);
+  const modelOf = (name: string) => (name === 'openai' ? OPENAI_TEXT_MODEL() : name === 'groq' ? GROQ_MODEL() : name);
+  const imageModelOf = (name: string) => (name === 'openai' ? OPENAI_HERO_MODEL() : name === 'runway' ? `runway ${RUNWAY_MODEL}` : name);
   const configured = copy.length > 0 && image.length > 0;
   return {
     provider: configured ? `copy: ${copy.join(' then ')}; images: ${image.join(' then ')}` : 'none',
@@ -124,21 +116,20 @@ export function getHeroAiProvider(isProduction: boolean): HeroAiProvider | null 
   const status = heroAiStatus(isProduction);
   if (status.provider === 'stub') return stubProvider;
   if (!status.configured && !status.discovery) return null;
-  const gemini = geminiProvider();
   return {
     name: status.provider,
     discoverTrends(settings, now) {
-      if (!status.discovery) throw new Error('Finding trends needs web search (OpenAI or Gemini). Set OPENAI_API_KEY or GEMINI_API_KEY, or add a trend yourself.');
-      return firstThatWorks('trends', discoveryProviders(), name => (name === 'openai' ? openaiDiscoverTrends(settings, now) : gemini.discoverTrends(settings, now)));
+      if (!status.discovery) throw new Error('Finding trends needs web search (OpenAI). Set OPENAI_API_KEY, or add a trend yourself.');
+      return firstThatWorks('trends', discoveryProviders(), () => openaiDiscoverTrends(settings, now));
     },
     generateConcepts(trend, settings) {
-      return firstThatWorks('copy', copyProviders(), name => (name === 'groq' ? groqConcepts(trend, settings) : gemini.generateConcepts(trend, settings)));
+      return firstThatWorks('copy', copyProviders(), name => (name === 'groq' ? groqConcepts(trend, settings) : openaiConcepts(trend, settings)));
     },
     generateImage(prompt) {
-      return firstThatWorks('images', imageProviders(), name => (name === 'openai' ? openaiHeroImage(prompt) : name === 'runway' ? runwayImage(prompt) : gemini.generateImage(prompt)));
+      return firstThatWorks('images', imageProviders(), name => (name === 'openai' ? openaiHeroImage(prompt) : runwayImage(prompt)));
     },
     factCheck(copies) {
-      return firstThatWorks('copy', copyProviders(), name => (name === 'groq' ? groqFactCheck(copies) : gemini.factCheck(copies)));
+      return firstThatWorks('copy', copyProviders(), name => (name === 'groq' ? groqFactCheck(copies) : openaiFactCheck(copies)));
     },
   };
 }
@@ -161,12 +152,18 @@ export function normalizeFactChecks(raw: any, count: number, model: string): Fac
   });
 }
 
+const FACT_CHECK_SHAPE = 'Reply with one JSON object and nothing else: {"results":[{"index":0,"supported":true,"unsupportedClaims":[]}]}';
+
+async function openaiFactCheck(copies: CampaignContent[]): Promise<FactCheck[]> {
+  return normalizeFactChecks(await openaiJson(`${factCheckPrompt(copies)}\n\n${FACT_CHECK_SHAPE}`), copies.length, OPENAI_TEXT_MODEL());
+}
+
 async function groqFactCheck(copies: CampaignContent[]): Promise<FactCheck[]> {
   if (!process.env.GROQ_API_KEY) throw new Error('GROQ_API_KEY is not set.');
   if (!groqClient) groqClient = new Groq({ apiKey: process.env.GROQ_API_KEY, timeout: AI_TIMEOUT_MS, maxRetries: 1 });
   const response = await groqClient.chat.completions.create({
     model: GROQ_MODEL(),
-    messages: [{ role: 'user', content: `${factCheckPrompt(copies)}\n\nReply with one JSON object and nothing else: {"results":[{"index":0,"supported":true,"unsupportedClaims":[]}]}` }],
+    messages: [{ role: 'user', content: `${factCheckPrompt(copies)}\n\n${FACT_CHECK_SHAPE}` }],
     response_format: { type: 'json_object' },
   });
   return normalizeFactChecks(parseJson(response.choices?.[0]?.message?.content || undefined), copies.length, GROQ_MODEL());
@@ -181,9 +178,9 @@ export function describeAiError(err: unknown): string {
   } catch {
     // not JSON
   }
-  if (/prepayment credits are depleted/i.test(message)) return 'Gemini refused the request: the prepaid credits for this API key are used up.';
+  if (/prepayment credits are depleted/i.test(message)) return 'The AI provider refused the request: the prepaid credits for this API key are used up.';
   if (/quota|RESOURCE_EXHAUSTED|rate.?limit/i.test(message)) {
-    return 'The AI provider refused the request: quota exceeded. Google Search grounding and image generation need a Gemini API key with billing enabled.';
+    return 'The AI provider refused the request: quota exceeded. Check the billing page of that provider\'s account.';
   }
   return message.replace(/\s+/g, ' ').slice(0, 300);
 }
@@ -261,19 +258,10 @@ export function normalizeConcepts(raw: any, trend: HeroTrend): { analysis: Trend
   return { analysis, concepts };
 }
 
-// --- Gemini ---
-
-let client: GoogleGenAI | null = null;
-function gemini(): GoogleGenAI {
-  if (!process.env.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY is not set.');
-  if (!client) client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { timeout: AI_TIMEOUT_MS } });
-  return client;
-}
-
 // What the AI may say about MutualPool: the shared fact sheet (src/lib/heroCampaigns.ts).
 const BRAND_BRIEF = `MutualPool is a community savings app.\n\n${PRODUCT_FACTS}`;
 
-// --- Trend discovery prompts (shared by Gemini and OpenAI) ---
+// --- Trend discovery prompts ---
 
 function trendSearchPrompt(settings: HeroSettings, now: Date, searchTool: string): string {
   const today = now.toISOString().slice(0, 10);
@@ -289,73 +277,6 @@ function trendStructurePrompt(now: Date, sources: TrendSource[], findings: strin
 const TREND_JSON_SHAPE = `Reply with one JSON object and nothing else, in this shape:
 {"trends":[{"title":"","description":"","category":"","sourceIndexes":[1],"publishedAt":"","eventDate":"","region":"","popularity":"","relevanceScore":0,"relevanceReason":"","suggestedExpiresAt":"","sensitivity":"LOW","speculative":false,"brandsMentioned":[]}]}`;
 
-function trendJsonSchema() {
-  return {
-    type: Type.OBJECT,
-    properties: {
-      trends: {
-        type: Type.ARRAY,
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            title: { type: Type.STRING },
-            description: { type: Type.STRING },
-            category: { type: Type.STRING, enum: [...HERO_CATEGORIES] },
-            sourceIndexes: { type: Type.ARRAY, items: { type: Type.INTEGER } },
-            publishedAt: { type: Type.STRING },
-            eventDate: { type: Type.STRING },
-            region: { type: Type.STRING },
-            popularity: { type: Type.STRING },
-            relevanceScore: { type: Type.INTEGER },
-            relevanceReason: { type: Type.STRING },
-            suggestedExpiresAt: { type: Type.STRING },
-            sensitivity: { type: Type.STRING, enum: ['LOW', 'MEDIUM', 'HIGH'] },
-            speculative: { type: Type.BOOLEAN },
-            brandsMentioned: { type: Type.ARRAY, items: { type: Type.STRING } },
-          },
-          required: ['title', 'description', 'category', 'sourceIndexes', 'relevanceScore', 'relevanceReason', 'sensitivity', 'speculative', 'brandsMentioned'],
-        },
-      },
-    },
-    required: ['trends'],
-  };
-}
-
-function conceptJsonSchema() {
-  const text = { type: Type.STRING };
-  return {
-    type: Type.OBJECT,
-    properties: {
-      analysis: {
-        type: Type.OBJECT,
-        properties: {
-          whatIsHappening: text, whyRelevantNow: text, whoIsInterested: text, audienceSegment: text, connectionToMutualPool: text,
-          service: { type: Type.STRING, enum: [...HERO_SERVICES] },
-          message: text,
-        },
-        required: ['whatIsHappening', 'whyRelevantNow', 'whoIsInterested', 'audienceSegment', 'connectionToMutualPool', 'service', 'message'],
-      },
-      concepts: {
-        type: Type.ARRAY,
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            title: text, headline: text, description: text, ctaLabel: text,
-            ctaDestination: { type: Type.STRING, enum: [...HERO_CTA_DESTINATIONS] },
-            targetAudience: text, marketingAngle: text,
-            service: { type: Type.STRING, enum: [...HERO_SERVICES] },
-            category: { type: Type.STRING, enum: [...HERO_CATEGORIES] },
-            suggestedDurationDays: { type: Type.INTEGER },
-            imagePrompt: text,
-          },
-          required: ['title', 'headline', 'description', 'ctaLabel', 'ctaDestination', 'targetAudience', 'marketingAngle', 'service', 'category', 'suggestedDurationDays', 'imagePrompt'],
-        },
-      },
-    },
-    required: ['analysis', 'concepts'],
-  };
-}
-
 function conceptPrompt(trend: HeroTrend, settings: HeroSettings): string {
   return `${BRAND_BRIEF}\n\nYou are MutualPool's marketing strategist. Write hero-banner campaign concepts that tie a current trend to MutualPool.\n\nTREND\nTitle: ${trend.title}\nWhat: ${trend.description}\nCategory: ${HERO_CATEGORY_LABELS[trend.category]}\nRegion: ${trend.region}\nEvent date: ${trend.eventDate || 'n/a'}\nBrands named: ${trend.brandsMentioned.join(', ') || 'none'}\n\nFirst, the analysis: what is happening, why it matters now, who cares, which audience segment, how it connects naturally to MutualPool, which one service fits best, and the message that would land.\n\nThen write 4 different concepts (different angle or audience each). For each:\n- headline: ${HEADLINE_MIN_WORDS} to ${HEADLINE_MAX_WORDS} words, plain mainstream language, positive, with an emotional or practical benefit.\n- description: one or two sentences, at most ${LIMITS.descriptionChars} characters, that say what MutualPool lets people do (save the same amount each week with people they trust and take turns receiving the whole pot, so each person reaches their own goal) and invite them in.\n- ctaLabel: at most ${LIMITS.ctaChars} characters. ctaDestination: ${HERO_CTA_DESTINATIONS.map(d => `${d} (${HERO_CTA_LABELS[d]})`).join('; ')}.\n- service: one of ${HERO_SERVICES.map(s => `${s} (${HERO_SERVICE_LABELS[s]})`).join('; ')}.\n- suggestedDurationDays: how long this stays timely.\n- imagePrompt: a scene for an original photograph or illustration that carries the theme through setting, light and mood. Ordinary people, plain clothing. Never name or depict brands, logos, characters, celebrities, team kits, game or film artwork, or any text.\n\nHard rules for the copy:\n- Describe ONLY what the fact sheet above says MutualPool offers. Never invent features, rewards, perks, extras, events or ways of using a pod. If the only link to the trend would need something MutualPool does not offer, use a different angle.\n- Describe pods correctly: each member puts in the same amount every week and receives the whole pot once, on their own turn. A pod is not a shared fund for one group purchase, party or trip.\n- Perks are only everyday discounts for workers on the road; never tie perks to games, creators, saving or playing.\n- The trend is the hook; MutualPool's service is the point. Never just attach the brand name to an unrelated headline.\n- Never say or imply MutualPool is official, a sponsor, a partner of, or endorsed by anyone named in the trend. Prefer describing the moment ("the big game", "launch day") over naming a brand.\n- No promises: no "guaranteed", "risk-free", "win", "earn", "returns", "profit", "invest", "loan", "interest", no percentages, no dollar amounts, nothing that promises a payout or financial success.\n- Do not use: ${settings.blockedTerms.join(', ') || '(no extra blocked terms)'}.`;
 }
@@ -366,100 +287,7 @@ function parseJson(text: string | undefined): any {
   return JSON.parse(trimmed);
 }
 
-// Search results come back as redirect links; keep the page's real address
-// when it can be resolved quickly.
-async function resolveSourceUrl(url: string): Promise<string> {
-  if (!/grounding-api-redirect|vertexaisearch/.test(url)) return url;
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5_000);
-    const res = await fetch(url, { method: 'HEAD', redirect: 'follow', signal: controller.signal });
-    clearTimeout(timer);
-    return res.url && /^https?:\/\//.test(res.url) ? res.url : url;
-  } catch {
-    return url;
-  }
-}
-
-function geminiProvider(): HeroAiProvider {
-  return {
-    name: 'gemini',
-
-    async discoverTrends(settings, now) {
-      // Step 1: search. The sources come from the search service, not the model.
-      const search = await gemini().models.generateContent({
-        model: TEXT_MODEL(),
-        contents: trendSearchPrompt(settings, now, 'Google Search'),
-        config: { tools: [{ googleSearch: {} }] },
-      });
-      const candidate: any = search.candidates?.[0];
-      const chunks: any[] = candidate?.groundingMetadata?.groundingChunks || [];
-      const rawSources: TrendSource[] = chunks
-        .map(c => ({ title: clean(c?.web?.title, 120), url: typeof c?.web?.uri === 'string' ? c.web.uri : '' }))
-        .filter(s => /^https?:\/\//.test(s.url));
-      const findings = search.text || '';
-      if (!findings.trim() || !rawSources.length) throw new Error('Trend search returned no sourced results.');
-      const sources = await Promise.all(rawSources.slice(0, 40).map(async s => ({ ...s, url: await resolveSourceUrl(s.url) })));
-
-      // Step 2: structure and score, citing only the numbered sources above.
-      const structured = await gemini().models.generateContent({
-        model: TEXT_MODEL(),
-        contents: trendStructurePrompt(now, sources, findings),
-        config: { responseMimeType: 'application/json', responseSchema: trendJsonSchema() },
-      });
-      return normalizeTrends(parseJson(structured.text), sources, settings, now);
-    },
-
-    async generateConcepts(trend, settings) {
-      const response = await gemini().models.generateContent({
-        model: TEXT_MODEL(),
-        contents: conceptPrompt(trend, settings),
-        config: { responseMimeType: 'application/json', responseSchema: conceptJsonSchema() },
-      });
-      return normalizeConcepts(parseJson(response.text), trend);
-    },
-
-    async factCheck(copies) {
-      const response = await gemini().models.generateContent({
-        model: TEXT_MODEL(),
-        contents: factCheckPrompt(copies),
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              results: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: { index: { type: Type.INTEGER }, supported: { type: Type.BOOLEAN }, unsupportedClaims: { type: Type.ARRAY, items: { type: Type.STRING } } },
-                  required: ['index', 'supported', 'unsupportedClaims'],
-                },
-              },
-            },
-            required: ['results'],
-          },
-        },
-      });
-      return normalizeFactChecks(parseJson(response.text), copies.length, TEXT_MODEL());
-    },
-
-    async generateImage(prompt) {
-      const model = IMAGE_MODEL();
-      const response = await gemini().models.generateContent({
-        model,
-        contents: prompt,
-        config: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9' } },
-      });
-      const parts: any[] = response.candidates?.[0]?.content?.parts || [];
-      const image = parts.find(p => p?.inlineData?.data);
-      if (!image) throw new Error(`The image model returned no image${response.candidates?.[0]?.finishReason ? ` (${response.candidates[0].finishReason})` : ''}.`);
-      return { data: Buffer.from(image.inlineData.data, 'base64'), mimeType: image.inlineData.mimeType || 'image/png', model };
-    },
-  };
-}
-
-// --- OpenAI (trend discovery) ---
+// --- OpenAI (trend discovery and copy) ---
 
 async function openaiFetch(path: string, body: unknown, timeoutMs = AI_TIMEOUT_MS): Promise<any> {
   const ctrl = new AbortController();
@@ -488,7 +316,12 @@ const SEARCH_TIMEOUT_MS = 300_000;
 // OpenAI marks links it found by search with utm_source=openai; drop it.
 const cleanSourceUrl = (url: string) => url.replace(/([?&])utm_source=openai(&|$)/, (_m, a, b) => (b ? a : '')).replace(/[?&]$/, '');
 
-/** Same two steps as Gemini: search the web (sources come from the search tool), then structure. */
+async function openaiJson(prompt: string): Promise<any> {
+  const r = await openaiFetch('chat/completions', { model: OPENAI_TEXT_MODEL(), response_format: { type: 'json_object' }, messages: [{ role: 'user', content: prompt }] });
+  return parseJson(r?.choices?.[0]?.message?.content || undefined);
+}
+
+/** Two steps: search the web (sources come from the search tool), then structure them, citing only those sources. */
 async function openaiDiscoverTrends(settings: HeroSettings, now: Date): Promise<DiscoveredTrend[]> {
   const search = await openaiFetch('responses', {
     model: OPENAI_TEXT_MODEL(),
@@ -516,12 +349,7 @@ async function openaiDiscoverTrends(settings: HeroSettings, now: Date): Promise<
   if (!findings.trim() || !rawSources.length) throw new Error('Trend search returned no sourced results.');
   const sources = rawSources.slice(0, 40);
 
-  const structured = await openaiFetch('chat/completions', {
-    model: OPENAI_TEXT_MODEL(),
-    response_format: { type: 'json_object' },
-    messages: [{ role: 'user', content: `${trendStructurePrompt(now, sources, findings)}\n\n${TREND_JSON_SHAPE}` }],
-  });
-  return normalizeTrends(parseJson(structured?.choices?.[0]?.message?.content || undefined), sources, settings, now);
+  return normalizeTrends(await openaiJson(`${trendStructurePrompt(now, sources, findings)}\n\n${TREND_JSON_SHAPE}`), sources, settings, now);
 }
 
 // --- Groq (copy only) ---
@@ -531,6 +359,10 @@ let groqClient: Groq | null = null;
 const CONCEPT_JSON_SHAPE = `Reply with one JSON object and nothing else, in exactly this shape:
 {"analysis":{"whatIsHappening":"","whyRelevantNow":"","whoIsInterested":"","audienceSegment":"","connectionToMutualPool":"","service":"","message":""},"concepts":[{"title":"","headline":"","description":"","ctaLabel":"","ctaDestination":"","targetAudience":"","marketingAngle":"","service":"","category":"","suggestedDurationDays":7,"imagePrompt":""}]}
 "service" must be one of: ${HERO_SERVICES.join(', ')}. "ctaDestination" must be one of: ${HERO_CTA_DESTINATIONS.join(', ')}. "category" must be one of: ${HERO_CATEGORIES.join(', ')}.`;
+
+async function openaiConcepts(trend: HeroTrend, settings: HeroSettings): Promise<{ analysis: TrendAnalysis; concepts: CampaignConcept[] }> {
+  return normalizeConcepts(await openaiJson(`${conceptPrompt(trend, settings)}\n\n${CONCEPT_JSON_SHAPE}`), trend);
+}
 
 async function groqConcepts(trend: HeroTrend, settings: HeroSettings): Promise<{ analysis: TrendAnalysis; concepts: CampaignConcept[] }> {
   if (!process.env.GROQ_API_KEY) throw new Error('GROQ_API_KEY is not set.');

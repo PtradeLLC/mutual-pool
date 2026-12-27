@@ -7,7 +7,7 @@ import {
 import { 
   getAnalyser, 
   base64PcmToAudioBuffer, 
-  playGeminiAudioBuffer, 
+  playVoiceBuffer, 
   speakWithBrowserSpeech, 
   stopCurrentAudio 
 } from '../utils/audioPlayer';
@@ -57,12 +57,11 @@ interface Message {
   } | null;
 }
 
+// OpenAI voices; ids must match LAINIE_VOICES in src/server/openaiVoice.ts.
 const VOICE_OPTIONS = [
-  { id: 'Zephyr', name: 'Zephyr', description: 'Warm & friendly' },
-  { id: 'Kore', name: 'Kore', description: 'Calm & reassuring' },
-  { id: 'Puck', name: 'Puck', description: 'Upbeat & energetic' },
-  { id: 'Fenrir', name: 'Fenrir', description: 'Deep & confident' },
-  { id: 'Charon', name: 'Charon', description: 'Clear & professional' },
+  { id: 'marin', name: 'Marin', description: 'Warm & friendly' },
+  { id: 'coral', name: 'Coral', description: 'Upbeat & bright' },
+  { id: 'sage', name: 'Sage', description: 'Calm & reassuring' },
 ];
 
 // Helper to remove markdown syntax marks (###, **, *, __, _) and format as cleanplaintext
@@ -105,7 +104,7 @@ export const VoiceAgent: React.FC<VoiceAgentProps> = ({
   const [isThinking, setIsThinking] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [inputText, setInputText] = useState('');
-  const [selectedVoice, setSelectedVoice] = useState('Zephyr');
+  const [selectedVoice, setSelectedVoice] = useState('marin');
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
 
@@ -306,6 +305,7 @@ export const VoiceAgent: React.FC<VoiceAgentProps> = ({
         body: JSON.stringify({
           text: spokenText,
           voiceName: selectedVoice,
+          language,
         }),
       });
 
@@ -313,21 +313,21 @@ export const VoiceAgent: React.FC<VoiceAgentProps> = ({
 
       if (data && data.audioBase64) {
         const audioBuffer = base64PcmToAudioBuffer(data.audioBase64, data.sampleRate || 24000);
-        playGeminiAudioBuffer(audioBuffer, () => {
+        playVoiceBuffer(audioBuffer, () => {
           setIsSpeaking(false);
         });
       } else {
         // Fallback to Web Speech Synthesis
-        speakWithBrowserSpeech(spokenText, selectedVoice, () => {
+        speakWithBrowserSpeech(spokenText, language, () => {
           setIsSpeaking(false);
         });
       }
     } catch {
-      speakWithBrowserSpeech(spokenText, selectedVoice, () => {
+      speakWithBrowserSpeech(spokenText, language, () => {
         setIsSpeaking(false);
       });
     }
-  }, [autoSpeak, selectedVoice]);
+  }, [autoSpeak, selectedVoice, language]);
 
   // Send query to Voice Guide backend
   const handleSendQuery = async (queryText: string) => {
@@ -815,7 +815,7 @@ export const VoiceAgent: React.FC<VoiceAgentProps> = ({
                         }`}
                       >
                         <div className="text-xs font-semibold">{v.name}</div>
-                        <div className={`text-[10px] truncate ${selectedVoice === v.id ? 'text-sky-100' : 'text-slate-500'}`}>
+                        <div className={`text-[10px] truncate ${selectedVoice === v.id ? 'text-slate-700' : 'text-slate-500'}`}>
                           {v.description}
                         </div>
                       </button>

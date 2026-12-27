@@ -41,6 +41,14 @@ const CONNECTOR_TAIL = new RegExp(CONNECTOR + String.raw`[^&,\/\n—–]*(?:fdic
 // heading that is nothing but the claim is dropped entirely by the caller.
 const CONNECTOR_HEAD = new RegExp(String.raw`^([^\w\n]*)[^&,\/\n—–:]*?(?:fdic|pass-?through)[^&,\/\n—–:]*?` + CONNECTOR, 'i');
 
+// A plain denial ("your money is not FDIC insured", "no está asegurado por la
+// FDIC", "n'est pas assuré par la FDIC") is the honest answer, so it stays. The
+// negation must sit right before the claim, and "not only/just" doesn't count.
+const DENIAL = /(?:\b(?:not|never|nothing|none|no|pas|nada|ning[uú]n[ao]?|rien|aucun[e]?)|n['’]t)\s+(?!only\b|just\b|solo\b|sólo\b|seulement\b)(?:(?!only\b|just\b|solo\b|sólo\b|seulement\b)[\p{L}'’-]+\s+){0,5}?(?:FDIC)(?:[\s-]+(?:insured|insurance|protected|coverage))?/giu;
+function claimsInsurance(text: string): boolean {
+  return CLAIM.test(text.replace(DENIAL, ''));
+}
+
 // Remove insurance claims from free text without touching the rest.
 //   • bullet lines that contain the claim are dropped
 //   • in prose, only the sentences containing the claim are dropped
@@ -50,12 +58,12 @@ export function stripTreasuryClaims(text: string): string {
   const out: string[] = [];
   for (const rawLine of text.split('\n')) {
     const line = rawLine;
-    if (!CLAIM.test(line)) { out.push(line); continue; }
+    if (!claimsInsurance(line)) { out.push(line); continue; }
     if (BULLET.test(line)) continue;
 
     const hasSentences = /[.!?]\s|[.!?]$/.test(line.trim());
     if (hasSentences) {
-      const kept = line.split(/(?<=[.!?])\s+/).filter(s => !CLAIM.test(s)).join(' ').trim();
+      const kept = line.split(/(?<=[.!?])\s+/).filter(s => !claimsInsurance(s)).join(' ').trim();
       if (kept) out.push(kept);
       continue;
     }

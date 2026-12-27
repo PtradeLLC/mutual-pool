@@ -223,7 +223,7 @@ test('image prompts always carry the originality rules and never a brand name', 
 });
 
 test('provider failures are described plainly', () => {
-  assert.match(describeAiError(new Error('{"error":{"code":429,"message":"You exceeded your current quota","status":"RESOURCE_EXHAUSTED"}}')), /billing enabled/);
+  assert.match(describeAiError(new Error('{"error":{"code":429,"message":"You exceeded your current quota","status":"RESOURCE_EXHAUSTED"}}')), /billing page/);
   assert.equal(describeAiError(new Error('boom')), 'boom');
 });
 
@@ -317,31 +317,22 @@ test('copy and image providers are tried in order, the preferred one first', () 
   const saved = { ...process.env };
   try {
     delete process.env.HERO_AI_PROVIDER; delete process.env.HERO_TEXT_PROVIDER; delete process.env.HERO_IMAGE_PROVIDER;
-    process.env.GEMINI_API_KEY = 'g'; process.env.GROQ_API_KEY = 'q'; process.env.RUNWAY_API_KEY = 'r'; process.env.OPENAI_API_KEY = 'o';
-    // OpenAI makes the picture first when it's set up.
+    process.env.GROQ_API_KEY = 'q'; process.env.RUNWAY_API_KEY = 'r'; process.env.OPENAI_API_KEY = 'o';
     let s = heroAiStatus(true);
-    assert.equal(s.provider, 'copy: gemini then groq; images: openai then gemini then runway');
+    assert.equal(s.provider, 'copy: openai then groq; images: openai then runway');
     assert.match(s.imageModel, /^gpt-image-2\.5-sunburst then /);
-    process.env.OPENAI_API_KEY = '';
-    s = heroAiStatus(true);
-    assert.equal(s.provider, 'copy: gemini then groq; images: gemini then runway');
     assert.equal(s.configured, true);
-    assert.equal(s.discovery, true);
+    assert.equal(s.discovery, true, 'OpenAI web search finds trends');
     process.env.HERO_IMAGE_PROVIDER = 'runway'; process.env.HERO_TEXT_PROVIDER = 'Groq';
     s = heroAiStatus(true);
-    assert.equal(s.provider, 'copy: groq then gemini; images: runway then gemini');
+    assert.equal(s.provider, 'copy: groq then openai; images: runway then openai');
     assert.match(s.imageModel, /^runway gen4_image then /);
-    // Without Gemini: copy and images still work, trend search does not.
-    process.env.GEMINI_API_KEY = '';
+    // Without OpenAI: copy and images still work, trend search does not.
+    process.env.OPENAI_API_KEY = '';
     s = heroAiStatus(true);
     assert.equal(s.provider, 'copy: groq; images: runway');
     assert.equal(s.configured, true);
     assert.equal(s.discovery, false);
-    // OpenAI alone can search for trends (web search) and make images.
-    process.env.OPENAI_API_KEY = 'o';
-    s = heroAiStatus(true);
-    assert.equal(s.discovery, true, 'OpenAI web search finds trends without Gemini');
-    assert.equal(s.provider, 'copy: groq; images: runway then openai', 'Runway is still the preferred image provider here');
     process.env.OPENAI_API_KEY = '';
     process.env.RUNWAY_API_KEY = '';
     assert.equal(heroAiStatus(true).configured, false, 'no image provider left');
