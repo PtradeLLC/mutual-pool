@@ -23,6 +23,8 @@ export interface OutboundEmail {
   error?: string;
   createdAt: string;
   sentAt?: string;
+  /** Where a reply goes, when not to the sending address. */
+  replyTo?: string;
 }
 
 let queue: OutboundEmail[] = [];
@@ -92,7 +94,7 @@ async function deliver(mail: OutboundEmail): Promise<{ id?: string }> {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from, to: [mail.to], subject: mail.subject, text: mail.text, html: mail.html, ...(mail.headers ? { headers: mail.headers } : {}) }),
+      body: JSON.stringify({ from, to: [mail.to], subject: mail.subject, text: mail.text, html: mail.html, ...(mail.headers ? { headers: mail.headers } : {}), ...(mail.replyTo ? { reply_to: mail.replyTo } : {}) }),
       signal: controller.signal,
     });
     const body: any = await res.json().catch(() => ({}));
@@ -106,7 +108,7 @@ async function deliver(mail: OutboundEmail): Promise<{ id?: string }> {
 // Fire-and-forget: never throws, never blocks the caller's response.
 // footer: replaces the default footer line (shown in both the text and HTML).
 // cta: a button under the message (a "Label: URL" line in the plain text).
-export function sendEmail(input: { to: string | undefined | null; subject: string; text: string; kind: string; footer?: string; cta?: EmailCta; headers?: Record<string, string>; onChange?: () => void }): OutboundEmail | null {
+export function sendEmail(input: { to: string | undefined | null; subject: string; text: string; kind: string; footer?: string; cta?: EmailCta; headers?: Record<string, string>; replyTo?: string; onChange?: () => void }): OutboundEmail | null {
   if (!isEmail(input.to)) return null;
   const ctaText = input.cta ? `\n\n${input.cta.note ? `${input.cta.note}\n` : ''}${input.cta.label}: ${input.cta.url}` : '';
   const mail: OutboundEmail = {
@@ -117,6 +119,7 @@ export function sendEmail(input: { to: string | undefined | null; subject: strin
     html: wrapHtml(input.subject, input.text, input.footer, input.cta),
     kind: input.kind,
     ...(input.headers ? { headers: input.headers } : {}),
+    ...(isEmail(input.replyTo) ? { replyTo: input.replyTo } : {}),
     status: 'QUEUED',
     createdAt: new Date().toISOString(),
   };

@@ -10457,6 +10457,30 @@ app.post('/api/campaigns/advertiser-inquiry', async (req: Request, res: Response
 let partnerInquiries: any[] = [];
 const PARTNER_TYPES = new Set(['fleet', 'warehouse', 'hospitality', 'union', 'platform', 'other']);
 const PARTNER_INTERESTS = new Set(['pods', 'perks', 'payroll', 'apparel', 'cobrand']);
+const PARTNER_STATUSES = new Set(['NEW', 'CONTACTED', 'WON', 'DECLINED']);
+
+// Every admin gets the whole request by email; replying writes to the partner.
+function emailAdminsAboutPartner(q: any): void {
+  const line = (label: string, value: unknown) => (value ? `\n${label}: ${value}` : '');
+  const text = `${q.orgName} asked for a MutualPool pilot from the Partners page. The page promises a reply within two business days.
+
+Organization: ${q.orgName}${line('Partner type', q.orgType)}${line('Contact', q.contactName)}${line('Email', q.contactEmail)}${line('Phone', q.contactPhone)}${line('Workforce size', q.workforceSize)}${line('City or metro', q.metro)}${line('Pay schedule', q.payCadence)}${line('Interested in', q.interests.join(', '))}${line('Page language', q.language)}${q.notes ? `\n\nNotes:\n${q.notes}` : ''}
+
+Reply to this email to write to them. Then update the request in Admin Ops, under Partner pilot requests: ${appUrl()}`;
+  const recipients = new Set(adminUsers().map(a => (a.email || '').trim().toLowerCase()).filter(Boolean));
+  if (!recipients.size) recipients.add(process.env.SUPPORT_EMAIL || 'support@themutualpool.com');
+  for (const to of recipients) {
+    sendEmail({
+      to,
+      kind: 'admin_partner_inquiry',
+      subject: `New partner pilot request: ${q.orgName.replace(/\s+/g, ' ')}`,
+      text,
+      replyTo: q.contactEmail,
+      footer: 'You are getting this because you are a MutualPool administrator.',
+      onChange: requestFlush,
+    });
+  }
+}
 
 app.post('/api/partners/inquiry', publicFormRateLimiter, (req: Request, res: Response) => {
   try {
@@ -10495,6 +10519,7 @@ app.post('/api/partners/inquiry', publicFormRateLimiter, (req: Request, res: Res
       message: `${inquiry.orgName} (${inquiry.orgType}) asked for a pilot. Contact ${inquiry.contactName}, ${inquiry.contactEmail}${inquiry.metro ? `, ${inquiry.metro}` : ''}.`,
       metadata: { partnerInquiryId: inquiry.id },
     });
+    emailAdminsAboutPartner(inquiry);
     console.log(`[Partner Inquiry] ${inquiry.id} ${inquiry.orgName} (${inquiry.orgType})`);
     sendEmail({
       to: contactEmail,
@@ -10515,6 +10540,24 @@ app.get('/api/admin/partner-inquiries', (req: Request, res: Response) => {
     return res.status(403).json({ error: 'Access denied. Administrator role required.' });
   }
   res.json({ inquiries: partnerInquiries });
+});
+
+app.post('/api/admin/partner-inquiries/:id/status', (req: Request, res: Response) => {
+  const user = getCurrentUser(req);
+  if (!user || !checkIsAdmin(req)) {
+    return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  }
+  const inquiry = partnerInquiries.find(q => q.id === req.params.id);
+  if (!inquiry) return res.status(404).json({ error: 'Request not found' });
+  const status = String(req.body?.status || '');
+  if (!PARTNER_STATUSES.has(status)) return res.status(400).json({ error: 'Invalid status' });
+  if (inquiry.status !== status) {
+    inquiry.status = status;
+    inquiry.statusUpdatedAt = new Date().toISOString();
+    inquiry.statusUpdatedBy = user.displayName || 'Admin';
+    requestFlush();
+  }
+  res.json({ success: true, inquiry });
 });
 
 // ===========================================================================
@@ -11097,7 +11140,7 @@ app.get('/api/admin/emails', (req: Request, res: Response) => {
     .slice(0, 300)
     .map(m => ({ id: m.id, to: m.to, subject: m.subject, kind: m.kind, status: m.status, error: m.error || null, createdAt: m.createdAt, sentAt: m.sentAt || null,
       // Tests only (DEMO_MODE): the text and headers, e.g. to follow an unsubscribe link.
-      ...(DEMO_MODE && req.query.full === '1' ? { text: m.text, headers: m.headers || null } : {}) }));
+      ...(DEMO_MODE && req.query.full === '1' ? { text: m.text, headers: m.headers || null, replyTo: m.replyTo || null } : {}) }));
   res.json({ status: getMailerStatus(), emails: list });
 });
 

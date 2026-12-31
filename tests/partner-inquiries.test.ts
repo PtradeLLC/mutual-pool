@@ -36,6 +36,32 @@ test('a partner can request a pilot without an account and admins can read it', 
   assert.equal(mine.status, 'NEW');
 });
 
+test('admins are emailed each pilot request and can track its status', async () => {
+  // The admin exists once they have made a request.
+  await api('/api/admin/partner-inquiries', { headers: admin });
+  const org = `Harbor Hotels ${Date.now().toString(36)}`;
+  const sent = await api('/api/partners/inquiry', { method: 'POST', headers: json, body: JSON.stringify({
+    orgName: org, orgType: 'hospitality', contactName: 'Sam Lead', contactEmail: 'sam@harbor.test', metro: 'Miami', interests: ['pods'], notes: 'Three hotels.',
+  }) });
+  const id = sent.body.inquiry.id;
+
+  const mails = (await api(`/api/admin/emails?kind=admin_partner_inquiry&to=${encodeURIComponent('padmin@example.test')}&full=1`, { headers: admin })).body.emails.filter((m: any) => m.subject.includes(org));
+  assert.equal(mails.length, 1, 'one email per admin');
+  assert.equal(mails[0].replyTo, 'sam@harbor.test', 'a reply goes to the partner');
+  for (const part of ['Sam Lead', 'Miami', 'Three hotels.']) assert.ok(mails[0].text.includes(part), part);
+
+  const path = `/api/admin/partner-inquiries/${id}/status`;
+  const post = (headers: Record<string, string>, status: string, at = path) => api(at, { method: 'POST', headers, body: JSON.stringify({ status }) });
+  assert.equal((await post(member, 'WON')).status, 403);
+  assert.equal((await post(admin, 'MAYBE')).status, 400);
+  assert.equal((await post(admin, 'WON', '/api/admin/partner-inquiries/pin_missing/status')).status, 404);
+  assert.equal((await post(admin, 'CONTACTED')).status, 200);
+
+  const mine = (await api('/api/admin/partner-inquiries', { headers: admin })).body.inquiries.find((q: any) => q.id === id);
+  assert.equal(mine.status, 'CONTACTED');
+  assert.ok(mine.statusUpdatedAt && mine.statusUpdatedBy);
+});
+
 test('a creator can apply for early access without an account and admins can read it', async () => {
   const handle = `@creator_${Date.now().toString(36)}`;
   const ok = await api('/api/creators/interest', { method: 'POST', headers: json, body: JSON.stringify({
