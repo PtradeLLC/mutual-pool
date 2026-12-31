@@ -122,4 +122,5 @@ test('Lainie and the Partners page match the approved partner terms in every lan
   assert.match(partnerPoolsBrief(true), /NO 3% host reward/);
   assert.match(partnerPoolsBrief(false), /NOT open yet/);
   assert.match(POD_SIZE_BRIEF(true), /up to 50/);
+  assert.match(partnerPoolsBrief(true), /limit of 50 is per POD, never per pool/);
 });

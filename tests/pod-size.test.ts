@@ -1,7 +1,8 @@
 // Pod size cap: which sizes are allowed, and how pods created before the cap are treated.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { POD_SIZE_SUGGESTIONS, MIN_POD_SIZE, MAX_POD_SIZE, DEFAULT_POD_SIZE, isValidPodSize, capFormingPodSize } from '../src/types';
+import { POD_SIZE_SUGGESTIONS, MIN_POD_SIZE, MAX_POD_SIZE, DEFAULT_POD_SIZE, isValidPodSize, capFormingPodSize, mergePodObjects } from '../src/types';
+import { directPayTotals, weeklyPayoutUsd } from '../src/lib/podAmounts';
 
 test('pods can have any whole number of members from 2 to 20, 10 by default', () => {
   assert.equal(MIN_POD_SIZE, 2);
@@ -31,4 +32,24 @@ test('active pods, pods within the cap, and forming pods already past 20 members
   assert.equal(capFormingPodSize(small), small);
   const crowded = pod({ members: Array.from({ length: 21 }, () => ({})) });
   assert.equal(capFormingPodSize(crowded), crowded, 'it can still lock early with the members it has');
+});
+
+test('the pod page shows what was really paid, never a week assumed to be collected', () => {
+  const p = (over: object) => ({ id: 'p', name: 'P', status: 'ACTIVE', depositTier: 50, memberCount: 10, members: [], currentWeeklyCollected: 0, ...over }) as any;
+  assert.equal(mergePodObjects(p({}), p({})).currentWeeklyCollected, 0);
+  assert.equal(mergePodObjects(p({ currentWeeklyCollected: 500 }), p({ currentWeeklyCollected: 50 })).currentWeeklyCollected, 50, 'a new week starts over');
+
+  const totals = directPayTotals({
+    week: { expectedCount: 9, confirmedCount: 3, coveredCount: 1, expectedUsd: 450, confirmedUsd: 150, coveredUsd: 50 },
+    history: [{ confirmed: 8, covered: 1 }, { confirmed: 3, covered: 1 }],
+  }, 50);
+  assert.deepEqual(totals.week, { receivedUsd: 200, expectedUsd: 450, receivedCount: 4, expectedCount: 9 });
+  assert.equal(totals.allWeeksUsd, 650);
+  assert.deepEqual(directPayTotals({ week: null, history: [] }, 50), { week: null, allWeeksUsd: 0 });
+});
+
+test('a Direct Pay payout comes from the other members', () => {
+  assert.equal(weeklyPayoutUsd({ paymentRail: 'DIRECT', depositTier: 50 }, 20), 950);
+  assert.equal(weeklyPayoutUsd({ paymentRail: 'DIRECT', depositTier: 50 }, 1), 0);
+  assert.equal(weeklyPayoutUsd({ depositTier: 50 }, 20), 1000);
 });

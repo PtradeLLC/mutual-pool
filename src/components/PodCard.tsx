@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Pod, User, PodDetailTab } from '../types';
 import { useTranslation } from '../i18n';
+import { weeklyPayoutUsd } from '../lib/podAmounts';
 import { useChat } from '../context/ChatContext';
 import { Users, DollarSign, Calendar, ShieldCheck, ArrowRight, CheckCircle2, Lock, Sparkles, Clock, Zap, LogOut, MessageSquare, Bot, AlertTriangle } from 'lucide-react';
 
@@ -77,8 +78,10 @@ export const PodCard: React.FC<PodCardProps> = ({
     COMPLETED: 'bg-blue-50 text-[#005FB8] border-blue-200',
   };
 
-  const currentActivePool = displayCount * pod.depositTier;
-  const fullCapacityTarget = pod.sizeTier * pod.depositTier;
+  // Direct Pay: members pay each other, so there is no balance to fund and no auto-debit.
+  const isDirectPay = pod.paymentRail === 'DIRECT';
+  const currentActivePool = weeklyPayoutUsd(pod, displayCount);
+  const fullCapacityTarget = weeklyPayoutUsd(pod, pod.sizeTier);
 
   // Determine user rotation index (0-indexed)
   const userRotationIndex = userMembership
@@ -87,8 +90,8 @@ export const PodCard: React.FC<PodCardProps> = ({
 
   const hasUserReceivedPayout = userMembership?.hasReceivedPayout || false;
 
-  // Visual Emergency Indicator: triggered when the user is in their designated payout rotation week
-  const isDesignatedPayoutWeek = !pod.partnerPool && Boolean(
+  // Payout week notice: shown when the user is in their designated payout rotation week
+  const isDesignatedPayoutWeek = Boolean(
     isMember &&
     pod.status === 'ACTIVE' &&
     (userRotationIndex + 1 === pod.currentCycleWeek) &&
@@ -102,7 +105,9 @@ export const PodCard: React.FC<PodCardProps> = ({
 
   return (
     <div className={`bg-white border ${
-      isDesignatedPayoutWeek 
+      isDesignatedPayoutWeek && isDirectPay
+        ? 'border-emerald-500 ring-2 ring-emerald-400/40 shadow-lg'
+        : isDesignatedPayoutWeek
         ? 'border-red-500 ring-2 ring-red-400/40 shadow-lg' 
         : 'border-[#DDE1E6] hover:border-[#005FB8]'
     } rounded-xl p-4 transition-all flex flex-col justify-between shadow-xs relative group`}>
@@ -119,7 +124,7 @@ export const PodCard: React.FC<PodCardProps> = ({
             </span>
 
             {/* Payout Week Emergency Badge */}
-            {isDesignatedPayoutWeek && (
+            {!isDirectPay && isDesignatedPayoutWeek && (
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border bg-red-600 text-white border-red-700 flex items-center gap-1.5 shadow-sm animate-pulse">
                 <span className="w-1.5 h-1.5 rounded-full bg-white inline-block animate-ping" />
                 🚨 YOUR PAYOUT WEEK (WK {pod.currentCycleWeek})
@@ -167,7 +172,7 @@ export const PodCard: React.FC<PodCardProps> = ({
               </span>
             )}
 
-            {pod.stewardshipMode === 'AUTONOMOUS_AI' && (
+            {!isDirectPay && pod.stewardshipMode === 'AUTONOMOUS_AI' && (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold border bg-purple-50 text-purple-900 border-purple-300 flex items-center gap-1">
                 <Bot className="w-3 h-3 text-purple-700" />
                 <span>🤖 AI Custodian (Escrow Backed)</span>
@@ -196,16 +201,16 @@ export const PodCard: React.FC<PodCardProps> = ({
         {/* Financial Overview Metrics */}
         <div className="bg-[#F8FAFC] p-3 sm:p-3.5 rounded-lg border border-[#E2E8F0] mb-3 grid grid-cols-2 gap-3 text-xs sm:text-sm">
           <div>
-            <span className="text-[#6B7280] text-[11px] sm:text-xs uppercase font-bold block">{t('pod.activeWeeklyPool')}</span>
+            <span className="text-[#6B7280] text-[11px] sm:text-xs uppercase font-bold block">{isDirectPay ? t('podDirect.payoutNow') : t('pod.activeWeeklyPool')}</span>
             <span className="font-mono font-bold text-[#005FB8] text-base sm:text-lg block">
               ${currentActivePool.toLocaleString()}
             </span>
             <span className="text-[11px] sm:text-xs text-[#6B7280] block font-mono">
-              {displayCount} {displayCount === 1 ? 'member' : 'members'} × ${pod.depositTier}/wk
+              {isDirectPay ? t('podDirect.payers', { count: Math.max(0, displayCount - 1), amount: pod.depositTier }) : <>{displayCount} {displayCount === 1 ? 'member' : 'members'} × ${pod.depositTier}/wk</>}
             </span>
           </div>
           <div>
-            <span className="text-[#6B7280] text-[11px] sm:text-xs uppercase font-bold block">{t('pod.fullTargetPayout')}</span>
+            <span className="text-[#6B7280] text-[11px] sm:text-xs uppercase font-bold block">{isDirectPay ? t('podDirect.payoutFull') : t('pod.fullTargetPayout')}</span>
             <span className="font-mono font-bold text-slate-700 text-base sm:text-lg block">
               ${fullCapacityTarget.toLocaleString()}
             </span>
@@ -261,8 +266,23 @@ export const PodCard: React.FC<PodCardProps> = ({
           </div>
         )}
 
+        {/* Direct Pay: the other members pay this member this week */}
+        {isDirectPay && isDesignatedPayoutWeek && (
+          <div className="mb-3 p-3 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-950">
+            <span className="text-sm font-extrabold block">{t('podDirect.yourWeek')}</span>
+            <p className="mt-1 text-xs leading-relaxed">{t('podDirect.yourWeekDesc', { amount: currentActivePool.toLocaleString() })}</p>
+            <button
+              onClick={(e) => { e.stopPropagation(); onSelectPod(pod, 'payments'); }}
+              className="mt-2.5 w-full py-1.5 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>{t('podDirect.seePayments')}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Visual Emergency Payout Week Indicator */}
-        {isDesignatedPayoutWeek && (
+        {!isDirectPay && isDesignatedPayoutWeek && (
           <div className="mb-3 p-3.5 rounded-xl border-2 border-red-500 bg-gradient-to-br from-red-50 via-rose-50 to-amber-50 shadow-md">
             <div className="flex items-start gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-red-600 text-white flex items-center justify-center shrink-0 shadow-sm mt-0.5">
@@ -327,7 +347,13 @@ export const PodCard: React.FC<PodCardProps> = ({
         )}
 
         {/* Thursday/Friday Platform Heartbeat Schedule Badge */}
-        {!pod.partnerPool && <div className="mt-3 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[10.5px] text-slate-600 flex items-center justify-between">
+        {isDirectPay && pod.status !== 'COMPLETED' && !isDesignatedPayoutWeek && (
+          <div className="mt-3 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[10.5px] text-slate-600 font-medium flex items-center gap-1.5">
+            <Calendar className="w-3.5 h-3.5 text-[#005FB8] shrink-0" />
+            <span>{t('podDirect.schedule', { amount: pod.depositTier })}</span>
+          </div>
+        )}
+        {!isDirectPay && <div className="mt-3 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[10.5px] text-slate-600 flex items-center justify-between">
           <div className="flex items-center gap-1.5 font-medium">
             <Calendar className="w-3.5 h-3.5 text-[#005FB8] shrink-0" />
             <span>Auto-Debit: <strong>Thurs 12AM</strong> (${pod.depositTier})</span>

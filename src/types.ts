@@ -1506,12 +1506,6 @@ export function mergePodObjects(p1: Pod, p2: Pod): Pod {
   const mergedMembers = mergeMembers(p1.members || [], p2.members || []);
   const calculatedCount = mergedMembers.length;
   const storedCount = Math.max(p1.memberCount || 0, p2.memberCount || 0, cleanP2.memberCount || 0, calculatedCount);
-  const highestCollected = Math.max(
-    p1.currentWeeklyCollected || 0,
-    p2.currentWeeklyCollected || 0,
-    cleanP2.currentWeeklyCollected || 0,
-    storedCount * (p1.depositTier || cleanP2.depositTier || 20)
-  );
 
   return {
     ...p1,
@@ -1521,7 +1515,8 @@ export function mergePodObjects(p1: Pod, p2: Pod): Pod {
     status: cleanP2.status || p1.status || 'FORMING',
     members: mergedMembers,
     memberCount: Math.max(1, storedCount),
-    currentWeeklyCollected: highestCollected,
+    // The newer copy's own figure: never assume a week is fully collected.
+    currentWeeklyCollected: cleanP2.currentWeeklyCollected ?? p1.currentWeeklyCollected ?? 0,
   };
 }
 

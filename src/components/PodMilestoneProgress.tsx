@@ -16,11 +16,14 @@ import {
   Users,
   Target
 } from 'lucide-react';
+import { weeklyPayoutUsd } from '../lib/podAmounts';
 import { TREASURY_PROGRAM_ENABLED } from '../lib/treasuryClaims';
 
 interface PodMilestoneProgressProps {
   pod: Pod;
   currentUser?: User;
+  /** Direct Pay: what recipients have confirmed so far (undefined until loaded). */
+  receivedUsd?: number;
 }
 
 export interface Milestone {
@@ -36,12 +39,13 @@ export interface Milestone {
   rewardText: string;
 }
 
-export const PodMilestoneProgress: React.FC<PodMilestoneProgressProps> = ({ pod, currentUser }) => {
+export const PodMilestoneProgress: React.FC<PodMilestoneProgressProps> = ({ pod, currentUser, receivedUsd }) => {
+  const isDirectPay = pod.paymentRail === 'DIRECT';
   const [selectedMilestoneId, setSelectedMilestoneId] = useState<string | null>(null);
 
   const totalMembers = pod.members?.length || pod.sizeTier || 6;
   const depositTier = pod.depositTier || 100;
-  const weeklyPool = totalMembers * depositTier;
+  const weeklyPool = weeklyPayoutUsd({ paymentRail: pod.paymentRail, depositTier }, totalMembers);
   const totalCycleTarget = weeklyPool * totalMembers;
 
   const currentWeek = pod.status === 'ACTIVE' 
@@ -55,7 +59,9 @@ export const PodMilestoneProgress: React.FC<PodMilestoneProgressProps> = ({ pod,
     : Math.max(0, currentWeek - 1);
 
   // Total contributions collected across the pod so far
-  const totalContributed = pod.status === 'COMPLETED'
+  const totalContributed = isDirectPay
+    ? (receivedUsd ?? 0)
+    : pod.status === 'COMPLETED'
     ? totalCycleTarget
     : (completedWeeks * weeklyPool) + (pod.currentWeeklyCollected || 0);
 
@@ -66,10 +72,10 @@ export const PodMilestoneProgress: React.FC<PodMilestoneProgressProps> = ({ pod,
 
   // Members who have already received payout
   const paidMembersCount = pod.members?.filter(m => m.hasReceivedPayout).length || completedWeeks;
-  const totalDisbursed = paidMembersCount * (weeklyPool * 0.90);
+  const totalDisbursed = isDirectPay ? totalContributed : paidMembersCount * (weeklyPool * 0.90);
 
   // Define structured milestones based on pod timeline & contribution thresholds
-  const milestones: Milestone[] = [
+  const allMilestones: Milestone[] = [
     {
       id: 'kickoff',
       title: 'Pod Activation & Lock',
@@ -144,12 +150,26 @@ export const PodMilestoneProgress: React.FC<PodMilestoneProgressProps> = ({ pod,
     },
   ];
 
+  // Direct Pay pods: no escrow, no Stripe payouts, no bonus rewards. Say only what happens.
+  const directCopy: Record<string, [string, string, string]> = {
+    kickoff: ['Pod started', 'The payout order is set and the first week is open.', 'Members pay each other from here.'],
+    first_payout: ['First payout', 'The first member has had their payout week.', 'One full week done.'],
+    quarter_mark: ['A quarter done', 'A quarter of the members have had their payout week.', 'The habit is building.'],
+    mid_cycle: ['Halfway', 'Half of the members have had their payout week.', 'Halfway there.'],
+    three_quarter: ['Three quarters done', 'Three quarters of the members have had their payout week.', 'The last stretch.'],
+    full_cycle: ['Pod finished', 'Every member has had their payout week.', 'Everyone has been paid.'],
+  };
+  const milestones = !isDirectPay ? allMilestones : allMilestones.map(m => {
+    const [title, description, motivationalQuote] = directCopy[m.id];
+    return { ...m, title, description, motivationalQuote, badge: `Week ${m.targetWeek}`, rewardText: '' };
+  });
+
   // Helper to determine milestone status
   const getMilestoneStatus = (m: Milestone): 'COMPLETED' | 'CURRENT' | 'UPCOMING' => {
     if (pod.status === 'COMPLETED') return 'COMPLETED';
 
     const isWeekMet = currentWeek > m.targetWeek || (currentWeek === m.targetWeek && pod.currentWeeklyCollected >= weeklyPool);
-    const isContributionMet = totalContributed >= m.targetContributionUsd;
+    const isContributionMet = !isDirectPay && totalContributed >= m.targetContributionUsd;
     
     // For 1st payout, check if paid count >= 1 or currentWeek > 1
     if (m.id === 'first_payout') {
@@ -159,7 +179,7 @@ export const PodMilestoneProgress: React.FC<PodMilestoneProgressProps> = ({ pod,
     } else if (m.id === 'kickoff') {
       if (pod.status === 'ACTIVE') return 'COMPLETED';
     } else if (m.id === 'full_cycle') {
-      if (paidMembersCount >= totalMembers && totalContributed >= totalCycleTarget) {
+      if (paidMembersCount >= totalMembers && (isDirectPay || totalContributed >= totalCycleTarget)) {
         return 'COMPLETED';
       }
     } else {
@@ -221,9 +241,9 @@ export const PodMilestoneProgress: React.FC<PodMilestoneProgressProps> = ({ pod,
         {/* Quick Progress KPI Pill */}
         <div className="flex items-center gap-2 bg-slate-800/80 px-3 py-1.5 rounded-lg border border-slate-700 shrink-0 text-xs">
           <div className="text-right">
-            <span className="text-[10px] text-slate-400 block uppercase font-bold">Total Pooled</span>
+            <span className="text-[10px] text-slate-400 block uppercase font-bold">{isDirectPay ? 'Received so far' : 'Total Pooled'}</span>
             <span className="font-mono font-bold text-emerald-400">
-              ${totalContributed.toLocaleString()} <span className="text-slate-400 font-normal">/ ${totalCycleTarget.toLocaleString()}</span>
+              {isDirectPay && receivedUsd === undefined && pod.status !== 'FORMING' ? '—' : `$${totalContributed.toLocaleString()}`} <span className="text-slate-400 font-normal">/ ${totalCycleTarget.toLocaleString()}</span>
             </span>
           </div>
           <div className="h-7 w-[1px] bg-slate-700 mx-1" />
@@ -276,11 +296,11 @@ export const PodMilestoneProgress: React.FC<PodMilestoneProgressProps> = ({ pod,
           </div>
 
           <div className="text-right shrink-0 bg-slate-800/90 px-2.5 py-1.5 rounded-lg border border-slate-700 text-[11px]">
-            <span className="text-slate-400 text-[10px] uppercase font-bold block">Needed to Unlock</span>
+            <span className="text-slate-400 text-[10px] uppercase font-bold block">{isDirectPay ? 'Expected' : 'Needed to Unlock'}</span>
             <span className="font-mono font-bold text-amber-300">
-              ${remainingDollarsToNext.toLocaleString()}
+              {isDirectPay ? `End of week ${currentMilestone.targetWeek}` : `$${remainingDollarsToNext.toLocaleString()}`}
             </span>
-            {remainingWeeksToNext > 0 && (
+            {!isDirectPay && remainingWeeksToNext > 0 && (
               <span className="text-slate-400 text-[10px] ml-1">
                 ({remainingWeeksToNext} wk{remainingWeeksToNext === 1 ? '' : 's'})
               </span>
@@ -348,7 +368,7 @@ export const PodMilestoneProgress: React.FC<PodMilestoneProgressProps> = ({ pod,
                         ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                         : 'bg-slate-700 text-slate-400'
                     }`}>
-                      {isCompleted ? 'Reached' : isCurrent ? 'Active' : 'Locked'}
+                      {isCompleted ? 'Reached' : isCurrent ? (isDirectPay ? 'Next' : 'Active') : isDirectPay ? 'Later' : 'Locked'}
                     </span>
                   </div>
 
@@ -357,12 +377,12 @@ export const PodMilestoneProgress: React.FC<PodMilestoneProgressProps> = ({ pod,
                     {m.title}
                   </div>
                   <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                    {m.badge} • ${m.targetContributionUsd.toLocaleString()}
+                    {isDirectPay ? m.badge : `${m.badge} • $${m.targetContributionUsd.toLocaleString()}`}
                   </div>
                 </div>
 
                 <div className="mt-2.5 pt-2 border-t border-slate-700/50 flex items-center justify-between text-[10px] text-slate-400">
-                  <span>{isCompleted ? '✓ Unlocked' : isCurrent ? '⚡ In Progress' : '🔒 Upcoming'}</span>
+                  <span>{isDirectPay ? (isCompleted ? 'Done' : isCurrent ? 'Next' : 'Upcoming') : isCompleted ? '✓ Unlocked' : isCurrent ? '⚡ In Progress' : '🔒 Upcoming'}</span>
                   <ChevronRight className="w-3 h-3 text-slate-500" />
                 </div>
               </button>
@@ -414,10 +434,10 @@ export const PodMilestoneProgress: React.FC<PodMilestoneProgressProps> = ({ pod,
               <span className="font-bold text-emerald-400">${activeDetail.targetContributionUsd.toLocaleString()}</span>
             </div>
 
-            <div className="bg-slate-900/80 p-2 rounded-lg border border-slate-700/60">
+            {!isDirectPay && <div className="bg-slate-900/80 p-2 rounded-lg border border-slate-700/60">
               <span className="text-[10px] text-slate-400 block font-sans uppercase font-bold">Community Reward</span>
               <span className="font-bold text-amber-300 text-[10px] line-clamp-1 font-sans">{activeDetail.rewardText}</span>
-            </div>
+            </div>}
           </div>
         </div>
       )}
@@ -431,7 +451,7 @@ export const PodMilestoneProgress: React.FC<PodMilestoneProgressProps> = ({ pod,
               Member Payout Milestones
             </span>
             <span className="text-[11px] text-slate-300">
-              {paidMembersCount} of {totalMembers} members have completed their rotation payout turn so far (${totalDisbursed.toLocaleString()} disbursed).
+              {paidMembersCount} of {totalMembers} members have completed their rotation payout turn so far ({isDirectPay ? `$${totalDisbursed.toLocaleString()} confirmed received or covered` : `$${totalDisbursed.toLocaleString()} disbursed`}).
             </span>
           </div>
         </div>

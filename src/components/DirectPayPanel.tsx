@@ -98,7 +98,7 @@ const StatusChip: React.FC<{ row: Pick<Row, 'status' | 'late' | 'inReview'> }> =
   return <span className="inline-flex items-center gap-1 text-[11px] font-bold text-gray-600 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-full"><Clock className="w-3 h-3" />Not yet</span>;
 };
 
-export const DirectPayPanel: React.FC<{ pod: Pod; currentUser: User }> = ({ pod, currentUser }) => {
+export const DirectPayPanel: React.FC<{ pod: Pod; currentUser: User; onLoaded?: (view: View) => void }> = ({ pod, currentUser, onLoaded }) => {
   const toast = useToast();
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -114,11 +114,12 @@ export const DirectPayPanel: React.FC<{ pod: Pod; currentUser: User }> = ({ pod,
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || 'Could not load payments.');
       setView(data as View);
+      onLoaded?.(data as View);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load payments.');
     }
-  }, [pod.id]);
+  }, [pod.id, onLoaded]);
 
   useEffect(() => {
     void load();

@@ -254,7 +254,8 @@ function mergePodObjects(p1: Pod, p2: Pod): Pod {
   const mergedMembers = mergeMembers(p1.members || [], p2.members || []);
   const calculatedCount = mergedMembers.length;
   const storedCount = Math.max((p1 as any).memberCount || 0, (p2 as any).memberCount || 0, calculatedCount);
-  const highestCollected = Math.max(
+  // Direct Pay pods collect nothing here: members pay each other.
+  const highestCollected = p1.paymentRail === 'DIRECT' || p2.paymentRail === 'DIRECT' ? 0 : Math.max(
     p1.currentWeeklyCollected || 0,
     p2.currentWeeklyCollected || 0,
     storedCount * (p1.depositTier || p2.depositTier || 20)
