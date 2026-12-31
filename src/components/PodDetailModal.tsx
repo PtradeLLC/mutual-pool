@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { FEES } from '../lib/legal';
 import { hasFleet } from '../lib/gigPlatform';
 import { Pod, User, PodMembership, ReprioritizationRequest, AuditLogEntry, Deposit, HardshipFundRequest, PodDetailTab } from '../types';
@@ -8,6 +8,7 @@ import { CampaignAdAgreementModal } from './CampaignAdAgreementModal';
 import { PodMilestoneProgress } from './PodMilestoneProgress';
 import { PlatformScheduleBanner } from './PlatformScheduleBanner';
 import { DirectPayPanel } from './DirectPayPanel';
+import { directPayTotals, weeklyPayoutUsd } from '../lib/podAmounts';
 import { ActivityFeed } from './ActivityFeed';
 import { subscribeToAuditLogs } from '../lib/firestoreService';
 import { useChat } from '../context/ChatContext';
@@ -69,15 +70,18 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
   const [podLogs, setPodLogs] = useState<AuditLogEntry[]>([]);
   // Direct Pay: each member's payment record ("Paid on time 8 of 9"), shown on their card.
   const [directRecords, setDirectRecords] = useState<Record<string, { onTime: number; total: number; late: number }>>({});
+  // Direct Pay: what members have really paid, this week and so far (null until loaded).
+  const [directTotals, setDirectTotals] = useState<ReturnType<typeof directPayTotals> | null>(null);
+  const onDirectView = useCallback((v: Parameters<typeof directPayTotals>[0]) => setDirectTotals(directPayTotals(v, pod.depositTier)), [pod.depositTier]);
   useEffect(() => {
     if (!isDirectPay || pod.status === 'FORMING') return;
     let cancelled = false;
     fetch(`/api/pods/${pod.id}/direct-pay`, { headers: { Accept: 'application/json' } })
       .then(r => (r.ok ? r.json() : null))
-      .then(v => { if (!cancelled && v?.memberRecords) setDirectRecords(v.memberRecords); })
+      .then(v => { if (cancelled || !v) return; if (v.memberRecords) setDirectRecords(v.memberRecords); onDirectView(v); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [isDirectPay, pod.id, pod.status, pod.currentCycleWeek]);
+  }, [isDirectPay, pod.id, pod.status, pod.currentCycleWeek, onDirectView]);
   const [depositing, setDepositing] = useState(false);
   const [processingPayout, setProcessingPayout] = useState(false);
   const [reasonInput, setReasonInput] = useState('');
@@ -113,7 +117,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
     const codePart = (pod.podType === 'TRUSTED_CIRCLE' && pod.inviteCode)
       ? ` (Private Invite Code: ${pod.inviteCode})`
       : '';
-    return `Join my ${circleWord} "${pod.name}" on MutualPool! We each put in $${pod.depositTier}/week and take turns receiving the pot, with payouts straight to your MutualPool account${codePart}. Tap to view and join: ${link}`;
+    return `Join my ${circleWord} "${pod.name}" on MutualPool! We each put in $${pod.depositTier}/week and take turns ${isDirectPay ? 'being paid by everyone else, directly to each other with Cash App, Venmo, PayPal or Zelle' : 'receiving the pot, with payouts straight to your MutualPool account'}${codePart}. Tap to view and join: ${link}`;
   };
 
   const handleCopyLink = async () => {
@@ -387,8 +391,8 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
   const currentRecipientIndex = pod.currentCycleWeek - 1;
   const currentRecipientMember = effectiveMembers.find(m => m.rotationIndex === currentRecipientIndex);
 
-  const currentActivePool = memberCount * pod.depositTier;
-  const fullCapacityTarget = pod.sizeTier * pod.depositTier;
+  const currentActivePool = weeklyPayoutUsd(pod, memberCount);
+  const fullCapacityTarget = weeklyPayoutUsd(pod, pod.sizeTier);
 
   // Handle adding contacts to Trusted Circle
   const handleAddContacts = async (newContacts: { name: string; emailOrPhone: string }[]) => {
@@ -998,17 +1002,17 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
           {/* Key Metrics Dashboard Row */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-[#F8FAFC] p-3 rounded-lg border border-[#E2E8F0] text-xs">
-              <span className="text-[#6B7280] text-[10px] uppercase font-bold block">Active Weekly Pool</span>
+              <span className="text-[#6B7280] text-[10px] uppercase font-bold block">{isDirectPay ? 'Weekly payout now' : 'Active Weekly Pool'}</span>
               <span className="font-mono font-bold text-[#005FB8] text-base">
                 ${currentActivePool.toLocaleString()}
               </span>
               <span className="text-[10px] text-[#6B7280] block font-mono">
-                {memberCount} member{memberCount === 1 ? '' : 's'} × ${pod.depositTier}/wk
+                {isDirectPay ? `${Math.max(0, memberCount - 1)} × $${pod.depositTier} from other members` : `${memberCount} member${memberCount === 1 ? '' : 's'} × $${pod.depositTier}/wk`}
               </span>
             </div>
 
             <div className="bg-[#F8FAFC] p-3 rounded-lg border border-[#E2E8F0] text-xs">
-              <span className="text-[#6B7280] text-[10px] uppercase font-bold block">Full Capacity Target</span>
+              <span className="text-[#6B7280] text-[10px] uppercase font-bold block">{isDirectPay ? 'Weekly payout when full' : 'Full Capacity Target'}</span>
               <span className="font-mono font-bold text-slate-700 text-base">
                 ${fullCapacityTarget.toLocaleString()}
               </span>
@@ -1018,12 +1022,14 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
             </div>
 
             <div className="bg-[#F8FAFC] p-3 rounded-lg border border-[#E2E8F0] text-xs">
-              <span className="text-[#6B7280] text-[10px] uppercase font-bold block">This Week Collected</span>
+              <span className="text-[#6B7280] text-[10px] uppercase font-bold block">{isDirectPay ? 'Received this week' : 'This Week Collected'}</span>
               <span className="font-mono font-bold text-emerald-600 text-base">
-                ${pod.currentWeeklyCollected} / ${currentActivePool}
+                {isDirectPay ? (directTotals?.week ? `$${directTotals.week.receivedUsd.toLocaleString()} / $${directTotals.week.expectedUsd.toLocaleString()}` : '—') : `$${pod.currentWeeklyCollected} / $${currentActivePool}`}
               </span>
               <span className="text-[10px] text-[#6B7280] block">
-                {Math.min(100, Math.round((pod.currentWeeklyCollected / (currentActivePool || 1)) * 100))}% deposited
+                {isDirectPay
+                  ? (directTotals?.week ? `${directTotals.week.receivedCount} of ${directTotals.week.expectedCount} payments` : pod.status === 'FORMING' ? 'The pod has not started' : 'No open week')
+                  : `${Math.min(100, Math.round((pod.currentWeeklyCollected / (currentActivePool || 1)) * 100))}% deposited`}
               </span>
             </div>
 
@@ -1039,7 +1045,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
           </div>
 
           {/* Pod Progress Markers & Motivating Timeline */}
-          <PodMilestoneProgress pod={pod} currentUser={currentUser} />
+          <PodMilestoneProgress pod={pod} currentUser={currentUser} receivedUsd={directTotals?.allWeeksUsd} />
 
           {/* Trusted Circle Creator Banner & Conversion Controls */}
           {pod.podType === 'TRUSTED_CIRCLE' && !pod.creatorPoolId && (
@@ -1287,7 +1293,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
           )}
 
           {/* Autonomous AI Custodian & System Deposits Escrow Banner */}
-          {pod.stewardshipMode === 'AUTONOMOUS_AI' && (
+          {!isDirectPay && pod.stewardshipMode === 'AUTONOMOUS_AI' && (
             <div className="p-4 bg-gradient-to-r from-purple-900 via-indigo-900 to-slate-900 text-white rounded-xl shadow-md border border-purple-400/30 text-xs space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <div className="flex items-start sm:items-center gap-2.5">
@@ -1387,12 +1393,12 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
               <span>How Member Capacity & Dynamic Weekly Payouts Work</span>
             </div>
             <p className="text-[11.5px] leading-relaxed text-[#374151]">
-              Weekly payouts in Mutual Savings Pods are directly funded by active participating members. Currently, <strong>{memberCount} participating member{memberCount === 1 ? '' : 's'}</strong> contribute <strong>${pod.depositTier}/wk</strong> each, making the active weekly payout pool <strong>${currentActivePool.toLocaleString()}</strong> per rotation turn. As new members join, weekly payouts automatically scale up to the maximum capacity target of <strong>${fullCapacityTarget.toLocaleString()}</strong> ({pod.sizeTier} members).
+              {isDirectPay ? <>Each week one member is paid <strong>${pod.depositTier}</strong> by each of the others. With {memberCount} member{memberCount === 1 ? '' : 's'}, a payout is <strong>${currentActivePool.toLocaleString()}</strong> before MutualPool&apos;s 10% fee. If the pod fills to {pod.sizeTier}, it is <strong>${fullCapacityTarget.toLocaleString()}</strong>. More members also means more weeks.</> : <>Weekly payouts in Mutual Savings Pods are directly funded by active participating members. Currently, <strong>{memberCount} participating member{memberCount === 1 ? '' : 's'}</strong> contribute <strong>${pod.depositTier}/wk</strong> each, making the active weekly payout pool <strong>${currentActivePool.toLocaleString()}</strong> per rotation turn. As new members join, weekly payouts automatically scale up to the maximum capacity target of <strong>${fullCapacityTarget.toLocaleString()}</strong> ({pod.sizeTier} members).</>}
             </p>
           </div>
 
           {activeTab === 'payments' && isDirectPay && (
-            <DirectPayPanel pod={pod} currentUser={currentUser} />
+            <DirectPayPanel pod={pod} currentUser={currentUser} onLoaded={onDirectView} />
           )}
 
           {/* TAB 1: FIXED ROTATION LIST */}

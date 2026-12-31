@@ -3039,6 +3039,13 @@ export const en = {
   "creatorHub.podPayments": "This week: {confirmed} of {expected} payments confirmed. Due by the end of {date}.",
 
   // Partner Pools (PARTNER_POOLS_SPEC.md)
+  "podDirect.yourWeek": "Your payout week",
+  "podDirect.yourWeekDesc": "The other members pay you directly this week: ${amount} in total, before MutualPool's 10% fee. Confirm each payment when it arrives.",
+  "podDirect.seePayments": "See payments",
+  "podDirect.payoutNow": "Weekly payout now",
+  "podDirect.payoutFull": "Weekly payout when full",
+  "podDirect.payers": "{count} × ${amount} from other members",
+  "podDirect.schedule": "Pay ${amount} each week, Friday to Thursday night (ET)",
   "podPartner.group": "{name} group",
   "podPartner.groupLabel": "Group",
   "podPartner.seatSaved": "Your seat is saved.",

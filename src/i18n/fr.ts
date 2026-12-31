@@ -2700,6 +2700,13 @@ export const fr: Record<TranslationKey, string> = {
   "creatorHub.podPayments": "Cette semaine : {confirmed} paiements confirmés sur {expected}. Échéance : fin de journée, {date}.",
 
   // Partner Pools (PARTNER_POOLS_SPEC.md)
+  "podDirect.yourWeek": "Votre semaine de versement",
+  "podDirect.yourWeekDesc": "Les autres membres vous paient directement cette semaine : {amount} $ au total, avant les frais de 10 % de MutualPool. Confirmez chaque paiement à son arrivée.",
+  "podDirect.seePayments": "Voir les paiements",
+  "podDirect.payoutNow": "Versement actuel",
+  "podDirect.payoutFull": "Versement si complet",
+  "podDirect.payers": "{count} × {amount} $ des autres membres",
+  "podDirect.schedule": "Payez {amount} $ par semaine, du vendredi au jeudi soir (heure de l'Est)",
   "podPartner.group": "Groupe {name}",
   "podPartner.groupLabel": "Groupe",
   "podPartner.seatSaved": "Votre place est réservée.",
