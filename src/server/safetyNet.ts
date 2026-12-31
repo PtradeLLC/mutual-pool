@@ -32,7 +32,7 @@
 
 import crypto from 'crypto';
 import { FEES } from '../lib/legal';
-import { MAX_POD_SIZE } from '../types';
+import { maxPodSizeOf } from '../types';
 import type {
   DirectPayment, DirectPayFee, DirectPayFeeModel, FeeBillingMethod, NotificationType, Pod, PodMembership,
   SafetyNetCharge, SafetyNetEntry, SafetyNetPayout, SafetyNetSettings, User,
@@ -148,8 +148,8 @@ export function usesSafetyNet(pod?: Pod | null): boolean {
 }
 
 /** One member's safety-net fees over the whole pod: 5% of each of the payments they will make. */
-export function safetyNetFeeFor(pod: Pick<Pod, 'depositTier' | 'sizeTier'>, memberCount?: number): { payments: number; amountUsd: number; depositUsd: number } {
-  const members = Math.max(2, Math.min(memberCount ?? (Number(pod.sizeTier) || 2), MAX_POD_SIZE));
+export function safetyNetFeeFor(pod: Pick<Pod, 'depositTier' | 'sizeTier' | 'partnerPool'>, memberCount?: number): { payments: number; amountUsd: number; depositUsd: number } {
+  const members = Math.max(2, Math.min(memberCount ?? (Number(pod.sizeTier) || 2), maxPodSizeOf(pod)));
   const depositUsd = Number(pod.depositTier) || 0;
   const payments = members - 1;
   return { payments, depositUsd, amountUsd: round2(depositUsd * SAFETY_NET_RATE * payments) };
@@ -632,7 +632,7 @@ export function largestWorstCaseUsd(): number {
   let worst = 0;
   for (const pod of need().pods()) {
     if (!pod || !usesSafetyNet(pod) || (pod.status !== 'ACTIVE' && pod.status !== 'FORMING')) continue;
-    const n = pod.status === 'ACTIVE' ? pod.members.length : Math.min(Number(pod.sizeTier) || 0, MAX_POD_SIZE);
+    const n = pod.status === 'ACTIVE' ? pod.members.length : Math.min(Number(pod.sizeTier) || 0, maxPodSizeOf(pod));
     worst = Math.max(worst, coverageFor((Number(pod.depositTier) || 0) * Math.max(0, n - 1)).netUsd);
   }
   return round2(worst);

@@ -53,6 +53,7 @@ const CreatorsPage = lazyWithReload(() => import('./components/CreatorsPage').th
 import { FeedbackPrompt, ReportProblemModal } from './components/FeedbackWidgets';
 import { setScreen, step as trackStep, askFeedback, openReportProblem, crumb } from './lib/telemetry';
 const CreatorJoinPage = lazyWithReload(() => import('./components/CreatorJoinPage').then((module) => ({ default: module.CreatorJoinPage })));
+const PartnerJoinPage = lazyWithReload(() => import('./components/PartnerJoinPage').then((module) => ({ default: module.PartnerJoinPage })));
 const CreatorDashboard = lazyWithReload(() => import('./components/CreatorDashboard').then((module) => ({ default: module.CreatorDashboard })));
 
 // Creator Pools: /c/<handle> is a creator's permanent link, /creator their dashboard.
@@ -60,6 +61,12 @@ const creatorHandleFromPath = (): string | null => {
   if (typeof window === 'undefined') return null;
   const m = window.location.pathname.match(/^\/c\/([A-Za-z0-9_]{3,30})\/?$/);
   return m ? m[1].toLowerCase() : null;
+};
+// Partner Pools: /p/<handle>?code=... is an organization's private link.
+const partnerLinkFromPath = (): { handle: string; code: string } | null => {
+  if (typeof window === 'undefined') return null;
+  const m = window.location.pathname.match(/^\/p\/([A-Za-z0-9_]{3,30})\/?$/);
+  return m ? { handle: m[1].toLowerCase(), code: new URLSearchParams(window.location.search).get('code') || '' } : null;
 };
 const CreateCampaignModal = lazyWithReload(() => import('./components/CreateCampaignModal').then((module) => ({ default: module.CreateCampaignModal })));
 import { onAuthStateChanged, signOut, sendEmailVerification } from 'firebase/auth';
@@ -128,7 +135,7 @@ export default function App() {
       return null;
     }
   });
-  const [viewMode, setViewMode] = useState<'LANDING' | 'DASHBOARD' | 'ADVERTISER' | 'PARTNERS' | 'CREATORS' | 'CREATOR_JOIN' | 'CREATOR_HUB'>(() => {
+  const [viewMode, setViewMode] = useState<'LANDING' | 'DASHBOARD' | 'ADVERTISER' | 'PARTNERS' | 'CREATORS' | 'CREATOR_JOIN' | 'CREATOR_HUB' | 'PARTNER_JOIN'>(() => {
     try {
       // Deep link for the public Partners page (pods as a worker benefit).
       if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/partners') return 'PARTNERS';
@@ -138,6 +145,7 @@ export default function App() {
       // Deep link for the advertiser page (e.g. from the "campaign ended" email).
       if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/advertise') return 'ADVERTISER';
       if (creatorHandleFromPath()) return 'CREATOR_JOIN';
+      if (partnerLinkFromPath()) return 'PARTNER_JOIN';
       return localStorage.getItem('mutualpool_active_user') ? 'DASHBOARD' : 'LANDING';
     } catch {
       return 'LANDING';
@@ -315,6 +323,7 @@ export default function App() {
   };
 
   const [creatorHandle, setCreatorHandle] = useState<string | null>(() => creatorHandleFromPath());
+  const [partnerLink, setPartnerLink] = useState(() => partnerLinkFromPath());
   // Bumped when payment details change, so the creator pages reload what's ready.
   const [creatorViewRefresh, setCreatorViewRefresh] = useState(0);
   const handleOpenCreatorHub = () => {
@@ -328,6 +337,7 @@ export default function App() {
     if (tab) setActiveTab(tab);
     setViewMode(currentUser ? 'DASHBOARD' : 'LANDING');
     setCreatorHandle(null);
+    setPartnerLink(null);
     try { window.history.replaceState({}, '', '/'); } catch { /* ignore */ }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -724,6 +734,12 @@ export default function App() {
       }
       if (backTo) {
         window.history.replaceState({}, '', backTo);
+        const group = partnerLinkFromPath();
+        if (group) {
+          setPartnerLink(group);
+          setViewMode('PARTNER_JOIN');
+          return;
+        }
         const handle = creatorHandleFromPath();
         if (handle) setCreatorHandle(handle);
         setViewMode(handle ? 'CREATOR_JOIN' : 'CREATOR_HUB');
@@ -934,7 +950,7 @@ export default function App() {
         // Immediately show dashboard and close auth modal (a public page the
         // visitor opened by link, like /creators or /partners, stays open).
         setShowAuthModal(false);
-        setViewMode(v => (v === 'PARTNERS' || v === 'CREATORS' || v === 'CREATOR_JOIN' || v === 'CREATOR_HUB' ? v : 'DASHBOARD'));
+        setViewMode(v => (v === 'PARTNERS' || v === 'CREATORS' || v === 'CREATOR_JOIN' || v === 'CREATOR_HUB' || v === 'PARTNER_JOIN' ? v : 'DASHBOARD'));
 
         // Non-blocking async background profile sync
         (async () => {
@@ -1091,7 +1107,7 @@ export default function App() {
 
   const handleAuthSuccess = (user: User) => {
     setCurrentUser(user);
-    setViewMode(v => (v === 'CREATOR_JOIN' || v === 'CREATOR_HUB' ? v : 'DASHBOARD'));
+    setViewMode(v => (v === 'CREATOR_JOIN' || v === 'CREATOR_HUB' || v === 'PARTNER_JOIN' ? v : 'DASHBOARD'));
     if (openSubmitPerkDirectly) {
       setActiveTab('perks');
     }
@@ -1832,6 +1848,22 @@ export default function App() {
             onOpenPayoutMethods={() => { rememberReturnPath(`/c/${creatorHandle}`); setShowPayoutMethodsModal(true); }}
             onOpenBank={() => setShowBankModal(true)}
             onOpenAddFunds={() => setShowAddFundsModal(true)}
+            onGoToMyPods={() => { handleLeaveCreatorView('my-pods'); fetchAppData(); }}
+            onUserUpdated={(u) => setCurrentUser(u)}
+          />
+          {creatorPageModals}
+        </Suspense>
+      ) : viewMode === 'PARTNER_JOIN' && partnerLink ? (
+        <Suspense fallback={creatorPageFallback}>
+          <PartnerJoinPage
+            handle={partnerLink.handle}
+            initialCode={partnerLink.code}
+            currentUser={currentUser}
+            onBack={() => handleLeaveCreatorView()}
+            onOpenAuth={(mode) => handleOpenAuth(mode || 'REGISTER')}
+            refreshKey={creatorViewRefresh}
+            onOpenKyc={(code) => { rememberReturnPath(`/p/${partnerLink.handle}${code ? `?code=${code}` : ''}`); setShowKycModal(true); }}
+            onOpenPayoutMethods={(code) => { rememberReturnPath(`/p/${partnerLink.handle}${code ? `?code=${code}` : ''}`); setShowPayoutMethodsModal(true); }}
             onGoToMyPods={() => { handleLeaveCreatorView('my-pods'); fetchAppData(); }}
             onUserUpdated={(u) => setCurrentUser(u)}
           />
@@ -3145,6 +3177,7 @@ export default function App() {
       {/* Voice AI Real-Time Assistant Agent */}
       <VoiceAgent
         directPay={directPayOn}
+        onOpenPartners={handleOpenPartners}
         onOpenCreators={handleOpenCreators}
         onOpenCreatorDashboard={handleOpenCreatorHub}
         currentUser={currentUser}

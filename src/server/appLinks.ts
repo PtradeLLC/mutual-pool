@@ -25,6 +25,7 @@ const APP_PATHS: { path: string; query?: Record<string, string> }[] = [
   // "Start or manage a pod" in the savings tip emails.
   { path: '/', query: { ref: 'savings_tip' } },
   { path: '/c/*' },
+  { path: '/p/*' },
   { path: '/creator' },
   { path: '/app-return' },
   { path: '/app-return/*' },

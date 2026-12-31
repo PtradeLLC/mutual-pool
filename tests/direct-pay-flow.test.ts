@@ -525,3 +525,24 @@ test('Direct Pay: an admin removes a member who missed after being paid; the saf
   assert.deepEqual(covered.map((c: any) => c.cycleWeek), [2, 3], 'the missed week, and this week now that it is open');
   assert.equal(await owed(), 40, 'week 4 is added when it comes');
 });
+
+test('Partner Pools are switched off by default: approving works, opening and joining are refused', async () => {
+  const base = process.env.TEST_BASE_URL || 'http://127.0.0.1:3000';
+  const as = (id: string, role?: string) => ({ 'content-type': 'application/json', 'x-user-id': id, 'x-user-name': 'Kit Example', 'x-user-email': `${id}@example.test`, ...(role ? { 'x-user-role': role } : {}) });
+  const call = async (path: string, h: Record<string, string>, body?: unknown) => {
+    const r = await fetch(`${base}${path}`, body ? { method: 'POST', headers: h, body: JSON.stringify(body) } : { headers: h });
+    return { status: r.status, body: await r.json() as any };
+  };
+  const boss = as('usr_partner_off_admin', 'Admin');
+  const sent = await call('/api/partners/inquiry', { 'content-type': 'application/json' }, { orgName: 'Switched Off Co', contactName: 'Sam Lead', contactEmail: 'sam@example.test' });
+  const approved = await call(`/api/admin/partner-inquiries/${sent.body.inquiry.id}/approve`, boss, {});
+  assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  assert.equal(approved.body.enabled, false);
+  const p = approved.body.partners[0];
+  assert.equal((await call(`/api/admin/partners/${p.id}/pools`, boss, { depositTier: 20 })).body.error, 'PARTNER_POOLS_OFF');
+  const member = as('usr_partner_off_member');
+  const page = (await call(`/api/p/${p.handle}?code=${p.joinCode}`, member)).body;
+  assert.equal(page.comingSoon, true);
+  assert.equal(page.pool, null);
+  assert.equal((await call(`/api/p/${p.handle}/join`, member, { code: p.joinCode })).body.error, 'PARTNER_POOLS_OFF');
+});

@@ -16,6 +16,7 @@ import { useTranslation } from '../i18n';
 import { useToast } from '../context/ToastContext';
 import { TREASURY_PROGRAM_ENABLED, stripTreasuryClaims } from '../lib/treasuryClaims';
 import { isCreatorPoolsQuestion, creatorPoolsAnswer } from '../lib/creatorPoolsKnowledge';
+import { isPartnerPoolsQuestion, partnerPoolsAnswer } from '../lib/partnerPoolsKnowledge';
 import { isDirectPayQuestion, directPayAnswer } from '../lib/directPayKnowledge';
 import { isCampaignQuestion, campaignAnswer } from '../lib/campaignKnowledge';
 
@@ -33,6 +34,7 @@ export interface VoiceAgentProps {
   onOpenAdvertiser: () => void;
   onOpenFaq?: (category?: string) => void;
   onOpenCreators?: () => void;
+  onOpenPartners?: () => void;
   onOpenCreatorDashboard?: () => void;
   // Direct Pay is on: members pay each other (src/lib/directPayKnowledge.ts).
   directPay?: boolean;
@@ -93,6 +95,7 @@ export const VoiceAgent: React.FC<VoiceAgentProps> = ({
   onOpenAdvertiser,
   onOpenFaq,
   onOpenCreators,
+  onOpenPartners,
   onOpenCreatorDashboard,
   directPay = false,
 }) => {
@@ -286,11 +289,12 @@ export const VoiceAgent: React.FC<VoiceAgentProps> = ({
       else if (action.target === 'CONTACT') onOpenContact();
       else if (action.target === 'FAQ') onOpenFaq?.();
       else if (action.target === 'CREATORS') onOpenCreators?.();
+      else if (action.target === 'PARTNERS') onOpenPartners?.();
       else if (action.target === 'CREATOR_DASHBOARD') onOpenCreatorDashboard?.();
     } else if (action.type === 'OPEN_ADVERTISER') {
       onOpenAdvertiser();
     }
-  }, [onNavigateTab, onOpenCreatePod, onOpenKyc, onOpenBank, onOpenHardship, onOpenAbout, onOpenHowItWorks, onOpenContact, onOpenAdvertiser, onOpenFaq, onOpenCreators, onOpenCreatorDashboard]);
+  }, [onNavigateTab, onOpenCreatePod, onOpenKyc, onOpenBank, onOpenHardship, onOpenAbout, onOpenHowItWorks, onOpenContact, onOpenAdvertiser, onOpenFaq, onOpenCreators, onOpenPartners, onOpenCreatorDashboard]);
 
   // Natural TTS audio playback
   const playResponseAudio = useCallback(async (spokenText: string) => {
@@ -389,6 +393,9 @@ export const VoiceAgent: React.FC<VoiceAgentProps> = ({
 
       if (isCreatorPoolsQuestion(q)) {
         data = creatorPoolsAnswer(language, directPay); // off while Direct Pay is on: coming soon
+      } else if (isPartnerPoolsQuestion(q)) {
+        // Only reached when the server can't be; the server knows if the switch is off.
+        data = partnerPoolsAnswer(language, true);
       } else if (directPay && isDirectPayQuestion(q)) {
         data = directPayAnswer(q, language);
       } else if (isCampaignQuestion(q)) {

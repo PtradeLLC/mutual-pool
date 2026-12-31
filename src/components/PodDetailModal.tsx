@@ -795,7 +795,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
                       : 'bg-gray-100 text-gray-700 border-gray-200'
                   }`}>
                     {pod.podType === 'TRUSTED_CIRCLE' ? <Lock className="w-3 h-3" /> : <Users className="w-3 h-3 text-[#005FB8]" />}
-                    <span>{pod.creatorPoolId ? t('podCreator.hostedBy' as any, { name: pod.creatorName }) : pod.podType === 'TRUSTED_CIRCLE' ? 'Trusted Circle' : 'Open Pod'}</span>
+                    <span>{pod.partnerPool ? t('podPartner.group' as any, { name: pod.creatorName }) : pod.creatorPoolId ? t('podCreator.hostedBy' as any, { name: pod.creatorName }) : pod.podType === 'TRUSTED_CIRCLE' ? 'Trusted Circle' : 'Open Pod'}</span>
                   </span>
 
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border flex items-center gap-1 ${
@@ -811,7 +811,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
                     ) : (
                       <>
                         <Users className="w-3 h-3 text-emerald-600" />
-                        <span>Full Capacity Required</span>
+                        <span>{pod.partnerPool ? t(pod.status === 'FORMING' ? 'podPartner.startTitle' : 'podPartner.started') : 'Full Capacity Required'}</span>
                       </>
                     )}
                   </span>
@@ -858,7 +858,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
                   <span>{pod.creatorPoolId ? t('podCreator.agreementButton' as any) : 'Pod Agreement v2.0'}</span>
                 </button>
 
-                {pod.status === 'FORMING' && memberCount >= 2 && (
+                {pod.status === 'FORMING' && memberCount >= 2 && !pod.partnerPool && (
                   <button
                     onClick={() => handleLockPod()}
                     className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
@@ -1228,10 +1228,10 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
                 )}
                 <div>
                   <span className="font-bold block text-[#111827]">
-                    Activation Policy: {pod.activationPolicy === 'FLEXIBLE_EARLY' ? '⚡ Flexible Early Activation Allowed' : '🎯 Activate Only When 100% Full'}
+                    {pod.partnerPool ? t('podPartner.startTitle' as any) : <>Activation Policy: {pod.activationPolicy === 'FLEXIBLE_EARLY' ? '⚡ Flexible Early Activation Allowed' : '🎯 Activate Only When 100% Full'}</>}
                   </span>
                   <span className="text-[11px] text-gray-700">
-                    {pod.activationPolicy === 'FLEXIBLE_EARLY'
+                    {pod.partnerPool ? t('podPartner.startDesc' as any, { name: pod.creatorName, date: pod.startsBy ? new Date(pod.startsBy).toLocaleDateString() : '' }) : pod.activationPolicy === 'FLEXIBLE_EARLY'
                       ? `Pod creator (${pod.creatorName}) can lock rotation and start weekly cycles as soon as 2+ members join (${memberCount}/${pod.sizeTier} members current).`
                       : `Configured to auto-lock when all ${pod.sizeTier} member spots fill (${memberCount}/${pod.sizeTier} joined). Creator can also manually lock early if needed.`}
                   </span>
@@ -1592,7 +1592,7 @@ export const PodDetailModal: React.FC<PodDetailModalProps> = ({
               </div>
             ))}
 
-            {pod.creatorPoolId && !pod.members.some(m => m.userId === pod.creatorId) && (
+            {pod.creatorPoolId && !pod.partnerPool && !pod.members.some(m => m.userId === pod.creatorId) && (
               <div className="p-3 rounded-lg border border-purple-200 bg-purple-50/60 flex items-start gap-3 text-xs">
                 <span className="w-7 h-7 rounded font-mono font-bold text-[10px] flex items-center justify-center shrink-0 bg-purple-100 text-purple-800">21</span>
                 <div className="min-w-0">

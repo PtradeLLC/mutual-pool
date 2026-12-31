@@ -199,10 +199,16 @@ export const POD_SIZE_SUGGESTIONS = [5, 10, 15, 20] as const;
 export const isValidPodSize = (n: unknown): n is PodSizeTier =>
   typeof n === 'number' && Number.isInteger(n) && n >= MIN_POD_SIZE && n <= MAX_POD_SIZE;
 
+// Partner Pools (PARTNER_POOLS_SPEC.md): an admin sets the pod size for each
+// organization's pool, up to 50 members (50 weeks).
+export const MAX_PARTNER_POD_SIZE = 50;
+export const maxPodSizeOf = (pod: { partnerPool?: boolean }): number => (pod.partnerPool ? MAX_PARTNER_POD_SIZE : MAX_POD_SIZE);
+
 // Pods created before the cap could be larger (50 to 10,000). Active ones keep
 // their size; one still forming is capped at MAX_POD_SIZE so it can't fill past
 // it, unless it already has more members (it can still lock early).
-export function capFormingPodSize<T extends { status?: string; sizeTier: number; depositTier: number; members?: unknown[]; totalCycles?: number; weeklyPoolTarget?: number }>(pod: T): T {
+export function capFormingPodSize<T extends { status?: string; partnerPool?: boolean; sizeTier: number; depositTier: number; members?: unknown[]; totalCycles?: number; weeklyPoolTarget?: number }>(pod: T): T {
+  if (pod.partnerPool) return pod; // sized by an admin, up to MAX_PARTNER_POD_SIZE
   if (pod.status !== 'FORMING' || !(pod.sizeTier > MAX_POD_SIZE) || (pod.members?.length || 0) > MAX_POD_SIZE) return pod;
   return { ...pod, sizeTier: MAX_POD_SIZE, totalCycles: MAX_POD_SIZE, weeklyPoolTarget: MAX_POD_SIZE * pod.depositTier };
 }
@@ -425,6 +431,11 @@ export interface Pod {
   creatorPoolId?: string;
   creatorId?: string;
   poolSequence?: number;
+  // The pool belongs to a partner organization (PARTNER_POOLS_SPEC.md): creatorId
+  // is the organization's id, not a member's, and nobody earns the 3%.
+  partnerPool?: boolean;
+  // Partner pods all start together, by this date at the latest.
+  startsBy?: string;
   heldSlots?: HeldSlot[];
   lastJoinAt?: string;
   // Missing deposits the buffer could not cover, by cycle week (members who
@@ -476,7 +487,7 @@ export interface CreatorProfile {
 }
 
 export type CreatorPoolStatus = 'OPEN' | 'CLOSED' | 'COMPLETED' | 'SUSPENDED';
-export type CreatorPoolCloseReason = 'CREATOR' | 'ENROLLMENT_PERIOD_ENDED' | 'FOLLOWER_CAP' | 'CREATOR_SUSPENDED';
+export type CreatorPoolCloseReason = 'CREATOR' | 'ENROLLMENT_PERIOD_ENDED' | 'FOLLOWER_CAP' | 'CREATOR_SUSPENDED' | 'ADMIN' | 'PARTNER_SUSPENDED';
 
 export interface CreatorPool {
   id: string;
@@ -494,6 +505,10 @@ export interface CreatorPool {
   creatorParticipates: boolean;
   // DIRECT: its pods run on Direct Pay (members pay each other). Absent: the wallet system.
   paymentRail?: 'DIRECT';
+  // Partner Pools: opened by an admin for an organization (creatorId is the
+  // PartnerOrg id), with its own pod size. Creator pools are always 20.
+  partnerPool?: boolean;
+  podSize?: number;
   status: CreatorPoolStatus;
   openedAt: string;
   enrollmentEndsAt: string;
@@ -503,6 +518,25 @@ export interface CreatorPool {
   podIds: string[];
   seatedCount: number;
   followerCap: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// An organization approved by an admin (usually from a pilot request) whose
+// people can join its pools with a private code or a verified work email.
+export interface PartnerOrg {
+  id: string; // partner_...
+  inquiryId?: string;
+  // Link name: themutualpool.com/p/<handle>
+  handle: string;
+  name: string;
+  contactName?: string;
+  // The account with this verified email sees the group's totals, never members.
+  contactEmail: string;
+  joinCode: string;
+  emailDomains: string[];
+  status: 'ACTIVE' | 'SUSPENDED';
+  approvedByName?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -1350,6 +1384,8 @@ export interface AuditLogEntry {
     | 'CREATOR_RESTORED'
     | 'CREATOR_ACCOUNT_CONNECTED'
     | 'CREATOR_POOL_OPENED'
+    | 'PARTNER_APPROVED'
+    | 'PARTNER_UPDATED'
     | 'CREATOR_POOL_CLOSED'
     | 'CREATOR_POOL_COMPLETED'
     | 'CREATOR_SEAT_TAKEN'
