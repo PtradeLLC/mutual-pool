@@ -88,7 +88,7 @@ export const PodCard: React.FC<PodCardProps> = ({
   const hasUserReceivedPayout = userMembership?.hasReceivedPayout || false;
 
   // Visual Emergency Indicator: triggered when the user is in their designated payout rotation week
-  const isDesignatedPayoutWeek = Boolean(
+  const isDesignatedPayoutWeek = !pod.partnerPool && Boolean(
     isMember &&
     pod.status === 'ACTIVE' &&
     (userRotationIndex + 1 === pod.currentCycleWeek) &&
@@ -148,7 +148,7 @@ export const PodCard: React.FC<PodCardProps> = ({
               ) : (
                 <>
                   <Users className="w-3 h-3 text-emerald-600" />
-                  <span>{t('pod.fullCapacityRequired')}</span>
+                  <span>{pod.partnerPool ? t(pod.status === 'FORMING' ? 'podPartner.startTitle' : 'podPartner.started') : t('pod.fullCapacityRequired')}</span>
                 </>
               )}
             </span>
@@ -236,11 +236,13 @@ export const PodCard: React.FC<PodCardProps> = ({
               <ShieldCheck className="w-4 h-4 text-[#005FB8] shrink-0" />
               <div>
                 <span className="font-bold block text-[#111827]">
-                  {t('pod.lineForPayout', { index: userMembership ? userMembership.rotationIndex + 1 : 1 })}
+                  {pod.partnerPool && pod.status === 'FORMING' ? t('podPartner.seatSaved') : t('pod.lineForPayout', { index: userMembership ? userMembership.rotationIndex + 1 : 1 })}
                 </span>
                 <span className="text-[11px] sm:text-xs text-[#005FB8]">
                   {userMembership?.hasReceivedPayout 
                     ? t('pod.payoutReceivedWeek', { week: userMembership.payoutCycleWeek })
+                    : pod.partnerPool
+                    ? (pod.status === 'FORMING' ? t('podPartner.drawnLater', { date: pod.startsBy ? new Date(pod.startsBy).toLocaleDateString() : '' }) : t('podPartner.payoutWeek', { week: (userMembership?.rotationIndex ?? 0) + 1, total: pod.totalCycles }))
                     : t('pod.nextUpInQueue')}
                 </span>
               </div>
@@ -325,7 +327,7 @@ export const PodCard: React.FC<PodCardProps> = ({
         )}
 
         {/* Thursday/Friday Platform Heartbeat Schedule Badge */}
-        <div className="mt-3 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[10.5px] text-slate-600 flex items-center justify-between">
+        {!pod.partnerPool && <div className="mt-3 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[10.5px] text-slate-600 flex items-center justify-between">
           <div className="flex items-center gap-1.5 font-medium">
             <Calendar className="w-3.5 h-3.5 text-[#005FB8] shrink-0" />
             <span>Auto-Debit: <strong>Thurs 12AM</strong> (${pod.depositTier})</span>
@@ -334,14 +336,14 @@ export const PodCard: React.FC<PodCardProps> = ({
             <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
             <span>Payouts: <strong>Fri 12AM</strong></span>
           </div>
-        </div>
+        </div>}
 
       </div>
 
       {/* Action Footer */}
       <div className="pt-3 border-t border-[#DDE1E6] flex items-center justify-between gap-2">
         <span className="text-[11px] text-[#6B7280]">
-          {isHosted ? t('hosted.host') : t('pod.creator')}: <strong className={isHosted ? 'text-[#005FB8]' : 'text-[#111827]'}>{pod.creatorName}</strong>
+          {pod.partnerPool ? t('podPartner.groupLabel') : isHosted ? t('hosted.host') : t('pod.creator')}: <strong className={isHosted ? 'text-[#005FB8]' : 'text-[#111827]'}>{pod.creatorName}</strong>
         </span>
 
         <div className="flex items-center gap-2">

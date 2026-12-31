@@ -86,6 +86,7 @@ const podById = (id: string) => need().pods().find(p => p && p.id === id) || nul
 /** The pod's host for the reward, or null (MutualPool-hosted, or the creator has left). */
 export function hostOf(pod: Pod): { userId: string; name: string } | null {
   if (!isDirectPod(pod) || pod.hostType === 'MUTUALPOOL') return null;
+  if (pod.partnerPool) return null; // an organization's pool pays nobody the 3%
   // A social media creator hosts their pool's pods without holding a slot.
   if (pod.creatorPoolId) return pod.creatorId ? { userId: pod.creatorId, name: pod.creatorName || 'Creator' } : null;
   const m = (pod.members || []).find(x => x && x.userId === pod.createdBy);

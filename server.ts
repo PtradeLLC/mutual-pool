@@ -36,7 +36,7 @@ import { addPushToken, removePushToken, sendPush, isValidPushToken } from './src
 import { appleAppSiteAssociation, androidAssetLinks, appReturnPage } from './src/server/appLinks';
 import { type SavingsTip, type SavingsTipsSettings, type TipSlot, defaultSavingsTipsSettings, nextSlot, dueSlot, writeTip, checkTip, tipProviders, renderTipEmail, unsubscribeUrl, verifyUnsubscribeToken, DRAFT_LEAD_MS, LATE_SEND_WINDOW_MS } from './src/server/savingsTips';
 import { IS_PRODUCTION, DEMO_MODE, DATA_DIR, assertProductionConfig, getAllowedOrigins, parseMoneyAmount, EARLY_SLOT_TENURE_DAYS, DEBIT_MANDATE_REQUIRED } from './src/server/runtime';
-import { planRotation, findEarlySlotViolation, trustTier, trustLabel, potCapUsd, POT_CAP_LADDER_USD, earlySlotsNeedSeasoned, creatorTrustRank, creatorTrustLabel } from './src/server/rotation';
+import { planRotation, findEarlySlotViolation, trustTier, trustLabel, potCapUsd, NEW_MEMBER_POT_CAP_USD, POT_CAP_LADDER_USD, earlySlotsNeedSeasoned, creatorTrustRank, creatorTrustLabel } from './src/server/rotation';
 import { createStorageAdapter, storageConfigProblems } from './src/server/storage';
 import { assessHardshipRisk } from './src/server/hardshipRisk';
 import { generateSpotCheckSchedule, nextCheckAfter, MISSED_GRACE_MS, MAX_CHECKS_PER_SHIFT } from './src/server/shiftSchedule';
@@ -95,7 +95,7 @@ import { FOURTHWALL_GEAR_CATALOG, INITIAL_GEAR_DESIGNS } from './src/services/fo
 import { createDemoFourthwall, createFourthwallClient, fourthwallConfigFromEnv, FourthwallApiError, FOURTHWALL_EXTERNAL_SOURCE, moneyValue, type FourthwallApi } from './src/server/fourthwallClient';
 import { suggestSetup, applySetupOverrides, productProblem, explainOrderProblem, createProductForDesign, sizesForColor, orderItems, parseShipTo, externalOrderRequest, placeOrderOnce, recordOrder, applyOrderStatus, orderFromWebhook, findDesignForOrder } from './src/server/gearFulfillment';
 import { GearDesignOrder, FourthwallGearSetup, PhotoSpotCheck, CampaignShiftLog, MIN_POD_SIZE, MAX_POD_SIZE, isValidPodSize, capFormingPodSize } from './src/types';
-import type { CreatorProfile, CreatorPool, CreatorWaitlistEntry, CreatorTaxForm, CreatorPoolCloseReason, SocialPlatform, TaxClassification, DebitAuthorizationEvidence } from './src/types';
+import type { CreatorProfile, CreatorPool, CreatorWaitlistEntry, PartnerOrg, CreatorTaxForm, CreatorPoolCloseReason, SocialPlatform, TaxClassification, DebitAuthorizationEvidence } from './src/types';
 import { SOCIAL_PLATFORMS } from './src/types';
 import type { GearColor, GearPrintZone, GearDesignZoneConfig } from './src/types';
 import sharp from 'sharp';
@@ -118,6 +118,11 @@ import {
   creatorPoolsEnabled, creatorPoolDirectAgreementText, CREATOR_POOL_DIRECT_AGREEMENT_VERSION, CREATOR_TERMS_DIRECT_VERSION,
 } from './src/server/creatorPools';
 import {
+  partnerPoolsEnabled, evenSplit, newJoinCode, normalizeJoinCode, parseEmailDomains, suggestHandle, partnerAccess, isPartnerContact,
+  partnerPoolAgreementText, PARTNER_AGREEMENT_VERSION, PARTNER_DEPOSITS, PARTNER_MEMBER_CAP, PARTNER_POD_SIZE_MIN, PARTNER_POD_SIZE_MAX,
+  PARTNER_POD_SIZE_DEFAULT, PARTNER_ENROLLMENT_DAYS_DEFAULT, PARTNER_ENROLLMENT_DAYS_MAX,
+} from './src/server/partnerPools';
+import {
   defaultHeroSettings, applySettingsPatch, trendDedupeKey, isDuplicateTrend, evaluateCampaignPolicy, campaignWindow, scheduleProblem,
   liveState, pickActiveCampaign, scheduledDiscoveryDue, nextScheduledRefresh, refreshSlots, monthlyDaysOf, emptyCounts, addCounts, clickThroughRate, engagementScore, contentFromConcept, buildImagePrompt,
   HERO_CATEGORIES, ENGAGEMENT_WEIGHTS, LIMITS as HERO_LIMITS, sensitiveTopics, normalizeCampaignSlides, slideOrder,
@@ -136,6 +141,7 @@ import {
 import type { FinancialProfile, SavingsRange, ExpenseRecord, SavingsPurposeId } from './src/lib/financialAwareness';
 import { taxIdKey, encryptTaxId, decryptTaxId, normalizeTaxId, csvCell } from './src/server/taxIdCrypto';
 import { isCreatorPoolsQuestion, creatorPoolsAnswer, CREATOR_POOLS_BRIEF, CREATOR_POOLS_DIRECT_BRIEF, CREATOR_POOLS_COMING_SOON_BRIEF } from './src/lib/creatorPoolsKnowledge';
+import { isPartnerPoolsQuestion, partnerPoolsAnswer, partnerPoolsBrief, POD_SIZE_BRIEF } from './src/lib/partnerPoolsKnowledge';
 import { isDirectPayQuestion, directPayAnswer, DIRECT_PAY_RULES } from './src/lib/directPayKnowledge';
 import { isCampaignQuestion, campaignAnswer, CAMPAIGN_RULES } from './src/lib/campaignKnowledge';
 import {
@@ -2673,6 +2679,7 @@ let achCollections: AchCollection[] = [];
 // "notify me" list for each creator, and W-9s (tax ID encrypted).
 let creatorProfiles: CreatorProfile[] = [];
 let creatorPools: CreatorPool[] = [];
+let partnerOrgs: PartnerOrg[] = [];
 let creatorWaitlist: CreatorWaitlistEntry[] = [];
 let creatorTaxForms: CreatorTaxForm[] = [];
 // Brand campaigns are a server-side catalog: advertisers submit, MutualPool
@@ -4272,6 +4279,8 @@ app.get(['/api/health', '/health'], (req, res) => {
       }
       const isAdmin = checkIsAdmin(req);
       if (!isAdmin && !isPodMember(pod, user) && !isPodCreator(pod, user)) {
+        // Who is in an organization's pod is between its members.
+        if (pod.partnerPool) return res.status(404).json({ error: 'Pod not found' });
         return res.json(toPodView(pod, user, false));
       }
 
@@ -10455,7 +10464,7 @@ app.post('/api/campaigns/advertiser-inquiry', async (req: Request, res: Response
 
 // --- PARTNERS PAGE: pilot requests from employers, fleets, unions and platforms ---
 let partnerInquiries: any[] = [];
-const PARTNER_TYPES = new Set(['fleet', 'warehouse', 'hospitality', 'union', 'platform', 'other']);
+const PARTNER_TYPES = new Set(['fleet', 'warehouse', 'hospitality', 'union', 'church', 'platform', 'other']);
 const PARTNER_INTERESTS = new Set(['pods', 'perks', 'payroll', 'apparel', 'cobrand']);
 const PARTNER_STATUSES = new Set(['NEW', 'CONTACTED', 'WON', 'DECLINED']);
 
@@ -10755,7 +10764,7 @@ function buildJourneys(): UserJourney[] {
     if (!p.creatorPoolId && p.createdBy && !optedOut.has(p.createdBy)) set(p.createdBy, 'pod_created', p.createdAt);
     for (const m of p.members || []) {
       if (!m?.userId || optedOut.has(m.userId)) continue;
-      if (p.creatorPoolId) {
+      if (p.creatorPoolId && !p.partnerPool) {
         if (m.userId !== p.creatorId) {
           set(m.userId, 'follower_seated', m.joinedAt);
           if (pool && !optedOut.has(pool.creatorId)) set(pool.creatorId, 'creator_first_follower', m.joinedAt);
@@ -10774,7 +10783,7 @@ function buildJourneys(): UserJourney[] {
     set(c.userId, 'creator_approved', c.approvedAt);
   }
   for (const pool of creatorPools) {
-    if (pool && !optedOut.has(pool.creatorId)) set(pool.creatorId, 'creator_pool_opened', pool.openedAt);
+    if (pool && !pool.partnerPool && !optedOut.has(pool.creatorId)) set(pool.creatorId, 'creator_pool_opened', pool.openedAt);
   }
   return Array.from(out.values());
 }
@@ -12890,6 +12899,7 @@ function joinablePoolOf(creatorId: string, now: Date): CreatorPool | undefined {
   const pool = openPoolOf(creatorId);
   return pool && !poolClosedReason(pool, now) && isDirectPool(pool) === directPayEnabled() ? pool : undefined;
 }
+const podSizeOfPool = (pool: CreatorPool): number => (pool.partnerPool && pool.podSize) || CREATOR_POD_SIZE;
 function creatorLink(handle: string): string {
   return `${appUrl()}/c/${handle}`;
 }
@@ -12996,24 +13006,25 @@ function createPoolPod(pool: CreatorPool, now: Date): Pod {
   const existing = poolPodsOf(pool);
   const seq = (existing.length ? Math.max(...existing.map(p => p.poolSequence || 0)) : 0) + 1;
   const nowIso = now.toISOString();
-  const id = `pod_cp_${pool.id.slice(-6)}_${seq}_${crypto.randomBytes(3).toString('hex')}`;
+  const size = podSizeOfPool(pool);
+  const id = `pod_${pool.partnerPool ? 'pp' : 'cp'}_${pool.id.slice(-6)}_${seq}_${crypto.randomBytes(3).toString('hex')}`;
   const pod: Pod = {
     id,
     name: `${pool.name} · Pod ${seq}`,
     description: pool.description || `${pool.creatorName}'s savings pool`,
-    category: 'Creator Pool',
+    category: pool.partnerPool ? 'Partner Pool' : 'Creator Pool',
     podType: 'TRUSTED_CIRCLE',
     activationPolicy: 'WHEN_FULL',
     inviteWindowDays: 0,
     autoOpenOnExpire: false,
     inviteCode: crypto.randomBytes(4).toString('hex').toUpperCase(),
     invitedContacts: [],
-    sizeTier: CREATOR_POD_SIZE,
+    sizeTier: size,
     depositTier: pool.depositTier,
     status: 'FORMING',
     currentCycleWeek: 1,
-    totalCycles: CREATOR_POD_SIZE,
-    agreementVersion: agreementVersionFor(isDirectPool(pool)),
+    totalCycles: size,
+    agreementVersion: pool.partnerPool ? PARTNER_AGREEMENT_VERSION : agreementVersionFor(isDirectPool(pool)),
     // Direct Pay: members pay each other, with the safety net, like every live pod.
     ...(isDirectPool(pool) ? { paymentRail: 'DIRECT' as const, directPayFeeModel: 'SAFETY_NET' as const } : {}),
     holdingFinAccountId: `fa_pod_holding_${Date.now()}`,
@@ -13022,7 +13033,7 @@ function createPoolPod(pool: CreatorPool, now: Date): Pod {
     createdAt: nowIso,
     members: [],
     memberCount: 0,
-    weeklyPoolTarget: CREATOR_POD_SIZE * pool.depositTier,
+    weeklyPoolTarget: size * pool.depositTier,
     currentWeeklyCollected: 0,
     welcomeMatchGranted: false,
     welcomeMatchAmountUsd: 0,
@@ -13035,7 +13046,8 @@ function createPoolPod(pool: CreatorPool, now: Date): Pod {
     creatorLastInRotation: false,
     systemEscrowActive: false,
     systemEscrowDrawnUsd: 0,
-    creatorHostRewardRate: FEES.hostRewardRate,
+    creatorHostRewardRate: pool.partnerPool ? 0 : FEES.hostRewardRate,
+    ...(pool.partnerPool ? { partnerPool: true, startsBy: pool.enrollmentEndsAt } : {}),
     creatorPoolId: pool.id,
     creatorId: pool.creatorId,
     poolSequence: seq,
@@ -13198,6 +13210,7 @@ function openCreatorSeat(pool: CreatorPool, userId: string): { pod: Pod; vacancy
 // Take a seat for free. With `openSeatIn`, the open seat of that running pod
 // (catch-up payments first); otherwise the pod that is filling, or a new one,
 // which starts when this seat fills it. Synchronous, so a seat is taken once.
+// Partner pods don't start here: they start together when sign-up closes.
 function seatDirectMember(pool: CreatorPool, user: User, opts: {
   signatureName: string;
   evidence: DebitAuthorizationEvidence;
@@ -13216,7 +13229,7 @@ function seatDirectMember(pool: CreatorPool, user: User, opts: {
     member = fillSeat(pod, user, opts.signatureName, now).member;
     member.authorization = opts.evidence;
   } else {
-    const choice = chooseSeat(poolPodsOf(pool), user.id);
+    const choice = chooseSeat(poolPodsOf(pool), user.id, podSizeOfPool(pool));
     kind = choice.kind === 'FORMING' ? 'FORMING' : 'NEW_POD';
     pod = choice.kind === 'FORMING' ? choice.pod : createPoolPod(pool, now);
     member = {
@@ -13240,7 +13253,9 @@ function seatDirectMember(pool: CreatorPool, user: User, opts: {
     if (!opts.asCreator) {
       createNotification({
         userId: user.id, type: 'POD_JOINED', title: `You're in "${pod.name}"`,
-        message: `${pod.members.length} of ${CREATOR_POD_SIZE} seats are taken. The pod starts as soon as it's full, and your payout week is drawn then. Nothing to pay until it starts.`,
+        message: pool.partnerPool
+          ? `Your seat is saved. ${pool.creatorName}'s pods start together when sign-up closes, by ${etDateTime(pool.enrollmentEndsAt)}. We'll tell you your pod and payout week then. Nothing to pay until it starts.`
+          : `${pod.members.length} of ${CREATOR_POD_SIZE} seats are taken. The pod starts as soon as it's full, and your payout week is drawn then. Nothing to pay until it starts.`,
         podId: pod.id, podName: pod.name,
       });
     }
@@ -13251,7 +13266,7 @@ function seatDirectMember(pool: CreatorPool, user: User, opts: {
   addAuditLog(pod.id, user.id, member.displayName, 'CREATOR_SEAT_TAKEN',
     `${member.displayName} took ${kind === 'HELD' ? 'an open seat' : 'a seat'} in "${pod.name}" (Direct Pay, nothing charged). Agreement ${opts.evidence.agreementVersion} signed as "${opts.signatureName}".`,
     { poolId: pool.id, kind, rotationIndex: member.rotationIndex, agreementTextSha256: opts.evidence.agreementTextSha256 });
-  if (pod.status === 'FORMING' && pod.members.length >= CREATOR_POD_SIZE) startCreatorPod(pod, now, true);
+  if (!pool.partnerPool && pod.status === 'FORMING' && pod.members.length >= CREATOR_POD_SIZE) startCreatorPod(pod, now, true);
   if (!opts.asCreator && pool.status === 'OPEN' && pool.seatedCount >= pool.followerCap) closeCreatorPool(pool, 'FOLLOWER_CAP', now);
   savePodsToDisk();
   requestFlush();
@@ -13265,7 +13280,7 @@ function releaseUnreadySeats(pod: Pod): void {
     const problem = directSeatProblem(userById(m.userId));
     if (!problem) continue;
     returnCreatorSeat(pod, m, `not ready when the pod was starting: ${problem.error}`);
-    createNotification({ userId: m.userId, type: 'STATUS_CHANGE', title: 'Your seat was released', message: `"${pod.name}" was ready to start, but your account wasn't: ${problem.message} You can take a new seat through ${pod.creatorName}'s link while enrollment is open.`, podName: pod.name });
+    createNotification({ userId: m.userId, type: 'STATUS_CHANGE', title: 'Your seat was released', message: `"${pod.name}" was ready to start, but your account wasn't: ${problem.message} ${pod.partnerPool ? `You owe nothing. You can join ${pod.creatorName}'s next group when it opens.` : `You can take a new seat through ${pod.creatorName}'s link while enrollment is open.`}`, podName: pod.name });
   }
 }
 
@@ -13429,8 +13444,63 @@ function resolveStalledPod(pod: Pod, pool: CreatorPool, now: Date): void {
   pool.updatedAt = now.toISOString();
 }
 
+// Partner Pools: sign-up has closed. Release members who can no longer pay or be
+// paid, split everyone evenly over as few pods as possible, and start them all.
+function startPartnerPods(pool: CreatorPool, now: Date): void {
+  const forming = poolPodsOf(pool).filter(p => p.status === 'FORMING').sort((a, b) => (a.poolSequence || 0) - (b.poolSequence || 0));
+  if (!forming.length) return;
+  const suspended = pool.status === 'SUSPENDED';
+  if (!suspended) forming.forEach(releaseUnreadySeats);
+  const members = forming.flatMap(p => p.members);
+  const sizes = suspended ? [] : evenSplit(members.length, podSizeOfPool(pool));
+  if (!sizes.length) {
+    for (const pod of forming) {
+      for (const m of [...pod.members]) {
+        returnCreatorSeat(pod, m, suspended ? 'the organization was suspended' : 'not enough people joined');
+        createNotification({ userId: m.userId, type: 'STATUS_CHANGE', title: 'Your seat was released', message: `${suspended ? `${pool.creatorName}'s savings group was stopped` : `Not enough people joined ${pool.creatorName}'s savings group`}, so your seat was released. You owe nothing.`, podName: pod.name });
+      }
+    }
+  }
+  let next = 0;
+  const starting = forming.slice(0, sizes.length);
+  starting.forEach((pod, i) => {
+    const mine = members.slice(next, next + sizes[i]);
+    next += sizes[i];
+    mine.forEach((m, idx) => { m.podId = pod.id; m.rotationIndex = idx; });
+    pod.members = mine;
+    pod.memberCount = mine.length;
+    pod.sizeTier = mine.length;
+  });
+  const dropped = new Set(forming.slice(sizes.length).map(p => p.id));
+  if (dropped.size) {
+    pods = pods.filter(p => p && !dropped.has(p.id));
+    pool.podIds = pool.podIds.filter(id => !dropped.has(id));
+  }
+  pool.updatedAt = now.toISOString();
+  if (sizes.length) {
+    addAuditLog(undefined, 'SYSTEM', 'MutualPool Partner Pools', 'CREATOR_POOL_CLOSED', `"${pool.name}": ${members.length} people split into ${sizes.length} pod${sizes.length === 1 ? '' : 's'} (${sizes.join(', ')}).`, { poolId: pool.id, sizes });
+  }
+  for (const pod of starting) startCreatorPod(pod, now);
+  savePodsToDisk();
+  requestFlush();
+}
+
+function closePartnerPool(pool: CreatorPool, reason: CreatorPoolCloseReason, now: Date): void {
+  pool.status = reason === 'PARTNER_SUSPENDED' ? 'SUSPENDED' : 'CLOSED';
+  pool.closedAt = now.toISOString();
+  pool.closedReason = reason;
+  pool.updatedAt = pool.closedAt;
+  startPartnerPods(pool, now);
+  const running = poolPodsOf(pool).filter(p => p.status === 'ACTIVE');
+  const why = reason === 'FOLLOWER_CAP' ? `it reached ${pool.followerCap} people` : reason === 'ENROLLMENT_PERIOD_ENDED' ? 'its sign-up period ended' : reason === 'PARTNER_SUSPENDED' ? 'the partner was suspended' : 'an administrator closed it';
+  addAuditLog(undefined, pool.creatorId, pool.creatorName, 'CREATOR_POOL_CLOSED', `Sign-up for "${pool.name}" closed: ${why}.`, { poolId: pool.id, reason, seatedCount: pool.seatedCount });
+  notifyAdmins({ type: 'STATUS_CHANGE', title: `Partner sign-up closed: ${pool.creatorName}`, message: `"${pool.name}" closed because ${why}. ${running.length ? `${running.length} pod${running.length === 1 ? '' : 's'} started with ${running.map(p => p.members.length).join(', ')} members.` : 'No pod started.'}`, metadata: { poolId: pool.id } });
+  maybeCompletePool(pool, now);
+}
+
 function closeCreatorPool(pool: CreatorPool, reason: CreatorPoolCloseReason, now: Date): void {
   if (pool.status !== 'OPEN') return;
+  if (pool.partnerPool) return closePartnerPool(pool, reason, now);
   pool.status = reason === 'CREATOR_SUSPENDED' ? 'SUSPENDED' : 'CLOSED';
   pool.closedAt = now.toISOString();
   pool.closedReason = reason;
@@ -13459,7 +13529,7 @@ function maybeCompletePool(pool: CreatorPool, now = new Date()): boolean {
   pool.completedAt = now.toISOString();
   pool.updatedAt = pool.completedAt;
   addAuditLog(undefined, pool.creatorId, pool.creatorName, 'CREATOR_POOL_COMPLETED', `Every pod in "${pool.name}" has completed (${poolPods.length} pod${poolPods.length === 1 ? '' : 's'}).`, { poolId: pool.id });
-  createNotification({ userId: pool.creatorId, type: 'POD_COMPLETED', title: '🎉 Your pool is complete', message: `Every pod in "${pool.name}" has paid out all its members.`, metadata: { poolId: pool.id } });
+  if (!pool.partnerPool) createNotification({ userId: pool.creatorId, type: 'POD_COMPLETED', title: '🎉 Your pool is complete', message: `Every pod in "${pool.name}" has paid out all its members.`, metadata: { poolId: pool.id } });
   return true;
 }
 
@@ -13473,10 +13543,10 @@ function completeCreatorPod(pod: Pod): void {
   notifyPodMembers(pod, {
     type: 'POD_COMPLETED',
     title: '🎉 Pod complete',
-    message: `Every member of "${pod.name}" has been paid. Members who made every ${isDirectPod(pod) ? 'payment' : 'deposit'} can now be in up to 3 creator pods at a time.`,
+    message: `Every member of "${pod.name}" has been paid. Members who made every ${isDirectPod(pod) ? 'payment' : 'deposit'} can now be in up to 3 ${pod.partnerPool ? 'group' : 'creator'} pods at a time.`,
     metadata: { completedAt: nowIso },
   });
-  if (pod.creatorId && !pod.members.some(m => m && m.userId === pod.creatorId)) {
+  if (pod.creatorId && !pod.partnerPool && !pod.members.some(m => m && m.userId === pod.creatorId)) {
     createNotification({ userId: pod.creatorId, type: 'POD_COMPLETED', title: `Pod ${pod.poolSequence} is complete`, message: `Every member of "${pod.name}" has been paid out.`, podId: pod.id, podName: pod.name });
   }
   const pool = creatorPools.find(p => p && p.id === pod.creatorPoolId);
@@ -13610,6 +13680,11 @@ function runCreatorPoolTick(now: Date): number {
   let changes = 0;
   for (const pool of [...creatorPools]) {
     if (!pool) continue;
+    // Switched off: nothing new starts; pods already running carry on.
+    if (pool.partnerPool && !partnerPoolsOn()) {
+      if (maybeCompletePool(pool, now)) changes += 1;
+      continue;
+    }
     if (pool.status === 'OPEN') {
       const reason = poolClosedReason(pool, now);
       if (reason === 'ENROLLMENT_PERIOD_ENDED' || reason === 'FOLLOWER_CAP') {
@@ -13617,7 +13692,13 @@ function runCreatorPoolTick(now: Date): number {
         changes += 1;
       }
     }
-    for (const pod of poolPodsOf(pool)) {
+    // Partner pods don't stall: they start together when sign-up closes (again here if that was interrupted).
+    if (pool.partnerPool) {
+      if (pool.status !== 'OPEN' && poolPodsOf(pool).some(p => p.status === 'FORMING')) {
+        startPartnerPods(pool, now);
+        changes += 1;
+      }
+    } else for (const pod of poolPodsOf(pool)) {
       if (pod.status === 'FORMING' && isStalled(pod, pool, now)) {
         resolveStalledPod(pod, pool, now);
         changes += 1;
@@ -14002,10 +14083,12 @@ app.get('/api/pods/:id/creator-agreement', (req: Request, res: Response) => {
   if (!member && pod.creatorId !== user.id && !checkIsAdmin(req)) return res.status(403).json({ error: 'FORBIDDEN' });
   const pool = creatorPools.find(p => p && p.id === pod.creatorPoolId);
   const creatorName = creatorProfileOf(pod.creatorId)?.displayName || pool?.creatorName || pod.creatorName;
-  const text = agreementTextFor(isDirectPod(pod), { creatorName, depositTier: pod.depositTier });
+  const text = pool?.partnerPool
+    ? partnerPoolAgreementText({ orgName: pool.creatorName, depositTier: pool.depositTier, podSize: podSizeOfPool(pool) })
+    : agreementTextFor(isDirectPod(pod), { creatorName, depositTier: pod.depositTier });
   const auth = member?.authorization;
   res.json({
-    version: agreementVersionFor(isDirectPod(pod)),
+    version: pod.partnerPool ? PARTNER_AGREEMENT_VERSION : agreementVersionFor(isDirectPod(pod)),
     text,
     creatorName,
     signature: member ? {
@@ -14031,6 +14114,289 @@ app.post('/api/c/:handle/waitlist', publicFormRateLimiter, (req: Request, res: R
     requestFlush();
   }
   res.json({ success: true });
+});
+
+// --- Partner Pools (PARTNER_POOLS_SPEC.md) ---------------------------------------
+// An admin approves an organization and opens a pool for its people. They join
+// at /p/<handle> with a private code or a verified work email. The organization
+// sees totals only. Off until PARTNER_POOLS_ENABLED=true; needs Direct Pay.
+
+function partnerPoolsOn(): boolean {
+  return partnerPoolsEnabled() && directPayEnabled();
+}
+const partnerPoolsOffResponse = (res: Response) => res.status(409).json({ error: 'PARTNER_POOLS_OFF', message: "Group savings pools aren't open yet." });
+const partnerByHandle = (raw: unknown): PartnerOrg | undefined => partnerOrgs.find(o => o && o.handle === normalizeHandle(raw));
+const partnerPoolsOf = (org: PartnerOrg): CreatorPool[] => creatorPools.filter(p => p && p.partnerPool && p.creatorId === org.id).sort((a, b) => b.sequence - a.sequence);
+const partnerLink = (org: PartnerOrg): string => `${appUrl()}/p/${org.handle}?code=${org.joinCode}`;
+
+// Totals only: nothing here can say who joined, who is behind or who is paid when.
+function partnerPoolTotals(pool: CreatorPool) {
+  const count = (s: Pod['status']) => poolPodsOf(pool).filter(p => p.status === s).length;
+  return {
+    id: pool.id,
+    name: pool.name,
+    status: pool.status,
+    depositTier: pool.depositTier,
+    podSize: podSizeOfPool(pool),
+    joined: pool.seatedCount,
+    memberCap: pool.followerCap,
+    signUpEndsAt: pool.enrollmentEndsAt,
+    podsRunning: count('ACTIVE') + count('PAUSED'),
+    podsCompleted: count('COMPLETED'),
+  };
+}
+
+function publicPartnerView(org: PartnerOrg, viewer: User | null, code: unknown, req: Request) {
+  const now = new Date();
+  const on = partnerPoolsOn();
+  const v = viewer ? userById(viewer.id) || viewer : null;
+  const contact = isPartnerContact(org, v);
+  const pools = partnerPoolsOf(org);
+  const mine = v ? pools.flatMap(poolPodsOf).filter(p => p.status !== 'COMPLETED' && p.members.some(m => m && m.userId === v.id)) : [];
+  const access = contact || mine.length > 0 || partnerAccess(org, code, v) !== null;
+  const open = on && access ? pools.find(p => !poolClosedReason(p, now)) : undefined;
+  const size = open ? podSizeOfPool(open) : 0;
+  const payout = open ? (size - 1) * open.depositTier : 0;
+  const done = v ? cleanCompletedPods(v) : 0;
+  return {
+    comingSoon: !on,
+    partner: { handle: org.handle, name: org.name },
+    access,
+    codeRejected: Boolean(normalizeJoinCode(code)) && normalizeJoinCode(code) !== org.joinCode,
+    workEmailAccepted: org.emailDomains.length > 0,
+    pool: open ? {
+      id: open.id,
+      name: open.name,
+      description: open.description,
+      depositTier: open.depositTier,
+      podSize: size,
+      payoutUsd: payout,
+      payoutAfterFeeUsd: roundCents(payout * (1 - FEES.payoutFeeRate)),
+      safetyNetFeeUsd: roundCents(open.depositTier * FEES.depositFeeRate),
+      signUpEndsAt: open.enrollmentEndsAt,
+      memberCap: open.followerCap,
+      agreementVersion: PARTNER_AGREEMENT_VERSION,
+      agreementText: partnerPoolAgreementText({ orgName: org.name, depositTier: open.depositTier, podSize: size }),
+    } : null,
+    viewer: v ? {
+      signedIn: true,
+      inUS: ((req as any).country || US_CONFIG).countryCode === 'US',
+      kycVerified: v.kycStatus === 'VERIFIED',
+      restricted: Boolean(restrictionFor(v) || v.riskHold || v.isHardshipInactive),
+      hasPayoutMethod: (v.payoutMethods || []).length > 0,
+      hasFeeMethod: hasFeeBilling(v),
+      feesOverdue: feesRestricted(v),
+      potLimitMessage: open ? partnerPotProblem(v, open)?.message || null : null,
+      podLimit: followerPodLimit(done),
+      activePods: activeCreatorPodCount(pods, v.id),
+      myPods: mine.map(p => ({ id: p.id, name: p.name, status: p.status })),
+    } : { signedIn: false },
+    host: contact ? { link: partnerLink(org), pools: pools.map(partnerPoolTotals) } : null,
+  };
+}
+
+// The live join limit: how big a pot a member may join grows with completed pods.
+function partnerPotProblem(user: User, pool: CreatorPool) {
+  return potCapProblem(user, { sizeTier: podSizeOfPool(pool), depositTier: pool.depositTier } as Pod);
+}
+
+app.get('/api/p/:handle', (req: Request, res: Response) => {
+  const org = partnerByHandle(req.params.handle);
+  if (!org) return res.status(404).json({ error: 'PARTNER_NOT_FOUND', message: 'We could not find this group.' });
+  if (org.status !== 'ACTIVE') return res.status(410).json({ error: 'PARTNER_UNAVAILABLE', message: "This group isn't available." });
+  res.json(publicPartnerView(org, getCurrentUser(req), req.query.code, req));
+});
+
+app.post('/api/p/:handle/join', (req: Request, res: Response) => {
+  if (!partnerPoolsOn()) return partnerPoolsOffResponse(res);
+  const signedIn = getCurrentUser(req);
+  if (!signedIn) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Sign in to take your seat.' });
+  const org = partnerByHandle(req.params.handle);
+  if (!org || org.status !== 'ACTIVE') return res.status(404).json({ error: 'PARTNER_NOT_FOUND', message: "This group isn't available." });
+  const user = userById(signedIn.id) || signedIn;
+  const b = req.body || {};
+  // The contact would otherwise see the payments of the people in their pod.
+  if (isPartnerContact(org, user)) return res.status(403).json({ error: 'PARTNER_CONTACT', message: `You manage this group for ${org.name}, so you can't also save in it. That keeps your people's payments private from you.` });
+  if (!partnerAccess(org, b.code, user)) return res.status(403).json({ error: 'CODE_REQUIRED', message: `Enter the join code from ${org.name} to take a seat.` });
+  const now = new Date();
+  const pool = partnerPoolsOf(org).find(p => !poolClosedReason(p, now));
+  if (!pool) return res.status(409).json({ error: 'POOL_CLOSED', message: `Sign-up is closed. Ask ${org.name} when the next group opens.` });
+  const country = (req as any).country || US_CONFIG;
+  if (country.countryCode !== 'US') return res.status(403).json({ error: 'US_ONLY', message: "Group pools aren't available in your country yet." });
+  const problem = directSeatProblem(user);
+  if (problem) return res.status(problem.status).json({ error: problem.error, message: problem.message });
+  if (poolPodsOf(pool).some(p => p.members.some(m => m && m.userId === user.id))) return res.status(409).json({ error: 'ALREADY_IN', message: 'You already have a seat in this group.' });
+  const potProblem = partnerPotProblem(user, pool);
+  if (potProblem) return res.status(403).json(potProblem);
+  const limit = followerPodLimit(cleanCompletedPods(user));
+  if (activeCreatorPodCount(pods, user.id) >= limit) {
+    return res.status(403).json({ error: 'POD_LIMIT', message: limit === 1 ? "You're already in a group pod. After you complete your first pod, you can be in up to 3 at a time." : "You're already in 3 group pods, the most at one time." });
+  }
+  const signatureName = typeof b.signatureName === 'string' ? b.signatureName.trim().slice(0, 120) : '';
+  if (b.agreementAccepted !== true || signatureName.length < 2) return res.status(400).json({ error: 'AGREEMENT_REQUIRED', message: 'Read and sign the agreement to take your seat.' });
+  // They sign the exact terms they were shown (a new pool can have another size or amount).
+  if (b.agreementVersion !== PARTNER_AGREEMENT_VERSION || b.poolId !== pool.id) return res.status(409).json({ error: 'AGREEMENT_CHANGED', message: 'The agreement was updated. Please read it again before signing.' });
+  const text = partnerPoolAgreementText({ orgName: org.name, depositTier: pool.depositTier, podSize: podSizeOfPool(pool) });
+  const taken = seatDirectMember(pool, user, {
+    signatureName,
+    now,
+    evidence: {
+      at: now.toISOString(), ip: req.ip, userAgent: String(req.headers['user-agent'] || '').slice(0, 300), agreementVersion: PARTNER_AGREEMENT_VERSION,
+      agreementTextSha256: sha256Hex(text), signatureName, mandateId: user.feeBilling?.mandateId, mandateLast4: user.feeBilling?.last4,
+    },
+  });
+  // The last seat closes sign-up, which can move them to another pod.
+  const pod = poolPodsOf(pool).find(p => p.members.some(m => m && m.userId === user.id)) || taken.pod;
+  const member = pod.members.find(m => m && m.userId === user.id);
+  res.json({ success: true, pod: { id: pod.id, name: pod.name, status: pod.status }, payoutWeek: pod.status === 'ACTIVE' && member ? member.rotationIndex + 1 : null, startsBy: pool.enrollmentEndsAt, user });
+});
+
+function requirePartnerAdmin(req: Request, res: Response): User | null {
+  const admin = getCurrentUser(req);
+  if (!admin || !checkIsAdmin(req)) { res.status(403).json({ error: 'Access denied. Administrator role required.' }); return null; }
+  return admin;
+}
+const partnerAdminView = () => ({
+  enabled: partnerPoolsOn(),
+  limits: { podSizeMin: PARTNER_POD_SIZE_MIN, podSizeMax: PARTNER_POD_SIZE_MAX, podSizeDefault: PARTNER_POD_SIZE_DEFAULT, deposits: PARTNER_DEPOSITS, memberCap: PARTNER_MEMBER_CAP, daysDefault: PARTNER_ENROLLMENT_DAYS_DEFAULT, daysMax: PARTNER_ENROLLMENT_DAYS_MAX, newMemberPotCapUsd: NEW_MEMBER_POT_CAP_USD },
+  partners: partnerOrgs.map(o => ({ ...o, link: partnerLink(o), pools: partnerPoolsOf(o).map(partnerPoolTotals) })),
+});
+
+app.get('/api/admin/partners', (req: Request, res: Response) => {
+  if (!requirePartnerAdmin(req, res)) return;
+  res.json(partnerAdminView());
+});
+
+// Approve the organization behind a pilot request. Nothing opens and nobody is emailed.
+app.post('/api/admin/partner-inquiries/:id/approve', (req: Request, res: Response) => {
+  const admin = requirePartnerAdmin(req, res);
+  if (!admin) return;
+  const inquiry = partnerInquiries.find(q => q.id === req.params.id);
+  if (!inquiry) return res.status(404).json({ error: 'Request not found' });
+  if (partnerOrgs.some(o => o.inquiryId === inquiry.id)) return res.status(409).json({ error: 'ALREADY_APPROVED', message: 'This organization is already a partner.' });
+  const parsed = parseEmailDomains(req.body?.emailDomains);
+  if (parsed.problem) return res.status(400).json({ error: 'INVALID_DOMAIN', message: parsed.problem });
+  const nowIso = new Date().toISOString();
+  const org: PartnerOrg = {
+    id: newLedgerId('partner'),
+    inquiryId: inquiry.id,
+    handle: suggestHandle(inquiry.orgName, h => Boolean(partnerByHandle(h))),
+    name: String(inquiry.orgName).replace(/\s+/g, ' ').trim().slice(0, 80),
+    contactName: inquiry.contactName,
+    contactEmail: String(inquiry.contactEmail).trim().toLowerCase(),
+    joinCode: newJoinCode(),
+    emailDomains: parsed.domains,
+    status: 'ACTIVE',
+    approvedByName: admin.displayName || 'Admin',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  partnerOrgs.unshift(org);
+  inquiry.status = 'WON';
+  inquiry.statusUpdatedAt = nowIso;
+  inquiry.statusUpdatedBy = admin.displayName || 'Admin';
+  addAuditLog(undefined, admin.id, admin.displayName, 'PARTNER_APPROVED', `Approved ${org.name} as a partner.`, { partnerId: org.id, inquiryId: inquiry.id });
+  requestFlush();
+  res.json({ ...partnerAdminView(), inquiry });
+});
+
+// Change the work email domains, replace the join code, or suspend/reactivate.
+app.post('/api/admin/partners/:id', (req: Request, res: Response) => {
+  const admin = requirePartnerAdmin(req, res);
+  if (!admin) return;
+  const org = partnerOrgs.find(o => o.id === req.params.id);
+  if (!org) return res.status(404).json({ error: 'PARTNER_NOT_FOUND', message: 'Partner not found.' });
+  const b = req.body || {};
+  const changes: string[] = [];
+  if (b.emailDomains !== undefined) {
+    const parsed = parseEmailDomains(b.emailDomains);
+    if (parsed.problem) return res.status(400).json({ error: 'INVALID_DOMAIN', message: parsed.problem });
+    org.emailDomains = parsed.domains;
+    changes.push('work email domains');
+  }
+  if (b.newCode === true) {
+    org.joinCode = newJoinCode();
+    changes.push('join code');
+  }
+  if ((b.status === 'ACTIVE' || b.status === 'SUSPENDED') && b.status !== org.status) {
+    org.status = b.status;
+    changes.push(b.status === 'SUSPENDED' ? 'suspended' : 'reactivated');
+    // Pods already running carry on; people still waiting get their seats released.
+    if (org.status === 'SUSPENDED') for (const pool of partnerPoolsOf(org)) closeCreatorPool(pool, 'PARTNER_SUSPENDED', new Date());
+  }
+  if (changes.length) {
+    org.updatedAt = new Date().toISOString();
+    addAuditLog(undefined, admin.id, admin.displayName, 'PARTNER_UPDATED', `Updated partner ${org.name}: ${changes.join(', ')}.`, { partnerId: org.id });
+    requestFlush();
+  }
+  res.json(partnerAdminView());
+});
+
+app.post('/api/admin/partners/:id/pools', (req: Request, res: Response) => {
+  const admin = requirePartnerAdmin(req, res);
+  if (!admin) return;
+  if (!partnerPoolsOn()) return partnerPoolsOffResponse(res);
+  const org = partnerOrgs.find(o => o.id === req.params.id);
+  if (!org) return res.status(404).json({ error: 'PARTNER_NOT_FOUND', message: 'Partner not found.' });
+  if (org.status !== 'ACTIVE') return res.status(409).json({ error: 'PARTNER_SUSPENDED', message: 'Reactivate this partner first.' });
+  const existing = partnerPoolsOf(org);
+  if (existing.some(p => p.status === 'OPEN')) return res.status(409).json({ error: 'POOL_ALREADY_OPEN', message: 'This partner already has a pool open. Close its sign-up before opening the next one.' });
+  const b = req.body || {};
+  const whole = (raw: unknown, fallback: number, min: number, max: number): number | null => {
+    const n = raw === undefined || raw === '' ? fallback : Number(raw);
+    return Number.isInteger(n) && n >= min && n <= max ? n : null;
+  };
+  const podSize = whole(b.podSize, PARTNER_POD_SIZE_DEFAULT, PARTNER_POD_SIZE_MIN, PARTNER_POD_SIZE_MAX);
+  if (podSize === null) return res.status(400).json({ error: 'INVALID_SIZE', message: `Pods can have ${PARTNER_POD_SIZE_MIN} to ${PARTNER_POD_SIZE_MAX} members.` });
+  const memberCap = whole(b.memberCap, PARTNER_MEMBER_CAP, 2, PARTNER_MEMBER_CAP);
+  if (memberCap === null) return res.status(400).json({ error: 'INVALID_CAP', message: `A pilot can take 2 to ${PARTNER_MEMBER_CAP} people.` });
+  const days = whole(b.signUpDays, PARTNER_ENROLLMENT_DAYS_DEFAULT, 1, PARTNER_ENROLLMENT_DAYS_MAX);
+  if (days === null) return res.status(400).json({ error: 'INVALID_DAYS', message: `Sign-up can stay open for 1 to ${PARTNER_ENROLLMENT_DAYS_MAX} days.` });
+  const depositTier = Number(b.depositTier) as CreatorPool['depositTier'];
+  if (!PARTNER_DEPOSITS.includes(depositTier)) return res.status(400).json({ error: 'INVALID_DEPOSIT', message: `Choose a weekly payment of ${PARTNER_DEPOSITS.map(d => `$${d}`).join(', ')}.` });
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const sequence = existing.length + 1;
+  const pool: CreatorPool = {
+    id: newLedgerId('ppool'),
+    creatorId: org.id,
+    creatorName: org.name,
+    handle: org.handle,
+    sequence,
+    name: `${org.name} Savings${sequence > 1 ? ` ${sequence}` : ''}`,
+    description: '',
+    depositTier,
+    completedMembersOnly: false,
+    creatorParticipates: false,
+    paymentRail: 'DIRECT',
+    partnerPool: true,
+    podSize,
+    status: 'OPEN',
+    openedAt: nowIso,
+    enrollmentEndsAt: new Date(now.getTime() + days * 86_400_000).toISOString(),
+    podIds: [],
+    seatedCount: 0,
+    followerCap: memberCap,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  creatorPools.unshift(pool);
+  addAuditLog(undefined, admin.id, admin.displayName, 'CREATOR_POOL_OPENED', `Opened "${pool.name}" for partner ${org.name}: $${depositTier}/week, pods of up to ${podSize}, up to ${memberCap} people. Sign-up until ${pool.enrollmentEndsAt}.`, { poolId: pool.id, partnerId: org.id });
+  requestFlush();
+  res.json(partnerAdminView());
+});
+
+// Close sign-up now: the pods are split evenly and start.
+app.post('/api/admin/partner-pools/:id/start', (req: Request, res: Response) => {
+  const admin = requirePartnerAdmin(req, res);
+  if (!admin) return;
+  if (!partnerPoolsOn()) return partnerPoolsOffResponse(res);
+  const pool = creatorPools.find(p => p && p.partnerPool && p.id === req.params.id);
+  if (!pool) return res.status(404).json({ error: 'POOL_NOT_FOUND', message: 'Pool not found.' });
+  if (pool.status !== 'OPEN') return res.status(409).json({ error: 'POOL_CLOSED', message: 'Sign-up has already closed.' });
+  closeCreatorPool(pool, 'ADMIN', new Date());
+  requestFlush();
+  res.json(partnerAdminView());
 });
 
 // --- Creator dashboard ----------------------------------------------------------
@@ -15657,6 +16023,8 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
       // Creator Pools (content creators and their followers) come first, so
       // "what is a creator pool" doesn't get the generic answer.
       if (isCreatorPoolsQuestion(q)) return creatorPoolsAnswer(language, creatorPoolsComingSoon(), directPayEnabled());
+      // Partner Pools (employers, churches, unions and other organizations).
+      if (isPartnerPoolsQuestion(q)) return partnerPoolsAnswer(language, partnerPoolsOn());
       // Direct Pay: members pay each other; the ledger answers below don't apply.
       if (directPayEnabled() && isDirectPayQuestion(q)) return directPayAnswer(q, language);
       // Brand campaigns: courier shifts and gear, advertisers (src/lib/campaignKnowledge.ts).
@@ -16313,7 +16681,7 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
 
 `;
     const systemInstruction = `You are "Lainie", the intelligent, friendly, and highly knowledgeable on-screen Voice AI Guide for MutualPool (mutualpool.org).
-MutualPool is a collaborative savings platform for anyone saving with people they trust: families, friends, coworkers, gig and trade workers, and content creators with their followers (Creator Pools). Gig workers also get perks and brand campaigns.
+MutualPool is a collaborative savings platform for anyone saving with people they trust: families, friends, coworkers, gig and trade workers, content creators with their followers (Creator Pools), and organizations with their own people (Partner Pools). Gig workers also get perks and brand campaigns.
 You are directly wired to the comprehensive MutualPool FAQ Knowledge Base.
 
 ${languageInstruction}
@@ -16326,8 +16694,8 @@ MUTUALPOOL OFFICIAL FAQ KNOWLEDGE BASE:
 - What is MutualPool? A modernized peer-to-peer Rotating Savings and Credit Association (ROSCA) for anyone saving with people they trust.
 ${directPayOn ? '- How Pods Work: Members pay a fixed amount each week (e.g. $20/wk). Each week one member receives a payment from every other member (e.g. 10 members: $180 from the other 9). Over the cycle every member receives once.\n' : ledgerHowPodsWork}- 0% Interest, 0 Debt, No Credit Checks: MutualPool is NOT a loan, credit card, or bank. There is zero compounding interest, no predatory APR, and no credit score checks. Balances do not earn interest.
 - Who can join: 18+ and lives in the United States. One account per person. Non-US markets are not available yet. Gig work is not required (perks and brand campaigns are for gig workers).
-${directPayOn ? '- Before a pod can start every member must (a) verify identity (Stripe Identity) and (b) add how they get paid (Cash App, Venmo, PayPal or Zelle). They also (c) add a card or bank for the MutualPool fees (through Stripe; only ever charged those fees). There is no bank debit authorization for contributions. The OPEN_MODAL target BANK opens "How you pay and get paid".\n- Invite-only for now: Trusted Circles only (private, invite link/code). Open Pods and Join a Pod (matching with strangers) are off.\n' : ledgerJoinRules}- A member can have at most 3 pods they created forming or active at the same time. A pod needs at least 2 members to lock and start.
-- A pod has 2 to 20 members (the creator chooses), and a full cycle lasts one week per member. Larger pods aren't offered: the last members would wait too long.
+${directPayOn ? '- Before a pod can start every member must (a) verify identity (Stripe Identity) and (b) add how they get paid (Cash App, Venmo, PayPal or Zelle). They also (c) add a card or bank for the MutualPool fees (through Stripe; only ever charged those fees). There is no bank debit authorization for contributions. The OPEN_MODAL target BANK opens "How you pay and get paid".\n- Invite-only for now: Trusted Circles only (private, invite link/code), plus Partner Pools (category 9). Open Pods and Join a Pod (matching with strangers) are off.\n' : ledgerJoinRules}- A member can have at most 3 pods they created forming or active at the same time. A pod needs at least 2 members to lock and start.
+${POD_SIZE_BRIEF(partnerPoolsOn())}
 - POD SIZE LADDER (how big a pot you may join; pot = weekly deposit x members): up to $1,000 before your first completed pod; up to $2,500 after 1 completed pod; up to $5,000 after 2; no limit after 3. Only pods completed with no missed deposit count. An unresolved missed deposit drops you back to the $1,000 tier until it is settled.
 - EARLY SLOTS BY TRUST: when the creator locks the pod, the first half of the rotation goes to the most established members: completed-pod members first, then members with 90+ days on MutualPool, then newer members. Random order within each group; the creator always takes the final slot. For pots over $1,000 every early slot must be held by a completed-pod or 90+ day member, otherwise the pod cannot lock. Pots of $1,000 or less always lock.
 - COMMITMENT: joining means depositing every week for the full cycle (one week per member), INCLUDING after you have received your own payout. You can leave only once every member has received a payout. If you leave or are removed after your payout, the remaining deposits are still owed.
@@ -16350,6 +16718,8 @@ ${CAMPAIGN_RULES}
 
 ${creatorPoolsComingSoon() ? CREATOR_POOLS_COMING_SOON_BRIEF : directPayEnabled() ? CREATOR_POOLS_DIRECT_BRIEF : CREATOR_POOLS_BRIEF}
 
+${partnerPoolsBrief(partnerPoolsOn())}
+
 ====================================================
 RESPONSE GUIDELINES:
 ====================================================
@@ -16357,7 +16727,7 @@ RESPONSE GUIDELINES:
 - "displayText": Clear, clean plain text with bullet points (•) and natural line breaks. DO NOT use markdown characters like ### or **.
 - If the user's intent is to view or do something in the app, specify "navigationAction":
   - {"type": "NAVIGATE_TAB", "target": "my-pods" | "explore-pods" | "perks" | "campaigns" | "audit-log" | "admin-ops"}
-  - {"type": "OPEN_MODAL", "target": "FAQ" | "CREATE_POD" | "KYC" | "BANK" | "HARDSHIP" | "ABOUT" | "HOW_IT_WORKS" | "CONTACT" | "CREATORS" | "CREATOR_DASHBOARD"}
+  - {"type": "OPEN_MODAL", "target": "FAQ" | "CREATE_POD" | "KYC" | "BANK" | "HARDSHIP" | "ABOUT" | "HOW_IT_WORKS" | "CONTACT" | "CREATORS" | "CREATOR_DASHBOARD" | "PARTNERS"}
   - {"type": "OPEN_ADVERTISER"}
 - Provide 2-3 helpful "suggestedActions" pills for one-tap follow-ups in the user's language (${lang}).
 
@@ -16826,6 +17196,7 @@ function registerPersistentState(): void {
   registerCollection({ collection: 'savingsRanges', get: () => savingsRanges, set: docs => { savingsRanges = docs; } });
   registerCollection({ collection: 'creatorProfiles', get: () => creatorProfiles, set: docs => { creatorProfiles = docs; } });
   registerCollection({ collection: 'creatorPools', get: () => creatorPools, set: docs => { creatorPools = docs; } });
+  registerCollection({ collection: 'partnerOrgs', get: () => partnerOrgs, set: docs => { partnerOrgs = docs; } });
   registerCollection({ collection: 'creatorWaitlist', get: () => creatorWaitlist, set: docs => { creatorWaitlist = docs; } });
   registerCollection({ collection: 'creatorTaxForms', get: () => creatorTaxForms, set: docs => { creatorTaxForms = docs; } });
   registerCollection({ collection: 'appErrors', get: () => appErrors, set: docs => { appErrors = docs; } });

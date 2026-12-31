@@ -45,7 +45,7 @@ export const CreatorPoolAgreementModal: React.FC<Props> = ({ pod, onClose }) => 
       <div className="bg-white w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl p-5 sm:p-6" onClick={e => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-[#005FB8] flex items-center gap-1.5"><FileText className="w-4 h-4" /> {k('podCreator.agreementTitle')}</div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#005FB8] flex items-center gap-1.5"><FileText className="w-4 h-4" /> {k(pod.partnerPool ? 'podPartner.agreementTitle' : 'podCreator.agreementTitle')}</div>
             <h2 className="mt-1 text-lg font-extrabold text-[#111827]">{pod.name}</h2>
           </div>
           <button type="button" onClick={onClose} aria-label="Close"><X className="w-5 h-5" /></button>

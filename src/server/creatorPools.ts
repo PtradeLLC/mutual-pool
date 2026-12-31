@@ -152,7 +152,7 @@ export type SeatChoice =
 // Where the next follower sits: a held slot in a running pod first (earliest
 // payout week first), then the pool's forming pod, else a new pod. Pods the
 // follower is already in are skipped.
-export function chooseSeat(poolPods: readonly Pod[], userId: string): SeatChoice {
+export function chooseSeat(poolPods: readonly Pod[], userId: string, podSize = CREATOR_POD_SIZE): SeatChoice {
   const notIn = (p: Pod) => !(p.members || []).some(m => m && m.userId === userId);
   const held = poolPods
     .filter(p => p.status === 'ACTIVE' && notIn(p) && (p.heldSlots || []).length > 0)
@@ -160,7 +160,7 @@ export function chooseSeat(poolPods: readonly Pod[], userId: string): SeatChoice
     .sort((a, b) => a.slot.rotationIndex - b.slot.rotationIndex);
   if (held.length > 0) return { kind: 'HELD', pod: held[0].pod, slot: held[0].slot };
   const forming = poolPods
-    .filter(p => p.status === 'FORMING' && notIn(p) && (p.members || []).length < CREATOR_POD_SIZE)
+    .filter(p => p.status === 'FORMING' && notIn(p) && (p.members || []).length < podSize)
     .sort((a, b) => (a.poolSequence || 0) - (b.poolSequence || 0));
   if (forming.length > 0) return { kind: 'FORMING', pod: forming[0] };
   return { kind: 'NEW_POD' };

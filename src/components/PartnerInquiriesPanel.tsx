@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Handshake, RefreshCw, Mail, Phone } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
+import { PartnerPoolControls, type PartnerAdminData } from './PartnerPoolControls';
 
 interface PartnerInquiry {
   id: string;
@@ -32,6 +33,7 @@ export const PartnerInquiriesPanel: React.FC = () => {
   const [items, setItems] = useState<PartnerInquiry[]>([]);
   const [loading, setLoading] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [partners, setPartners] = useState<PartnerAdminData | null>(null);
   const toast = useToast();
   const newCount = items.filter(q => q.status === 'NEW').length;
 
@@ -53,12 +55,31 @@ export const PartnerInquiriesPanel: React.FC = () => {
     }
   };
 
+  const approve = async (q: PartnerInquiry) => {
+    if (!window.confirm(`Approve ${q.orgName} as a partner? ${q.contactEmail} will be the contact who sees its totals. Nothing opens and nobody is emailed.`)) return;
+    setSavingId(q.id);
+    try {
+      const res = await fetch(`/api/admin/partner-inquiries/${encodeURIComponent(q.id)}/approve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.partners) throw new Error(data?.message);
+      setPartners(data);
+      setItems(list => list.map(x => (x.id === q.id ? data.inquiry : x)));
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not approve this partner. Please try again.', { title: 'Not approved' });
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   const load = async () => {
     setLoading(true);
     try {
       const res = await fetch('/api/admin/partner-inquiries');
       const data = await res.json().catch(() => null);
       if (res.ok && Array.isArray(data?.inquiries)) setItems(data.inquiries);
+      const pr = await fetch('/api/admin/partners');
+      const pd = await pr.json().catch(() => null);
+      if (pr.ok && Array.isArray(pd?.partners)) setPartners(pd);
     } finally {
       setLoading(false);
     }
@@ -77,7 +98,9 @@ export const PartnerInquiriesPanel: React.FC = () => {
         <p className="text-xs text-slate-500">No partner requests yet. They arrive from the Partners page.</p>
       ) : (
         <ul className="divide-y divide-[#E2E8F0]">
-          {items.map(q => (
+          {items.map(q => {
+            const partner = partners?.partners.find(p => p.inquiryId === q.id);
+            return (
             <li key={q.id} className="py-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-bold text-sm">{q.orgName} <span className="ml-1 px-1.5 py-0.5 rounded bg-blue-50 text-[#005FB8] text-[10px] font-bold uppercase">{q.orgType}</span></div>
@@ -103,10 +126,15 @@ export const PartnerInquiriesPanel: React.FC = () => {
                 >
                   {STATUSES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
                 </select>
+                {partners && !partner && (
+                  <button type="button" onClick={() => approve(q)} disabled={savingId === q.id} className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-300 hover:bg-slate-200 disabled:opacity-50 text-slate-900 text-[11px] font-bold">Approve as partner</button>
+                )}
                 {q.statusUpdatedAt && <span className="text-[11px] text-slate-500">Updated by {q.statusUpdatedBy}, {new Date(q.statusUpdatedAt).toLocaleString()}</span>}
               </div>
+              {partners && partner && <PartnerPoolControls partner={partner} data={partners} onChange={setPartners} />}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </div>

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft, ArrowRight, Truck, Warehouse, Users, Smartphone, ShieldCheck, Wallet, Scale, Handshake,
-  CheckCircle2, BarChart3, Send, AlertCircle, PlayCircle, ConciergeBell, HardHat,
+  CheckCircle2, BarChart3, Send, AlertCircle, PlayCircle, ConciergeBell, HardHat, Church, CalendarDays,
   Footprints, Flower2, Utensils, Coffee, Wrench, WashingMachine, Scissors, Sparkles,
 } from 'lucide-react';
 import { Logo } from './Logo';
@@ -14,13 +14,14 @@ interface PartnersPageProps {
   onWatchVideo?: () => void;
 }
 
-type PartnerType = 'fleet' | 'warehouse' | 'hospitality' | 'union' | 'platform' | 'other';
+type PartnerType = 'fleet' | 'warehouse' | 'hospitality' | 'union' | 'church' | 'platform' | 'other';
 
 const SEGMENTS: Array<{ key: Exclude<PartnerType, 'other'>; icon: React.ElementType; accent: string }> = [
   { key: 'fleet', icon: Truck, accent: 'text-[#005FB8] bg-blue-50 border-blue-200' },
   { key: 'warehouse', icon: Warehouse, accent: 'text-amber-700 bg-amber-50 border-amber-200' },
   { key: 'hospitality', icon: ConciergeBell, accent: 'text-rose-700 bg-rose-50 border-rose-200' },
   { key: 'union', icon: Users, accent: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+  { key: 'church', icon: Church, accent: 'text-indigo-700 bg-indigo-50 border-indigo-200' },
   { key: 'platform', icon: Smartphone, accent: 'text-purple-700 bg-purple-50 border-purple-200' },
 ];
 
@@ -201,8 +202,8 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({ onBack, onWatchVideo
       <section className="bg-[#F8FAFC] border-y border-[#DDE1E6]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-14">
           <h2 className="text-2xl font-extrabold text-center">{k('partners.howTitle')}</h2>
-          <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-4">
-            {[1, 2, 3].map(n => (
+          <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[1, 2, 3, 4].map(n => (
               <div key={n} className="p-5 rounded-2xl bg-white border border-[#DDE1E6]">
                 <h3 className="font-bold text-sm text-[#005FB8]">{k(`partners.how${n}Title`)}</h3>
                 <p className="mt-2 text-xs text-[#4B5563] leading-relaxed">{k(`partners.how${n}Desc`)}</p>
@@ -212,11 +213,30 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({ onBack, onWatchVideo
         </div>
       </section>
 
+      {/* Pod sizes: honest numbers, before the 10% fee */}
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-14">
+        <h2 className="text-2xl font-extrabold text-center">{k('partners.sizesTitle')}</h2>
+        <p className="mt-2 text-sm text-[#4B5563] text-center max-w-2xl mx-auto leading-relaxed">{k('partners.sizesSubtitle')}</p>
+        <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-4">
+          {[1, 2, 3].map(n => (
+            <div key={n} className="p-5 rounded-2xl border border-[#DDE1E6] bg-white shadow-xs">
+              <div className="flex items-center gap-2 font-bold text-sm text-[#005FB8]"><Users className="w-4 h-4" /> {k(`partners.size${n}Title`)}</div>
+              <div className="mt-3 text-2xl font-extrabold">{k(`partners.size${n}Payout`)}</div>
+              <div className="mt-3 space-y-1.5 text-sm text-[#4B5563]">
+                <div className="flex items-center gap-2"><Wallet className="w-4 h-4 text-slate-400" /> {k(`partners.size${n}Weekly`)}</div>
+                <div className="flex items-center gap-2"><CalendarDays className="w-4 h-4 text-slate-400" /> {k(`partners.size${n}Length`)}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+        <p className="mt-4 text-xs text-[#6B7280] text-center max-w-2xl mx-auto leading-relaxed">{k('partners.sizesNote')}</p>
+      </section>
+
       {/* Segments */}
       <section className="max-w-6xl mx-auto px-4 sm:px-6 py-14">
         <h2 className="text-2xl font-extrabold text-center">{k('partners.segmentsTitle')}</h2>
         <p className="mt-2 text-sm text-[#6B7280] text-center max-w-2xl mx-auto">{k('partners.segmentsSubtitle')}</p>
-        <div className="mt-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-3">
+        <div className="mt-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3">
           {SEGMENTS.map(({ key, icon: Icon, accent }) => (
             <button
               key={key}
@@ -254,7 +274,7 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({ onBack, onWatchVideo
             <div className="flex items-center gap-2 text-blue-300 text-[11px] font-bold uppercase tracking-wider"><BarChart3 className="w-4 h-4" /> {k('partners.pilotTitle')}</div>
             <p className="mt-3 text-lg font-semibold leading-relaxed">{k('partners.pilotDesc')}</p>
             <ul className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {[1, 2, 3, 4].map(n => (
+              {[1, 2, 3].map(n => (
                 <li key={n} className="flex items-center gap-2 p-3 rounded-xl bg-white/5 border border-white/10 text-sm">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" /> {k(`partners.pilotMetric${n}`)}
                 </li>
@@ -281,7 +301,7 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({ onBack, onWatchVideo
           <p className="mt-2 text-sm text-[#6B7280]">{k('partners.formSubtitle')}</p>
           <h3 className="mt-8 text-sm font-bold uppercase tracking-wider text-slate-500">{k('partners.faqTitle')}</h3>
           <dl className="mt-3 space-y-3">
-            {[1, 2, 3, 4].map(n => (
+            {[1, 5, 6, 2, 3, 4].map(n => (
               <div key={n} className="p-3.5 rounded-xl border border-[#DDE1E6] bg-[#F8FAFC]">
                 <dt className="font-bold text-sm">{k(`partners.faq${n}Q`)}</dt>
                 <dd className="mt-1 text-xs text-[#4B5563] leading-relaxed">{k(`partners.faq${n}A`)}</dd>
@@ -306,7 +326,7 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({ onBack, onWatchVideo
                 <div>
                   <label className={labelCls}>{k('partners.form.orgType')}</label>
                   <select className={inputCls} value={form.orgType} onChange={e => set('orgType', e.target.value)}>
-                    {(['fleet', 'warehouse', 'hospitality', 'union', 'platform', 'other'] as PartnerType[]).map(v => <option key={v} value={v}>{k(`partners.type.${v}`)}</option>)}
+                    {(['fleet', 'warehouse', 'hospitality', 'union', 'church', 'platform', 'other'] as PartnerType[]).map(v => <option key={v} value={v}>{k(`partners.type.${v}`)}</option>)}
                   </select>
                 </div>
                 <div>
