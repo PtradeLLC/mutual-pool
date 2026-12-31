@@ -10,3 +10,7 @@ gear_designs.json
 dist-app
 ios
 android
+# Never send the Firebase admin key to the build machine.
+*firebase-adminsdk*.json
+# Ad source files; the site does not use them.
+assets/ad
