@@ -55,6 +55,9 @@ test('campaigns come from a server catalog: advertisers submit, admins approve, 
   // Daily payout is validated and capped server-side.
   const tooMuch = await api('/api/campaigns', { method: 'POST', headers: headers(advertiser), body: JSON.stringify({ title: 'X', brandName: 'Y', dailyPayout: 5000 }) });
   assert.equal(tooMuch.status, 400);
+  // A campaign runs for at least one week (6 active days).
+  const tooShort = await api('/api/campaigns', { method: 'POST', headers: headers(advertiser), body: JSON.stringify({ title: 'Short', brandName: 'OpsCo', dailyPayout: 80, durationWeeks: 0 }) });
+  assert.equal(tooShort.body.campaign.durationWeeks, 1);
 
   // Courier can't see or start a pending campaign.
   const courierList = (await api('/api/campaigns', { headers: headers(courier) })).body.campaigns;

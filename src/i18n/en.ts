@@ -1172,6 +1172,7 @@ export const en = {
     "~${amount}/week for full 6-day courier active rotation",
   "campaigns.create.metro": "Target Metro Market",
   "campaigns.create.duration": "Campaign Duration (Weeks)",
+  "campaigns.create.durationOption1": "1 Week (6 Days, Minimum)",
   "campaigns.create.durationOption": "{weeks} Weeks ({label})",
   "campaigns.create.durationHelp": "~{count} total courier shift days deployed",
   "campaigns.create.fleetSize": "Fleet Size Target (Couriers)",
@@ -1182,7 +1183,7 @@ export const en = {
   "campaigns.create.gearHoodie": "Branded hoodie",
   "campaigns.create.gearPolo": "Branded polo shirt",
   "campaigns.create.errGear": "Choose at least one garment.",
-  "campaigns.create.gearNote": "\"Advertise with us\" and the MutualPool and Chris Bitoye Ventures logos are printed on the left sleeve of every garment.",
+  "campaigns.create.gearNote": "\"Advertise with us\" and the MutualPool and Chris Bitoye Ventures logos are printed on the left sleeve of every garment. Garments are charged separately from the campaign rate.",
   "campaigns.create.addBtn": "Add",
   "campaigns.create.requirements": "Courier Eligibility Requirements",
   "campaigns.create.reqPlaceholder": "e.g. 50+ completed lifetime deliveries",
@@ -2072,8 +2073,6 @@ export const en = {
   "advertiser.calcSmb25": "25 Couriers (District Coverage)",
   "advertiser.calcStep3Smb": "3. Campaign Duration & Blitz Window",
   "advertiser.calcStep3Enterprise": "3. Enterprise Flight Duration",
-  "advertiser.duration1Day": "Single-Day Surge ($150/courier)",
-  "advertiser.durationWeekend": "Weekend Blitz (3 Days • $125/day)",
   "advertiser.duration1Week": "1-Week Saturation (6 Days • $100/day)",
   "advertiser.duration2Week": "2-Week Flight (12 Days • $95/day)",
   "advertiser.calcWeeks": "{weeks} Weeks",
@@ -2090,13 +2089,16 @@ export const en = {
   "advertiser.summaryEarningsSub":
     "65% ($65–$97.50/day) credited directly to couriers' MutualPool accounts",
   "advertiser.summaryPlatformProfit": "Platform Margin & Ops (35%)",
-  "advertiser.summaryPlatformProfitSub": "Includes printed apparel, corridor GPS matching & QR attribution",
+  "advertiser.summaryPlatformProfitSub": "Includes corridor GPS matching & QR attribution",
   "advertiser.summaryEstimatedQrScans": "Est. Foot-Traffic & QR Scans",
   "advertiser.summaryCost": "Total Campaign Cost",
   "advertiser.summaryCpm": "Effective CPM",
-  "advertiser.summaryNoteSmb": "Hyperlocal Self-Serve: Includes printed apparel, dynamic QR attribution, and verified delivery route matching.",
-  "advertiser.summaryNoteEnterprise":
-    "Enterprise Turnkey: Includes custom apparel screen-printing, multi-borough fulfillment, GPS route tracking, and compliance management.",
+  "advertiser.garmentEach": "{price} each",
+  "advertiser.garmentsSeparate": "Garments are charged separately from the campaign rate, one per courier.",
+  "advertiser.summaryCampaignRate": "Campaign rate",
+  "advertiser.summaryGarments": "Garments ({count} × {price})",
+  "advertiser.summaryNoteSmb": "Hyperlocal Self-Serve: Includes dynamic QR attribution and verified delivery route matching. Garments are charged separately.",
+  "advertiser.summaryNoteEnterprise": "Enterprise Turnkey: Includes multi-borough fulfillment, GPS route tracking, and compliance management. Garments are charged separately.",
   "advertiser.summaryLockInSmb": "Book Hyperlocal Neighborhood Fleet",
   "advertiser.summaryLockInEnterprise": "Lock In Enterprise Proposal",
 
@@ -2210,14 +2212,11 @@ export const en = {
   "advertiser.obj4": "CSR & Direct Gig Worker Support",
   "advertiser.obj5": "Event Sponsorship / Festival Activation",
   "advertiser.budgetLabel": "Estimated Campaign Budget",
-  "advertiser.budgetSmb1":
-    "$500 - $1,500 (Hyperlocal 5–10 Couriers • Weekend/1-Week)",
-  "advertiser.budgetSmb2":
-    "$1,500 - $3,500 (Neighborhood Blitz 15–25 Couriers)",
-  "advertiser.budget1": "$3,500 - $5,000 (Pilot 25 Couriers)",
-  "advertiser.budget2": "$5,000 - $15,000 (50 - 100 Couriers)",
-  "advertiser.budget3": "$15,000 - $50,000 (Multi-City Fleet)",
-  "advertiser.budget4": "$50,000+ (National Enterprise Takeover)",
+  "advertiser.budgetSmb1": "$3,000 - $7,500 (5–10 Couriers, 1 Week)",
+  "advertiser.budgetSmb2": "$7,500 - $30,000 (10–25 Couriers, 1–2 Weeks)",
+  "advertiser.budget1": "$30,000 - $65,000 (25–50 Couriers, 2 Weeks)",
+  "advertiser.budget2": "$65,000 - $250,000 (50–100 Couriers, 2–4 Weeks)",
+  "advertiser.budget3": "$250,000+ (Multi-City Fleet)",
   "advertiser.notesLabel": "Custom Notes or Brand Design Requirements",
   "advertiser.notesPlaceholder":
     "Tell us about your target launch dates, creative concepts, specific cities, or promotional offers...",
@@ -2244,10 +2243,9 @@ export const en = {
     "Yes! You can target specific metropolitan areas (e.g. Lower Manhattan, West Hollywood, Downtown Chicago) and courier delivery types (Bike/E-bike, Scooter, Foot, Car).",
   "advertiser.faq4_q": "Where do our sponsorship funds go?",
   "advertiser.faq4_a":
-    "65% of campaign sponsorship funds are credited directly to verified couriers' MutualPool accounts as daily supplemental earnings ($55–$75/day). The remaining 35% is invested into custom high-durability gear manufacturing, fulfillment, GPS verification, and operational overhead.",
+    "65% of campaign sponsorship funds are credited directly to verified couriers' MutualPool accounts as daily supplemental earnings ($55–$75/day). The remaining 35% covers fulfillment, GPS verification, and operational overhead. Garments are charged separately, one per courier.",
   "advertiser.faq5_q": "What is the minimum campaign commitment?",
-  "advertiser.faq5_a":
-    "Campaigns start at 25 courier ambassadors for a minimum 2-week active run and can scale up to multi-city enterprise deployments.",
+  "advertiser.faq5_a": "Every campaign runs for at least 6 active days (1 week). Neighborhood campaigns start at 5 couriers and large-brand campaigns at 25.",
   "advertiser.rightsReserved": "All rights reserved.",
 
   // Audit Log & Ledger Translations
@@ -2547,7 +2545,7 @@ export const en = {
   "howItWorksModal.footerText.noTreasury": "MutualPool Governance & Rules",
   "advertiser.prop3Desc.noTreasury": "Earnings go directly into gig workers' MutualPool accounts, helping them build emergency savings.",
   "advertiser.summaryEarningsSub.noTreasury": "65% ($65–$97.50/day) credited directly to couriers' MutualPool accounts",
-  "advertiser.faq4_a.noTreasury": "65% of campaign sponsorship funds are credited directly to verified couriers via Stripe as daily supplemental earnings ($55–$75/day). The remaining 35% is invested into custom high-durability gear manufacturing, fulfillment, GPS verification, and operational overhead.",
+  "advertiser.faq4_a.noTreasury": "65% of campaign sponsorship funds are credited directly to verified couriers via Stripe as daily supplemental earnings ($55–$75/day). The remaining 35% covers fulfillment, GPS verification, and operational overhead. Garments are charged separately, one per courier.",
   "audit.subtitle.noTreasury": "Append-only verification trail documenting all pod creation events, digital agreement signatures, rotation locks, weekly payouts, and voluntary slot swaps.",
   "treasuryModal.headerTitle.noTreasury": "Balance & Bank Accounts",
   "treasuryModal.commercialBalanceTitle.noTreasury": "Available Balance",

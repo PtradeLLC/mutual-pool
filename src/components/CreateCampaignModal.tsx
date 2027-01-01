@@ -421,6 +421,7 @@ export const CreateCampaignModal: React.FC<CreateCampaignModalProps> = ({
                   onChange={e => setDurationWeeks(Number(e.target.value))}
                   className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-sm text-slate-900 font-bold"
                 >
+                  <option value={1}>{t('campaigns.create.durationOption1')}</option>
                   <option value={2}>{t('campaigns.create.durationOption', { weeks: 2, label: 'Pilot' })}</option>
                   <option value={4}>{t('campaigns.create.durationOption', { weeks: 4, label: 'Standard' })}</option>
                   <option value={6}>{t('campaigns.create.durationOption', { weeks: 6, label: 'Extended' })}</option>
