@@ -435,7 +435,7 @@ export function wordCount(text: string): number {
 // The only product facts campaign copy may rely on. Given to the AI that writes
 // the copy and to the AI that checks it. Keep it in step with the app.
 export const PRODUCT_FACTS = `WHAT MUTUALPOOL OFFERS (nothing else exists):
-- Savings Pods: a rotating savings circle (also called a susu, tanda, pardna or chama) run in an app. A group of 2 to 20 members each puts in the same fixed amount every week ($5 to $100). Each week one member receives the whole pot. Every member receives it exactly once, in turn, on a fixed schedule; then the pod ends and the group can start a new round. Each member spends their own payout on their own goal. It is the members' own money: not a loan, not an investment, no interest, no credit check.
+- Savings Pods: a rotating savings circle (also called a susu, tanda, pardna or chama) run in an app. A group of 2 to 20 members (up to 50 for experienced creators) each puts in the same fixed amount every week ($5 to $100). Each week one member receives the whole pot. Every member receives it exactly once, in turn, on a fixed schedule; then the pod ends and the group can start a new round. Each member spends their own payout on their own goal. It is the members' own money: not a loan, not an investment, no interest, no credit check.
 - Trusted Circles are invite-only pods for friends, family and co-workers. Open Pods can be joined by verified members.
 - Join a Pod: MutualPool matches a member with MutualPool-hosted pods of people who save a similar amount each week.
 - Financial Awareness: a member sets a savings goal, enters take-home pay and bills, sees what is left, and picks a weekly amount they can keep up.

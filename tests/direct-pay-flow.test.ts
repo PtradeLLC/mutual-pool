@@ -546,3 +546,44 @@ test('Partner Pools are switched off by default: approving works, opening and jo
   assert.equal(page.pool, null);
   assert.equal((await call(`/api/p/${p.handle}/join`, member, { code: p.joinCode })).body.error, 'PARTNER_POOLS_OFF');
 });
+
+test('Direct Pay: larger pods unlock with the $50 and $100 tiers, and an invite code finds its pod', async () => {
+  const fresh = makeUser('Nia');
+  const newMember = headers(fresh, { 'x-user-account-age-days': '5', 'x-user-completed-pods-count': '0' });
+  const create = (h: Record<string, string>, sizeTier: number) => api('/api/pods', {
+    method: 'POST', headers: h, body: JSON.stringify({ name: `Large ${sizeTier} ${Date.now()}`, sizeTier, depositTier: 5, podType: 'TRUSTED_CIRCLE', category: 'Warehouse & Logistics' }),
+  });
+  const refused = await create(newMember, 21);
+  assert.equal(refused.status, 400);
+  assert.equal(refused.body.error, 'POD_SIZE_RESTRICTION');
+  assert.equal((await create(newMember, 20)).status, 200);
+
+  const creator = makeUser('Omar');
+  assert.equal((await create(headers(creator), 51)).body.error, 'INVALID_INPUT');
+  const large = await create(headers(creator), 22);
+  assert.equal(large.status, 200, JSON.stringify(large.body));
+  assert.equal(large.body.sizeTier, 22);
+  assert.equal(large.body.totalCycles, 22);
+  assert.equal(large.body.largePod, true);
+
+  // The code finds the pod, without showing a non-member its private details.
+  const find = (u: TestUser, code: unknown) => api('/api/pods/find-by-code', { method: 'POST', headers: headers(u), body: JSON.stringify({ code }) });
+  const guest = makeUser('Pia');
+  const found = await find(guest, String(large.body.inviteCode).toLowerCase());
+  assert.equal(found.status, 200, JSON.stringify(found.body));
+  assert.equal(found.body.pod.id, large.body.id);
+  assert.equal(found.body.alreadyMember, false);
+  assert.equal(found.body.pod.inviteCode, '');
+  assert.ok(found.body.pod.members.every((m: { email?: string }) => m.email === undefined));
+  assert.equal((await find(creator, large.body.inviteCode)).body.alreadyMember, true);
+  for (const code of ['ZZZZZ9', '', null, 'x', 'A'.repeat(50)]) assert.equal((await find(guest, code)).status, 404, String(code));
+
+  // It fills past 20.
+  const people = Array.from({ length: 21 }, (_, i) => makeUser(`L${i}`));
+  for (const u of people) {
+    const joined = await api(`/api/pods/${large.body.id}/join`, { method: 'POST', headers: headers(u), body: JSON.stringify({ inviteCode: large.body.inviteCode }) });
+    assert.equal(joined.status, 200, JSON.stringify(joined.body));
+  }
+  const late = await api(`/api/pods/${large.body.id}/join`, { method: 'POST', headers: headers(guest), body: JSON.stringify({ inviteCode: large.body.inviteCode }) });
+  assert.equal(late.status, 400, 'the pod is full at 22');
+});

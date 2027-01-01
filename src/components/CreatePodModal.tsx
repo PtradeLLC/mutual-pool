@@ -1,6 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { FEES } from '../lib/legal';
-import { User, Pod, PodSizeTier, DepositTier, PodType, InvitedContact, ActivationPolicy, POD_SIZE_SUGGESTIONS, DEFAULT_POD_SIZE, MIN_POD_SIZE, MAX_POD_SIZE, isValidPodSize } from '../types';
+import { User, Pod, PodSizeTier, DepositTier, PodType, InvitedContact, ActivationPolicy, POD_SIZE_SUGGESTIONS, DEFAULT_POD_SIZE, MIN_POD_SIZE, MAX_POD_SIZE, MAX_UNLOCKED_POD_SIZE, higherTiersUnlocked, maxPodSizeFor } from '../types';
+import { NEW_MEMBER_POT_CAP_USD } from '../server/rotation';
+import { hasFleet } from '../lib/gigPlatform';
+import { weeklyPayoutUsd } from '../lib/podAmounts';
 import { useTranslation } from '../i18n/LanguageContext';
 import { savePodToFirestore } from '../lib/firestoreService';
 import { TrustedCircleInviter } from './TrustedCircleInviter';
@@ -82,15 +85,22 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
   // Pod configuration states
   const [name, setName] = useState(prefill?.name ?? '');
   const [description, setDescription] = useState(prefill?.description ?? '');
-  const [category, setCategory] = useState(prefill?.category ?? 'Food Delivery & Rideshare');
+  const [category, setCategory] = useState(prefill?.category ?? (hasFleet(user.platform) ? 'Food Delivery & Rideshare' : 'Friends, Family & Community'));
   const [podType, setPodType] = useState<PodType>(prefill?.podType ?? 'TRUSTED_CIRCLE');
   const [activationPolicy, setActivationPolicy] = useState<ActivationPolicy>(prefill?.activationPolicy ?? 'WHEN_FULL');
   const [inviteWindowDays, setInviteWindowDays] = useState<number>(prefill?.inviteWindowDays ?? 7);
   const [autoOpenOnExpire, setAutoOpenOnExpire] = useState<boolean>(prefill?.autoOpenOnExpire ?? true);
   const [invitedContacts, setInvitedContacts] = useState<InvitedContact[]>(prefill?.invitedContacts ?? []);
-  const [sizeTier, setSizeTier] = useState<PodSizeTier>(isValidPodSize(prefill?.sizeTier) ? prefill!.sizeTier : DEFAULT_POD_SIZE);
+  // Up to 20, or 50 once the $50 and $100 tiers are unlocked. A new round of a larger pod starts at the most allowed.
+  const isSeasoned = higherTiersUnlocked(currentUserState);
+  const maxSize = maxPodSizeFor(currentUserState);
+  const isAllowedSize = (n: number) => Number.isInteger(n) && n >= MIN_POD_SIZE && n <= maxSize;
+  const [sizeTier, setSizeTier] = useState<PodSizeTier>(() => {
+    const wanted = Number(prefill?.sizeTier);
+    return wanted > maxSize ? maxSize : isAllowedSize(wanted) ? wanted : DEFAULT_POD_SIZE;
+  });
   // Text in the custom size field (may be mid-edit, e.g. empty); sizeTier holds the last valid value.
-  const [sizeInput, setSizeInput] = useState(String(isValidPodSize(prefill?.sizeTier) ? prefill!.sizeTier : DEFAULT_POD_SIZE));
+  const [sizeInput, setSizeInput] = useState(String(sizeTier));
   useEffect(() => { setSizeInput(String(sizeTier)); }, [sizeTier]);
   const [depositTier, setDepositTier] = useState<DepositTier>(prefill?.depositTier ?? 20);
   const [loading, setLoading] = useState(false);
@@ -117,7 +127,6 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
   );
   const isCreationLimitReached = activeCreatedCount >= 3;
 
-  const isSeasoned = currentUserState.accountAgeDays >= 90 || currentUserState.completedPodsCount >= 1;
   const canCreateOpenPod = currentUserState.completedPodsCount >= 1 || isSeasoned;
 
   const baseDepositAmount = Number(depositTier) || 20;
@@ -128,7 +137,10 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
   const bankMode = Boolean(bankPayments?.enabled);
   const directMode = bankPayments?.mode === 'DIRECT';
   // Direct Pay: the 5% safety-net fee on each payment, billed weekly; (members - 1) payments in all.
-  const safetyNetPayments = Math.max(1, Math.min(Number(sizeTier) || 2, 20) - 1);
+  const safetyNetPayments = Math.max(1, (Number(sizeTier) || 2) - 1);
+  // Direct Pay: the recipient is paid by everyone else, so one payment fewer than the members.
+  const payoutWith = (members: number) => weeklyPayoutUsd({ paymentRail: directMode ? 'DIRECT' : undefined, depositTier }, members);
+  const fullPayout = payoutWith(sizeTier);
   const safetyNetWeekly = Math.round((Number(depositTier) || 0) * 0.05 * 100) / 100;
   const safetyNetTotal = Math.round(safetyNetWeekly * safetyNetPayments * 100) / 100;
   const shortfall = Math.max(0, Math.round((totalChargedAmount - treasuryBalance) * 100) / 100);
@@ -651,7 +663,7 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
 
                     <div className="pt-2 border-t border-gray-100 text-[10px] text-gray-600 flex items-center justify-between font-mono">
                       <span>{t('createPod.targetPayoutPool')}</span>
-                      <strong className="text-emerald-700 font-bold">${(sizeTier * depositTier).toLocaleString()}/wk</strong>
+                      <strong className="text-emerald-700 font-bold">${fullPayout.toLocaleString()}/wk</strong>
                     </div>
                   </div>
 
@@ -762,7 +774,9 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
                   >
                     <option value="Food Delivery & Rideshare">{t('createPod.catFoodDelivery')}</option>
                     <option value="Grocery & Cargo">{t('createPod.catGroceryCargo')}</option>
+                    <option value="Warehouse & Logistics">{t('createPod.catWarehouse')}</option>
                     <option value="General Gig Workers">{t('createPod.catGeneralGig')}</option>
+                    <option value="Friends, Family & Community">{t('createPod.catCommunity')}</option>
                     <option value="High-Yield Reserve">{t('createPod.catHighYield')}</option>
                   </select>
                 </div>
@@ -801,9 +815,9 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
                     </button>
                   ))}
                 </div>
-                {/* Any size from 2 to 20: not everyone knows 10 people they trust. */}
+                {/* Any size from 2: not everyone knows 10 people they trust. */}
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                  <label htmlFor="pod-size-custom" className="text-[#4B5563]">{t('createPod.customSizeLabel' as any, { min: MIN_POD_SIZE, max: MAX_POD_SIZE })}</label>
+                  <label htmlFor="pod-size-custom" className="text-[#4B5563]">{t('createPod.customSizeLabel' as any, { min: MIN_POD_SIZE, max: maxSize })}</label>
                   <div className="inline-flex items-center rounded-lg border border-gray-300 bg-white overflow-hidden">
                     <button type="button" aria-label="−" disabled={sizeTier <= MIN_POD_SIZE}
                       onClick={() => setSizeTier(s => Math.max(MIN_POD_SIZE, s - 1))}
@@ -813,23 +827,37 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
                       type="number"
                       inputMode="numeric"
                       min={MIN_POD_SIZE}
-                      max={MAX_POD_SIZE}
+                      max={maxSize}
                       step={1}
                       value={sizeInput}
                       onChange={(e) => {
                         setSizeInput(e.target.value);
                         const n = Number(e.target.value);
-                        if (isValidPodSize(n)) setSizeTier(n);
+                        if (isAllowedSize(n)) setSizeTier(n);
                       }}
-                      onBlur={() => setSizeInput(String(sizeTier))}
+                      onBlur={() => {
+                        // Past the limit: use the most allowed; the note below says why.
+                        const next = Number(sizeInput) > maxSize ? maxSize : sizeTier;
+                        setSizeTier(next);
+                        setSizeInput(String(next));
+                      }}
                       className="w-14 text-center py-1.5 font-bold text-[#111827] focus:outline-none border-x border-gray-300"
                     />
-                    <button type="button" aria-label="+" disabled={sizeTier >= MAX_POD_SIZE}
-                      onClick={() => setSizeTier(s => Math.min(MAX_POD_SIZE, s + 1))}
+                    <button type="button" aria-label="+" disabled={sizeTier >= maxSize}
+                      onClick={() => setSizeTier(s => Math.min(maxSize, s + 1))}
                       className="px-2.5 py-1.5 font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-40 cursor-pointer">+</button>
                   </div>
-                  <span className="text-[#6B7280]">{t('createPod.customSizeSummary' as any, { count: sizeTier, pot: sizeTier * depositTier })}</span>
+                  <span className="text-[#6B7280]">{t('createPod.customSizeSummary' as any, { count: sizeTier, pot: fullPayout.toLocaleString() })}</span>
                 </div>
+                <p className="mt-1.5 text-[11px] text-[#6B7280] flex items-start gap-1.5">
+                  {!isSeasoned && <Lock className="w-3.5 h-3.5 shrink-0 mt-px text-amber-600" />}
+                  <span>{isSeasoned ? t('createPod.sizeUnlockedNote', { max: MAX_UNLOCKED_POD_SIZE }) : t('createPod.sizeLockedNote', { base: MAX_POD_SIZE, max: MAX_UNLOCKED_POD_SIZE })}</span>
+                </p>
+                {sizeTier * depositTier > NEW_MEMBER_POT_CAP_USD && (
+                  <p className="mt-1.5 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                    {t('createPod.bigPotNote', { pot: (sizeTier * depositTier).toLocaleString(), cap: NEW_MEMBER_POT_CAP_USD.toLocaleString() })}
+                  </p>
+                )}
               </div>
 
               {/* Deposit Tier Selection */}
@@ -931,17 +959,17 @@ export const CreatePodModal: React.FC<CreatePodModalProps> = ({
                 <div className="pt-2 border-t border-gray-200 flex items-center justify-between">
                   <div>
                     <span className="text-[#111827] font-bold block">{t('createPod.fullCapacityTargetLabel')}</span>
-                    <span className="text-[11px] text-gray-500">{t('createPod.fullCapacityCalculation', { size: sizeTier, deposit: depositTier })}</span>
+                    <span className="text-[11px] text-gray-500">{t('createPod.fullCapacityCalculation', { size: directMode ? sizeTier - 1 : sizeTier, deposit: depositTier })}</span>
                   </div>
                   <div className="text-right">
                     <span className="text-lg font-extrabold text-emerald-600 font-mono">
-                      ${(sizeTier * depositTier).toLocaleString()}.00 / wk
+                      ${fullPayout.toLocaleString()}.00 / wk
                     </span>
                   </div>
                 </div>
 
                 <p className="text-[10.5px] text-[#6B7280] pt-1">
-                  {t('createPod.dynamicPayoutNote', { min: 5 * depositTier, size: sizeTier, max: (sizeTier * depositTier).toLocaleString() })}
+                  {t('createPod.dynamicPayoutNote', { min: payoutWith(5), size: sizeTier, max: fullPayout.toLocaleString() })}
                 </p>
               </div>
 

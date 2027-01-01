@@ -1,7 +1,8 @@
 // Pod size cap: which sizes are allowed, and how pods created before the cap are treated.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { POD_SIZE_SUGGESTIONS, MIN_POD_SIZE, MAX_POD_SIZE, DEFAULT_POD_SIZE, isValidPodSize, capFormingPodSize, mergePodObjects } from '../src/types';
+import { POD_SIZE_SUGGESTIONS, MIN_POD_SIZE, MAX_POD_SIZE, DEFAULT_POD_SIZE, isValidPodSize, capFormingPodSize, mergePodObjects, maxPodSizeFor, maxPodSizeOf } from '../src/types';
+import { inviteCodeFrom } from '../src/lib/inviteCode';
 import { directPayTotals, weeklyPayoutUsd } from '../src/lib/podAmounts';
 
 test('pods can have any whole number of members from 2 to 20, 10 by default', () => {
@@ -52,4 +53,22 @@ test('a Direct Pay payout comes from the other members', () => {
   assert.equal(weeklyPayoutUsd({ paymentRail: 'DIRECT', depositTier: 50 }, 20), 950);
   assert.equal(weeklyPayoutUsd({ paymentRail: 'DIRECT', depositTier: 50 }, 1), 0);
   assert.equal(weeklyPayoutUsd({ depositTier: 50 }, 20), 1000);
+});
+
+test('90 days or one completed pod unlocks pods of up to 50, as it does $50 and $100', () => {
+  assert.equal(maxPodSizeFor({ accountAgeDays: 89, completedPodsCount: 0 }), 20);
+  assert.equal(maxPodSizeFor({}), 20);
+  assert.equal(maxPodSizeFor({ accountAgeDays: 90, completedPodsCount: 0 }), 50);
+  assert.equal(maxPodSizeFor({ accountAgeDays: 3, completedPodsCount: 1 }), 50);
+
+  assert.equal(maxPodSizeOf({}), 20);
+  assert.equal(maxPodSizeOf({ largePod: true }), 50);
+  const large = { ...pod({ sizeTier: 40, totalCycles: 40, weeklyPoolTarget: 800 }), largePod: true };
+  assert.equal(capFormingPodSize(large), large, 'an unlocked pod keeps its size after a restart');
+});
+
+test('an invite code is read from what the member typed or from a pasted link', () => {
+  assert.equal(inviteCodeFrom(' ab12cd '), 'AB12CD');
+  assert.equal(inviteCodeFrom('https://example.com/?podId=pod_1&inviteCode=Ab12Cd'), 'AB12CD');
+  assert.equal(inviteCodeFrom('https://example.com/?inviteCode=AB12CD&podId=pod_1'), 'AB12CD');
 });

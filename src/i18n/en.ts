@@ -1373,7 +1373,7 @@ export const en = {
   "createPod.tenureUnlockedTitle": "Tenure Unlocked: Seasoned Account",
   "createPod.tenurePolicyTitle": "3-Month Tenure Tier Policy",
   "createPod.tenureUnlockedDesc":
-    "Account tenure of {days} days unlocks the $50 and $100 weekly deposit tiers.",
+    "Account tenure of {days} days unlocks the $50 and $100 weekly deposit tiers and pods of up to 50 members.",
   "createPod.tenurePolicyDesc":
     "New accounts (<90 days tenure) can create pods at $5, $10, or $20 a week. The $50 and $100 tiers unlock after 90 days or one completed pod.",
   "createPod.verifyIdentityBtn": "Verify Identity (KYC)",
@@ -1431,6 +1431,12 @@ export const en = {
   "createPod.cycleWeeks": "{count}-week cycle",
   "createPod.customSizeLabel": "Or any size from {min} to {max}:",
   "createPod.customSizeSummary": "{count} members · {count} weeks · ${pot} weekly pot",
+  'createPod.customSizeSummary.directPay': '{count} members · {count} weeks · ${pot} each payout',
+  'createPod.catWarehouse': 'Warehouse & Logistics',
+  'createPod.catCommunity': 'Not a gig worker (friends, family or coworkers)',
+  'createPod.sizeLockedNote': 'Up to {base} members for now. Up to {max} unlocks together with the $50 and $100 tiers: after 90 days or one completed pod.',
+  'createPod.sizeUnlockedNote': 'You can choose up to {max} members. A pod lasts one week per member, so a larger pod means a longer wait for the last payouts.',
+  'createPod.bigPotNote': 'This pod counts as a ${pot} pot. Members with no completed pods can only join pots up to ${cap}, so newer members may not be able to join.',
   "createPod.weeklyDepositLabel": "Weekly Deposit Tier",
   "createPod.lockedTier": "Locked",
   "createPod.initialDepositLabel": "Initial Pool Deposit ({name})",
@@ -1760,7 +1766,7 @@ export const en = {
   "howItWorksModal.poolCreationDesc": "Any verified member with a bank debit authorization can create a pod, up to three forming or active at once.",
   "howItWorksModal.startingSizeLabel": "Pod size:",
   "howItWorksModal.startingSizeDesc":
-    "Any size from 2 to 20 members, chosen by the creator, so a full cycle takes one week per member. Private pods offered through an employer, church, union or other organization can have up to 50. A pod can also lock and start before it is full, with at least 2 members, if the creator chooses flexible early launch.",
+    "Any size from 2 to 20 members, chosen by the creator, so a full cycle takes one week per member. Up to 50 once the creator has 90 days on MutualPool or a completed pod. Private pods offered through an employer, church, union or other organization can also have up to 50. A pod can also lock and start before it is full, with at least 2 members, if the creator chooses flexible early launch.",
   "howItWorksModal.startingTiersLabel": "Deposit tiers:",
   "howItWorksModal.startingTiersDesc":
     "$5, $10, $20, $50 or $100 per week. The pot is the deposit multiplied by the number of members.",
@@ -2963,6 +2969,19 @@ export const en = {
   'sr.ineligible': 'Not available to you yet',
   'sr.alreadyIn': 'You are already in: {names}',
   'sr.explore': 'Explore other pods',
+  'sr.inviteIntro': 'Pods are invite-only for now: you save with people you know. Enter the code or link they sent you.',
+  'sr.inviteLabel': 'Invite code or link',
+  'sr.invitePlaceholder': 'e.g. AB12CD',
+  'sr.inviteFind': 'Find pod',
+  'sr.inviteFinding': 'Looking...',
+  'sr.inviteNotFound': 'No pod taking new members has that code. Check it with the person who invited you.',
+  'sr.inviteTooMany': 'Too many tries. Wait a minute, then try again.',
+  'sr.inviteFailed': 'We couldn\'t check that code. Please try again.',
+  'sr.inviteStartedBy': 'Started by {name}',
+  'sr.inviteWeekly': '{amount} a week',
+  'sr.inviteAlready': 'You\'re already in this pod.',
+  'sr.inviteNoCode': 'Don\'t have a code? Ask someone you know who is in a pod, or start your own and invite people you trust.',
+  'sr.inviteCreate': 'Create a pod',
   'sr.updateProfile': 'Update my financial profile',
 
   // MutualPool-hosted pods

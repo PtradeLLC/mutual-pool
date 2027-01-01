@@ -94,7 +94,7 @@ import {
 import { FOURTHWALL_GEAR_CATALOG, INITIAL_GEAR_DESIGNS } from './src/services/fourthwall';
 import { createDemoFourthwall, createFourthwallClient, fourthwallConfigFromEnv, FourthwallApiError, FOURTHWALL_EXTERNAL_SOURCE, moneyValue, type FourthwallApi } from './src/server/fourthwallClient';
 import { suggestSetup, applySetupOverrides, productProblem, explainOrderProblem, createProductForDesign, sizesForColor, orderItems, parseShipTo, externalOrderRequest, placeOrderOnce, recordOrder, applyOrderStatus, orderFromWebhook, findDesignForOrder } from './src/server/gearFulfillment';
-import { GearDesignOrder, FourthwallGearSetup, PhotoSpotCheck, CampaignShiftLog, MIN_POD_SIZE, MAX_POD_SIZE, isValidPodSize, capFormingPodSize } from './src/types';
+import { GearDesignOrder, FourthwallGearSetup, PhotoSpotCheck, CampaignShiftLog, MIN_POD_SIZE, MAX_POD_SIZE, isValidPodSize, capFormingPodSize, MAX_UNLOCKED_POD_SIZE, higherTiersUnlocked, maxPodSizeOf } from './src/types';
 import type { CreatorProfile, CreatorPool, CreatorWaitlistEntry, PartnerOrg, CreatorTaxForm, CreatorPoolCloseReason, SocialPlatform, TaxClassification, DebitAuthorizationEvidence } from './src/types';
 import { SOCIAL_PLATFORMS } from './src/types';
 import type { GearColor, GearPrintZone, GearDesignZoneConfig } from './src/types';
@@ -4343,8 +4343,9 @@ app.get(['/api/health', '/health'], (req, res) => {
       return res.status(400).json({ error: 'INVALID_INPUT', message: 'category must be at most 80 characters.' });
     }
     const validDepositTiers = [5, 10, 20, 50, 100];
-    if (!isValidPodSize(Number(sizeTier))) {
-      return res.status(400).json({ error: 'INVALID_INPUT', message: `A pod can have ${MIN_POD_SIZE} to ${MAX_POD_SIZE} members.` });
+    const requestedSize = Number(sizeTier);
+    if (!Number.isInteger(requestedSize) || requestedSize < MIN_POD_SIZE || requestedSize > MAX_UNLOCKED_POD_SIZE) {
+      return res.status(400).json({ error: 'INVALID_INPUT', message: `A pod can have ${MIN_POD_SIZE} to ${MAX_UNLOCKED_POD_SIZE} members.` });
     }
     if (!validDepositTiers.includes(Number(depositTier))) {
       return res.status(400).json({ error: 'INVALID_INPUT', message: 'depositTier must be one of ' + validDepositTiers.join(', ') });
@@ -4394,7 +4395,13 @@ app.get(['/api/health', '/health'], (req, res) => {
     }
 
     // Tenure Rule Enforcement:
-    const isSeasoned = user.accountAgeDays >= 90 || user.completedPodsCount >= 1;
+    const isSeasoned = higherTiersUnlocked(user);
+    if (!isSeasoned && requestedSize > MAX_POD_SIZE) {
+      return res.status(400).json({
+        error: 'POD_SIZE_RESTRICTION',
+        message: `New accounts can create pods of up to ${MAX_POD_SIZE} members. Up to ${MAX_UNLOCKED_POD_SIZE} unlocks after 90 days on MutualPool or one completed pod.`
+      });
+    }
     if (!isSeasoned && depositTier > 20) {
       return res.status(400).json({
         error: 'DEPOSIT_TIER_RESTRICTION',
@@ -4488,11 +4495,12 @@ app.get(['/api/health', '/health'], (req, res) => {
       autoOpenOnExpire: onDirectPay ? false : autoOpenOnExpire !== false,
       inviteCode: randomCode,
       invitedContacts: sanitizeInvitedContacts(invitedContacts, user),
-      sizeTier: Number(sizeTier) as Pod['sizeTier'],
+      sizeTier: requestedSize,
+      ...(requestedSize > MAX_POD_SIZE ? { largePod: true } : {}),
       depositTier: Number(depositTier) as Pod['depositTier'],
       status: 'FORMING',
       currentCycleWeek: 1,
-      totalCycles: Number(sizeTier),
+      totalCycles: requestedSize,
       agreementVersion: onDirectPay ? DIRECT_PAY_AGREEMENT_VERSION : 'v2.0-2026',
       holdingFinAccountId: `fa_pod_holding_${Date.now()}`,
       createdBy: user.id,
@@ -4698,6 +4706,23 @@ app.get(['/api/health', '/health'], (req, res) => {
     res.json({ success: true, pod });
   });
 
+  // The pod an invite code belongs to, so a member can check it before joining.
+  // Limited like the join route, so codes can't be guessed in bulk.
+  app.post('/api/pods/find-by-code', moneyRateLimiter, (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Please sign in.' });
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+    const pod = /^[A-Z0-9]{6,8}$/.test(code)
+      ? pods.find(p => p && String(p.inviteCode || '').trim().toUpperCase() === code
+        // These have their own ways in: a creator's or organization's link, a reviewer's sample.
+        && !p.creatorPoolId && !p.partnerPool && !p.reviewSample && !isDemoPodServer(p)
+        && (!directPayEnabled() || isDirectPod(p))
+        && (p.status === 'FORMING' || Boolean(isDirectPod(p) && openSeat(p)) || isPodMember(p, user)))
+      : undefined;
+    if (!pod) return res.status(404).json({ error: 'CODE_NOT_FOUND', message: 'No pod taking new members has that code.' });
+    res.json({ pod: toPodView(pod, user, false), alreadyMember: isPodMember(pod, user) });
+  });
+
   // 6. Join Pod (Supports Friends of Friends Referral Attribution)
   const activeJoins = new Set<string>();
   app.post(['/api/pods/:id/join', '/pods/:id/join'], async (req: Request, res: Response) => {
@@ -4765,8 +4790,8 @@ app.get(['/api/health', '/health'], (req, res) => {
         if (capProblem) return res.status(403).json(capProblem);
       }
 
-      // Pods created before the size cap may be larger; none fills past MAX_POD_SIZE.
-      const sizeTier = Math.min(pod.sizeTier || MAX_POD_SIZE, MAX_POD_SIZE);
+      // Pods created before the size cap may be larger; none fills past its limit.
+      const sizeTier = Math.min(pod.sizeTier || MAX_POD_SIZE, maxPodSizeOf(pod));
 
       if (pod.members.length >= sizeTier) {
         return res.status(400).json({ error: 'Pod has reached its maximum size tier capacity.' });
@@ -16262,7 +16287,7 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
         if (isEs) {
           return {
             spokenText: "Antes de crear o unirte a un grupo debes verificar tu identidad y autorizar débitos bancarios. El tamaño del pozo que puedes unirte crece con tu historial: hasta $1,000 antes de tu primer grupo completado, $2,500 después de uno, $5,000 después de dos y sin límite a partir del tercero.",
-            displayText: "📏 Reglas de los Grupos\n\n• Requisitos: identidad verificada y autorización de débito bancario. Se usa solo si tu saldo no cubre un depósito, para adelantos a tu favor o para los depósitos pendientes si sales tras cobrar.\n• Tamaño del pozo según tu historial: hasta $1,000 sin grupos completados; $2,500 tras 1; $5,000 tras 2; sin límite tras 3. Un depósito faltante sin resolver te devuelve al primer nivel.\n• Turnos tempranos: la primera mitad de la rotación va a quienes completaron un grupo, luego a quienes llevan 90+ días, luego a los nuevos. Aleatorio dentro de cada nivel; el Creador siempre al final. Pozos mayores a $1,000 no se bloquean hasta que todos los turnos tempranos estén cubiertos por miembros experimentados.\n• Compromiso: depositas cada semana durante todo el ciclo, incluso después de cobrar. Solo puedes salir cuando todos hayan cobrado.\n• Máximo 3 grupos creados activos a la vez; mínimo 2 miembros para iniciar.\n• Cada grupo tiene de 2 a 20 miembros, a elección de quien lo crea (un ciclo de una semana por miembro).",
+            displayText: "📏 Reglas de los Grupos\n\n• Requisitos: identidad verificada y autorización de débito bancario. Se usa solo si tu saldo no cubre un depósito, para adelantos a tu favor o para los depósitos pendientes si sales tras cobrar.\n• Tamaño del pozo según tu historial: hasta $1,000 sin grupos completados; $2,500 tras 1; $5,000 tras 2; sin límite tras 3. Un depósito faltante sin resolver te devuelve al primer nivel.\n• Turnos tempranos: la primera mitad de la rotación va a quienes completaron un grupo, luego a quienes llevan 90+ días, luego a los nuevos. Aleatorio dentro de cada nivel; el Creador siempre al final. Pozos mayores a $1,000 no se bloquean hasta que todos los turnos tempranos estén cubiertos por miembros experimentados.\n• Compromiso: depositas cada semana durante todo el ciclo, incluso después de cobrar. Solo puedes salir cuando todos hayan cobrado.\n• Máximo 3 grupos creados activos a la vez; mínimo 2 miembros para iniciar.\n• Cada grupo tiene de 2 a 20 miembros, a elección de quien lo crea (un ciclo de una semana por miembro). Con 90 días en MutualPool o un grupo completado, puedes crear grupos de hasta 50.",
             suggestedActions: [
               { label: "Ver FAQ Completo", action: "OPEN_MODAL", modal: "FAQ" },
               { label: "Vincular Banco", action: "OPEN_MODAL", modal: "BANK" }
@@ -16273,7 +16298,7 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
         if (isFr) {
           return {
             spokenText: "Avant de créer ou rejoindre un groupe, vous devez vérifier votre identité et autoriser les prélèvements bancaires. La taille de cagnotte accessible grandit avec votre historique : jusqu'à 1 000 $ avant votre premier groupe terminé, 2 500 $ après un, 5 000 $ après deux, sans limite à partir du troisième.",
-            displayText: "📏 Règles des Groupes\n\n• Prérequis : identité vérifiée et autorisation de prélèvement bancaire. Utilisée seulement si votre solde ne couvre pas une cotisation, pour une avance consentie, ou pour les cotisations restantes si vous partez après avoir été payé.\n• Taille de cagnotte selon l'historique : jusqu'à 1 000 $ sans groupe terminé ; 2 500 $ après 1 ; 5 000 $ après 2 ; sans limite après 3. Une cotisation manquée non réglée vous ramène au premier palier.\n• Créneaux précoces : la première moitié de la rotation revient aux membres ayant terminé un groupe, puis à ceux ayant 90+ jours d'ancienneté, puis aux nouveaux. Ordre aléatoire dans chaque palier ; le Créateur toujours en dernier. Les cagnottes de plus de 1 000 $ ne se verrouillent que si tous les créneaux précoces sont tenus par des membres expérimentés.\n• Engagement : vous cotisez chaque semaine pendant tout le cycle, même après votre versement. Vous ne pouvez partir qu'une fois tout le monde payé.\n• Maximum 3 groupes créés actifs à la fois ; minimum 2 membres pour démarrer.\n• Chaque groupe compte de 2 à 20 membres, au choix du créateur (un cycle d’une semaine par membre).",
+            displayText: "📏 Règles des Groupes\n\n• Prérequis : identité vérifiée et autorisation de prélèvement bancaire. Utilisée seulement si votre solde ne couvre pas une cotisation, pour une avance consentie, ou pour les cotisations restantes si vous partez après avoir été payé.\n• Taille de cagnotte selon l'historique : jusqu'à 1 000 $ sans groupe terminé ; 2 500 $ après 1 ; 5 000 $ après 2 ; sans limite après 3. Une cotisation manquée non réglée vous ramène au premier palier.\n• Créneaux précoces : la première moitié de la rotation revient aux membres ayant terminé un groupe, puis à ceux ayant 90+ jours d'ancienneté, puis aux nouveaux. Ordre aléatoire dans chaque palier ; le Créateur toujours en dernier. Les cagnottes de plus de 1 000 $ ne se verrouillent que si tous les créneaux précoces sont tenus par des membres expérimentés.\n• Engagement : vous cotisez chaque semaine pendant tout le cycle, même après votre versement. Vous ne pouvez partir qu'une fois tout le monde payé.\n• Maximum 3 groupes créés actifs à la fois ; minimum 2 membres pour démarrer.\n• Chaque groupe compte de 2 à 20 membres, au choix du créateur (un cycle d’une semaine par membre). Avec 90 jours sur MutualPool ou un groupe terminé, vous pouvez aller jusqu’à 50.",
             suggestedActions: [
               { label: "Consulter la FAQ", action: "OPEN_MODAL", modal: "FAQ" },
               { label: "Lier ma Banque", action: "OPEN_MODAL", modal: "BANK" }
@@ -16283,7 +16308,7 @@ app.post('/api/ai/voice-guide', async (req: Request, res: Response) => {
         }
         return {
           spokenText: "Before you create or join a pod you verify your identity and authorize bank debits. The pot size you can join grows with your track record: up to $1,000 before your first completed pod, $2,500 after one, $5,000 after two, and no limit from the third.",
-          displayText: "📏 Pod Rules\n\n• Requirements: verified identity and a bank debit authorization. It is used only if your balance can't cover a deposit, for anything advanced on your behalf, or for the remaining deposits if you leave after your payout.\n• Pod size ladder: pots up to $1,000 with no completed pods; $2,500 after 1; $5,000 after 2; no limit after 3. An unresolved missed deposit drops you back to the first tier.\n• Early slots: the first half of the rotation goes to members who completed a pod, then members with 90+ days on MutualPool, then newer members. Random within each tier; the Creator is always last. Pots over $1,000 can't lock until every early slot is held by an experienced member.\n• Commitment: you deposit every week for the full cycle, including after your own payout. You can only leave once everyone has been paid.\n• At most 3 pods you created can be forming or active at once; a pod needs 2 members to start.\n• A pod has 2 to 20 members, chosen by its creator (one week per member).",
+          displayText: "📏 Pod Rules\n\n• Requirements: verified identity and a bank debit authorization. It is used only if your balance can't cover a deposit, for anything advanced on your behalf, or for the remaining deposits if you leave after your payout.\n• Pod size ladder: pots up to $1,000 with no completed pods; $2,500 after 1; $5,000 after 2; no limit after 3. An unresolved missed deposit drops you back to the first tier.\n• Early slots: the first half of the rotation goes to members who completed a pod, then members with 90+ days on MutualPool, then newer members. Random within each tier; the Creator is always last. Pots over $1,000 can't lock until every early slot is held by an experienced member.\n• Commitment: you deposit every week for the full cycle, including after your own payout. You can only leave once everyone has been paid.\n• At most 3 pods you created can be forming or active at once; a pod needs 2 members to start.\n• A pod has 2 to 20 members, chosen by its creator (one week per member). Creators with 90 days on MutualPool or a completed pod can go up to 50.",
           suggestedActions: [
             { label: "Browse Full FAQ", action: "OPEN_MODAL", modal: "FAQ" },
             { label: "Link Bank Account", action: "OPEN_MODAL", modal: "BANK" }

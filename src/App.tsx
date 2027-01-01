@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import { campaignActionMessage, type CampaignAction } from './lib/campaignLifecycle';
 import { lazyWithReload } from './lib/lazyWithReload';
-import { User, Pod, isValidPodSize, MAX_POD_SIZE, mergePodObjects, isDemoPod, AdCampaign, CourierCampaignParticipation, CampaignShiftLog, ActiveShiftSession, calculateAccountAgeDays, UserRole, isAdminUser, isAdvertiserUser, isCourierUser, isAdvertiserOrAdmin, PodDetailTab } from './types';
+import { User, Pod, mergePodObjects, isDemoPod, AdCampaign, CourierCampaignParticipation, CampaignShiftLog, ActiveShiftSession, calculateAccountAgeDays, UserRole, isAdminUser, isAdvertiserUser, isCourierUser, isAdvertiserOrAdmin, PodDetailTab } from './types';
 import { Header } from './components/Header';
 import { AuthModal } from './components/AuthModal';
 import { FDICNoticeBanner } from './components/FDICNoticeBanner';
@@ -2865,7 +2865,8 @@ export default function App() {
           <JoinPodModal
             isOpen={showJoinPodModal}
             onClose={() => setShowJoinPodModal(false)}
-            onJoinPod={(pod) => handleJoinPod(pod)}
+            onJoinPod={(pod, inviteCode) => handleJoinPod(pod, inviteCode)}
+            onCreatePod={() => { setShowJoinPodModal(false); setShowCreatePodModal(true); }}
             joiningPodIds={joiningPodIds}
             onOpenFinancialAwareness={() => { setShowJoinPodModal(false); setShowFinancialAwarenessModal(true); }}
             onExplorePods={() => {
@@ -2946,8 +2947,8 @@ export default function App() {
                 activationPolicy: p.activationPolicy,
                 inviteWindowDays: p.inviteWindowDays,
                 autoOpenOnExpire: p.autoOpenOnExpire,
-                // A pod from before the size cap may be larger; round 2 uses the largest size allowed.
-                sizeTier: isValidPodSize(p.sizeTier) ? p.sizeTier : MAX_POD_SIZE,
+                // The form lowers this to the most the creator may choose.
+                sizeTier: p.sizeTier,
                 depositTier: p.depositTier,
                 renewedFromPodId: p.id,
               });
