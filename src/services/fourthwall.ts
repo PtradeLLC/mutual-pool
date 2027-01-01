@@ -44,7 +44,7 @@ export const FOURTHWALL_GEAR_CATALOG: GearCatalogItem[] = [
         zone: 'FRONT_CHEST',
         label: 'Front Center Chest Banner',
         maxCharacters: 36,
-        dimensions: '10" x 6" (3000 x 1800 px)',
+        dimensions: '10" x 10" (3000 x 3000 px)',
       },
       {
         zone: 'BACK_FULL',

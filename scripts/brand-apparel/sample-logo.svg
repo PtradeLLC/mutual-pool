@@ -1,0 +1,12 @@
+<!-- Logo of "Sunrise Donuts", the made-up example brand on the Partner Promo Apparel page. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+  <g stroke="#FACC15" stroke-width="16" stroke-linecap="round">
+    <path d="M200 20v34M104 46l17 30M296 46l-17 30M34 116l30 17M366 116l-30 17"/>
+  </g>
+  <circle cx="200" cy="190" r="100" fill="#FB923C"/>
+  <path d="M108 176c4-50 46-80 92-80s88 30 92 80c2 24-16 22-28 36s-26 6-40 14-32 4-44-4-28 2-42-10-32-14-30-36z" fill="#F472B6"/>
+  <circle cx="200" cy="186" r="34" fill="#111318"/>
+  <g stroke="#FFFFFF" stroke-width="9" stroke-linecap="round">
+    <path d="M140 150l12-10M176 122l14 4M232 120l12 8M262 158l4 14M140 190l12 6M250 200l12-6M200 246l12 0"/>
+  </g>
+</svg>

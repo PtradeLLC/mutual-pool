@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import type { BrandKit } from '../lib/brandKit';
+import { sampleArt } from './BrandHoodie';
 import { Megaphone, RefreshCw, CheckCircle2, XCircle, Link2 } from 'lucide-react';
 
 interface Inquiry {
@@ -15,12 +17,50 @@ interface Inquiry {
   campaignDurationWeeks?: number;
   apparelTypes?: string[];
   customNotes?: string;
+  brandKit?: BrandKit;
+  gearDesignId?: string;
   submittedAt: string;
   status: 'NEW' | 'APPROVED' | 'DECLINED' | string;
   reviewedAt?: string;
   reviewNote?: string;
   linkedAccount: { id: string; name: string } | null;
 }
+
+/** The brand's hoodie as it will print, with the details it entered and its logo file. */
+const InquiryArtwork: React.FC<{ id: string; kit: BrandKit; designId?: string }> = ({ id, kit, designId }) => {
+  const [art, setArt] = useState<{ front: string; back: string | null; logo: string | null } | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let on = true;
+    fetch(`/api/admin/advertiser-inquiries/${id}/artwork`)
+      .then(async r => { if (!r.ok) throw new Error(); const d = await r.json(); if (on) setArt(d); })
+      .catch(() => { if (on) setFailed(true); });
+    return () => { on = false; };
+  }, [id]);
+  const message = [kit.messageTop, kit.messageMain].filter(Boolean).join(' / ');
+  return (
+    <div className="rounded-lg border border-[#DDE1E6] p-2.5 space-y-2">
+      <div className="font-bold text-slate-900">Hoodie design</div>
+      {failed ? <p className="text-red-700">The artwork could not be drawn.</p> : (
+        <div className="grid grid-cols-3 gap-2 max-w-lg">
+          {([['Front', art?.front], ['Back', art?.back], ['Sleeve', sampleArt('sleeve')]] as const).map(([name, src]) => (
+            <figure key={name} className="rounded-lg bg-[#121316] p-2 flex flex-col">
+              <div className="flex-1 flex items-center justify-center min-h-32">{src ? <img src={src} alt={`${name} artwork`} className="max-h-52 max-w-full object-contain" /> : art ? <span className="text-slate-400">Nothing to print</span> : <RefreshCw className="w-4 h-4 animate-spin text-slate-500" />}</div>
+              <figcaption className="text-[10px] text-slate-300 text-center pt-1">{name}</figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
+      <div className="text-slate-700">
+        {[message && `Message: ${message}`, kit.websiteUrl && `QR code: ${kit.websiteUrl}`, kit.phone && `Phone: ${kit.phone}`, kit.location && `Location: ${kit.location}`].filter(Boolean).join(' · ')}
+      </div>
+      <div className="text-slate-600">
+        {art?.logo ? <a href={art.logo} download={`${kit.brandName.replace(/[^a-z0-9]+/gi, '-')}-logo.webp`} className="text-[#005FB8] underline">Download logo</a> : art ? 'No logo uploaded.' : null}
+        {designId ? ' · Added to Gear approvals, where you can send it to print.' : ' · Approving puts this hoodie in Gear approvals.'}
+      </div>
+    </div>
+  );
+};
 
 const STATUS_STYLE: Record<string, string> = {
   NEW: 'bg-amber-50 text-amber-800 border-amber-200',
@@ -118,6 +158,7 @@ export const AdvertiserInquiriesPanel: React.FC = () => {
                 {[inq.campaignObjective, inq.estimatedBudget, inq.fleetSizeTarget ? `${inq.fleetSizeTarget} couriers` : '', inq.campaignDurationWeeks ? `${inq.campaignDurationWeeks} weeks` : '', inq.targetMarkets?.length ? `Markets: ${inq.targetMarkets.join(', ')}` : '', inq.apparelTypes?.length ? `Gear: ${inq.apparelTypes.join(', ')}` : ''].filter(Boolean).join(' · ')}
               </div>
               {inq.customNotes && <div className="text-slate-600 bg-slate-50 rounded px-2 py-1 whitespace-pre-wrap">{inq.customNotes}</div>}
+              {inq.brandKit && <InquiryArtwork id={inq.id} kit={inq.brandKit} designId={inq.gearDesignId} />}
               <div className="flex items-center gap-1 text-slate-600">
                 <Link2 className="w-3 h-3" />
                 {inq.linkedAccount ? <>Linked to account <strong>{inq.linkedAccount.name}</strong></> : 'No account yet: approval applies when they sign in with this email.'}

@@ -5,9 +5,10 @@
 // Text needs a font on the machine: the Docker image installs DejaVu Sans
 // (see Dockerfile). Without any font the text would render empty.
 import sharp from 'sharp';
-import QRCode from 'qrcode';
 import type { GearColor, GearDesignZoneConfig } from '../types';
 import { sanitizeArtSpec } from '../lib/gearArtSpec';
+import { qrPath } from './qrPath';
+import { renderBrandFront, renderBrandBack, renderBrandSleeve, brandLogoImage } from './brandApparel';
 import { renderDesignPng, PRINT_DPI, type DesignMetrics } from './gearDesigner';
 import { resolveIllustration, canIllustrate, composeIllustratedZone } from './gearIllustration';
 import { GARMENT_HEX, type ZoneArtSpec } from '../lib/gearArtSpec';
@@ -77,20 +78,6 @@ function layoutText(main: string, sub: string, boxW: number, boxH: number, scale
     }
   }
   return null;
-}
-
-function qrPath(url: string, x: number, y: number, side: number): string {
-  const qr = QRCode.create(url, { errorCorrectionLevel: 'M' });
-  const n = qr.modules.size;
-  const quiet = 2;
-  const cell = side / (n + quiet * 2);
-  let d = '';
-  for (let r = 0; r < n; r++) {
-    for (let c = 0; c < n; c++) {
-      if (qr.modules.get(r, c)) d += `M${(x + (c + quiet) * cell).toFixed(2)} ${(y + (r + quiet) * cell).toFixed(2)}h${cell.toFixed(2)}v${cell.toFixed(2)}h-${cell.toFixed(2)}z`;
-    }
-  }
-  return `<rect x="${x}" y="${y}" width="${side}" height="${side}" fill="#ffffff"/><path d="${d}" fill="#000000"/>`;
 }
 
 export function zoneArtworkSvg(zone: GearDesignZoneConfig, widthPx: number, heightPx: number): string {
@@ -170,6 +157,14 @@ export async function renderZoneImage(
   opts: { garment: GearColor; background?: boolean; maxSide?: number },
 ): Promise<{ png: Buffer; width: number; height: number; metrics: DesignMetrics | null }> {
   const maxSide = opts.maxSide || MAX_SIDE;
+  if (zone.brandSleeve && isPrintableQrUrl(zone.qrCodeUrl)) {
+    return { ...(await renderBrandSleeve(zone.qrCodeUrl, { ...opts, maxSide, width: widthPx, height: heightPx })), metrics: null };
+  }
+  if (zone.brandKit) {
+    const size = { ...opts, maxSide, width: widthPx, height: heightPx };
+    const art = zone.zone === 'BACK_FULL' ? await renderBrandBack(zone.brandKit, size) : await renderBrandFront(zone.brandKit, brandLogoImage(zone.brandKit.logoId), size);
+    return { ...art, metrics: null };
+  }
   // The words alone, at (w, h) output pixels for a box of (w/scale, h/scale) print pixels.
   const drawWords = async (w: number, h: number, scale: number, background: boolean) => {
     if (spec) {

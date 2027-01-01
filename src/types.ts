@@ -1571,6 +1571,10 @@ export interface AdvertiserInquiry {
   customNotes?: string;
   submittedAt: string;
   status: 'NEW' | 'CONTACTED' | 'PROPOSAL_SENT' | 'ACTIVE';
+  /** What the brand wants printed (logo, name, message, contact details). */
+  brandKit?: import('./lib/brandKit').BrandKit;
+  /** The gear design made from it when the brand was approved. */
+  gearDesignId?: string;
 }
 
 export interface AdCampaign {
@@ -1880,6 +1884,11 @@ export interface GearDesignZoneConfig {
   // AI illustration chosen in Gear Studio (src/server/gearIllustration.ts):
   // printed with the words in the same print area.
   illustrationId?: string;
+  // The brand's own details (Partner Promo Apparel page). When set, the front
+  // prints its logo and name, the back its message and contact circles.
+  brandKit?: import('./lib/brandKit').BrandKit;
+  // MutualPool's standard sleeve: "Advertise with us", QR code and both logos.
+  brandSleeve?: boolean;
 }
 
 export interface GearCatalogItem {

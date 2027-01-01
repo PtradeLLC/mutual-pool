@@ -8,7 +8,7 @@ import path from 'node:path';
 const ICONS = [
   'shield-check', 'bike', 'truck', 'package', 'map-pin', 'zap', 'heart-handshake', 'star', 'coffee', 'wrench',
   'fuel', 'hard-hat', 'siren', 'store', 'utensils', 'smartphone', 'badge-check', 'leaf', 'car', 'rocket',
-  'flame', 'thumbs-up', 'trophy', 'sparkles', 'piggy-bank', 'users', 'navigation', 'clock', 'gift', 'pizza',
+  'phone', 'megaphone', 'flame', 'thumbs-up', 'trophy', 'sparkles', 'piggy-bank', 'users', 'navigation', 'clock', 'gift', 'pizza',
 ];
 
 const dir = path.join(process.cwd(), 'node_modules/lucide-react/dist/esm/icons');
