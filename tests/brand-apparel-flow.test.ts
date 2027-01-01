@@ -36,7 +36,7 @@ test('a visitor can upload a logo and preview the hoodie without signing in', as
 });
 
 test('an inquiry carries the design; approving it queues the hoodie, revoking withdraws it', async () => {
-  const send = (brandKit: unknown) => api('/api/campaigns/advertiser-inquiry', brand, { brandName: 'Sunrise Donuts', contactName: 'Brand Tester', contactEmail: `${brand['x-user-id']}@example.test`, fleetSizeTarget: 25, brandKit });
+  const send = (brandKit: unknown) => api('/api/campaigns/advertiser-inquiry', brand, { brandName: 'Sunrise Donuts', contactName: 'Brand Tester', contactEmail: `${brand['x-user-id']}@example.test`, fleetSizeTarget: 25, campaignDurationWeeks: 0.5, brandKit });
   assert.equal((await send(kit({ logoId: `blogo_${'0'.repeat(32)}` }))).body.error, 'LOGO_EXPIRED');
   assert.equal((await send(kit({ websiteUrl: 'not a site' }))).body.error, 'INVALID_WEBSITE');
   assert.equal((await send(kit({ phone: 'abc' }))).body.error, 'INVALID_PHONE');
@@ -50,6 +50,7 @@ test('an inquiry carries the design; approving it queues the hoodie, revoking wi
   assert.ok(art.body.front && art.body.back && art.body.logo.startsWith('data:image/webp'));
   const listed = (await api('/api/campaigns/advertiser-inquiries', admin)).body.inquiries.find((i: any) => i.id === id);
   assert.equal(listed.brandKit.websiteUrl, 'https://sunrise-donuts.example');
+  assert.ok(listed.campaignDurationWeeks >= 1, 'never shorter than a week');
 
   const review = (decision: string) => api(`/api/admin/advertiser-inquiries/${id}/review`, admin, { decision });
   const approved = await review('APPROVE');

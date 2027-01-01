@@ -293,10 +293,8 @@ const HYPERLOCAL_NEIGHBORHOODS: HyperlocalNeighborhood[] = [
   },
 ];
 
-// SMB Micro-Tier Duration Options
+// SMB Micro-Tier Duration Options. A campaign runs for at least 6 active days.
 const SMB_DURATIONS = [
-  { id: '1day', labelKey: 'advertiser.duration1Day', days: 1, ratePerDay: 150, subtitle: 'Grand Opening / 1-Day Peak' },
-  { id: 'weekend', labelKey: 'advertiser.durationWeekend', days: 3, ratePerDay: 125, subtitle: 'Fri – Sun Dining Surge' },
   { id: '1week', labelKey: 'advertiser.duration1Week', days: 6, ratePerDay: 100, subtitle: '6 Active Delivery Days' },
   { id: '2week', labelKey: 'advertiser.duration2Week', days: 12, ratePerDay: 95, subtitle: '12 Active Days ($95/day)' },
 ] as const;
@@ -460,7 +458,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
   const [courierCount, setCourierCount] = useState<number>(100);
   const [durationWeeks, setDurationWeeks] = useState<number>(4);
   const [selectedGear, setSelectedGear] = useState<string>('hoodie');
-  const { availability } = useGearAvailability();
+  const { availability, prices } = useGearAvailability();
   const offeredGear = GEAR_ITEMS.filter(g => availability[g.type]?.length);
   const chosenGear = offeredGear.find(g => g.id === selectedGear) || offeredGear[0];
   const [previewTab, setPreviewTab] = useState<'front' | 'back' | 'sleeve' | 'full'>('full');
@@ -475,7 +473,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
     contactPhone: '',
     websiteUrl: '',
     campaignObjective: 'Brand Awareness & Street Dominance',
-    budgetRange: '$500 - $1,500 (Hyperlocal 5–10 Couriers • Weekend/1-Week)',
+    budgetRange: '$3,000 - $7,500 (5–10 Couriers, 1 Week)',
     notes: '',
   });
   const brand = useBrandKit(formData.brandName, formData.websiteUrl);
@@ -483,24 +481,25 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Economic Model Calculations
+  // Economic Model Calculations. Garments are charged on top of the campaign
+  // rate: one per courier at MutualPool's price (null until the price arrives).
+  const garmentUnitPrice = chosenGear ? prices[chosenGear.type] ?? null : null;
   // SMB Micro-Tier Math
-  const selectedSmbDuration = SMB_DURATIONS.find(d => d.id === smbDurationId) || SMB_DURATIONS[2];
+  const selectedSmbDuration = SMB_DURATIONS.find(d => d.id === smbDurationId) || SMB_DURATIONS[0];
   const smbActiveDays = selectedSmbDuration.days;
   const smbDailyRatePerCourier = selectedSmbDuration.ratePerDay;
-  const smbTotalCost = smbFleetCount * smbDailyRatePerCourier * smbActiveDays;
+  const smbCampaignCost = smbFleetCount * smbDailyRatePerCourier * smbActiveDays;
   
   // 65% of the daily rate goes directly to the courier as a verified gig stipend ($65 - $97.50 / day)
   const smbCourierDailyPayout = smbDailyRatePerCourier * 0.65;
   const smbTotalCourierEarnings = smbFleetCount * smbCourierDailyPayout * smbActiveDays;
   
-  // 35% platform gross margin covers the printed apparel, GPS route matching & QR attribution
-  const smbPlatformGrossProfit = smbTotalCost - smbTotalCourierEarnings;
+  // 35% platform gross margin covers operations, GPS route matching & QR attribution
+  const smbPlatformGrossProfit = smbCampaignCost - smbTotalCourierEarnings;
   
   // Hyperlocal impressions: ~1,600 high-density neighborhood impressions per courier shift
   const smbDailyImpressionsPerCourier = 1600;
   const smbTotalImpressions = smbFleetCount * smbDailyImpressionsPerCourier * smbActiveDays;
-  const smbEffectiveCpm = ((smbTotalCost / smbTotalImpressions) * 1000).toFixed(2);
   const smbEstimatedQrScans = Math.round(smbFleetCount * smbActiveDays * 32);
 
   // Enterprise Tier Math
@@ -509,19 +508,20 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
   const enterpriseTotalImpressions = courierCount * enterpriseDailyImpressionsPerCourier * enterpriseActiveDays;
   const enterpriseCourierDailyPayout = 65; // Average net take-home
   const enterpriseTotalCourierEarnings = courierCount * enterpriseCourierDailyPayout * enterpriseActiveDays;
-  const enterpriseOpsAndGearCost = (enterpriseTotalCourierEarnings / 0.65) * 0.35 + (courierCount * 45);
-  const enterpriseTotalCost = enterpriseTotalCourierEarnings + enterpriseOpsAndGearCost;
-  const enterpriseEffectiveCpm = ((enterpriseTotalCost / enterpriseTotalImpressions) * 1000).toFixed(2);
+  const enterpriseCampaignCost = enterpriseTotalCourierEarnings / 0.65;
 
   // Active Display Figures based on current selected tier
   const isSmb = campaignTier === 'smb';
-  const displayCost = isSmb ? smbTotalCost : enterpriseTotalCost;
   const displayImpressions = isSmb ? smbTotalImpressions : enterpriseTotalImpressions;
   const displayEarnings = isSmb ? smbTotalCourierEarnings : enterpriseTotalCourierEarnings;
-  const displayPlatformProfit = isSmb ? smbPlatformGrossProfit : (enterpriseTotalCost - enterpriseTotalCourierEarnings);
-  const displayCpm = isSmb ? smbEffectiveCpm : enterpriseEffectiveCpm;
   const displayActiveDays = isSmb ? smbActiveDays : enterpriseActiveDays;
   const displayCourierCount = isSmb ? smbFleetCount : courierCount;
+  const campaignCost = isSmb ? smbCampaignCost : enterpriseCampaignCost;
+  const garmentsCost = garmentUnitPrice === null ? null : Math.round(garmentUnitPrice * displayCourierCount * 100) / 100;
+  const displayCost = garmentsCost === null ? null : campaignCost + garmentsCost;
+  const displayCpm = displayCost === null ? null : ((displayCost / displayImpressions) * 1000).toFixed(2);
+  // US dollars with cents when there are any: formatCurrency rounds $55.50 up to $56.
+  const money = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;
 
   const handleFormChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     setFormData(prev => ({
@@ -559,7 +559,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
           campaignObjective: formData.campaignObjective,
           estimatedBudget: formData.budgetRange,
           fleetSizeTarget: displayCourierCount,
-          campaignDurationWeeks: durationWeeks,
+          campaignDurationWeeks: isSmb ? smbActiveDays / 6 : durationWeeks,
           apparelTypes: Array.from(new Set([...(brand.attached ? ['hoodie'] : []), ...(chosenGear ? [chosenGear.id] : [])])),
           customNotes: formData.notes.trim(),
           submittedAt: new Date().toISOString(),
@@ -604,11 +604,15 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                 : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
             }`}
           >
-            <div className="text-xs font-bold text-slate-900">{t(item.nameKey)}</div>
+            <div className="text-xs font-bold text-slate-900 flex items-center justify-between gap-2">
+              <span>{t(item.nameKey)}</span>
+              {typeof prices[item.type] === 'number' && <span className="font-mono shrink-0">{t('advertiser.garmentEach', { price: money(prices[item.type]!) })}</span>}
+            </div>
             <div className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">{t(item.placementKey)}</div>
           </button>
         ))}
       </div>
+      <p className="text-[11px] text-slate-500 mt-2">{t('advertiser.garmentsSeparate')}</p>
     </div>
   );
 
@@ -1007,7 +1011,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                   setCampaignTier('smb');
                   setFormData(prev => ({
                     ...prev,
-                    budgetRange: '$500 - $1,500 (Hyperlocal 5–10 Couriers • Weekend/1-Week)',
+                    budgetRange: '$3,000 - $7,500 (5–10 Couriers, 1 Week)',
                   }));
                 }}
                 className={`py-3 px-4 rounded-xl text-left transition-all cursor-pointer flex items-center gap-3 ${
@@ -1040,7 +1044,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                   setCampaignTier('enterprise');
                   setFormData(prev => ({
                     ...prev,
-                    budgetRange: '$15,000 - $50,000 (Multi-City Fleet)',
+                    budgetRange: '$30,000 - $65,000 (25–50 Couriers, 2 Weeks)',
                   }));
                 }}
                 className={`py-3 px-4 rounded-xl text-left transition-all cursor-pointer flex items-center gap-3 ${
@@ -1259,13 +1263,13 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Step 3: SMB Duration (Daily / Weekend / Weekly) */}
+                  {/* Step 3: SMB Duration */}
                   <div>
                     <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-2">
                       {t('advertiser.calcStep3Smb')}
                     </label>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div className="grid grid-cols-2 gap-2">
                       {SMB_DURATIONS.map(dur => (
                         <button
                           key={dur.id}
@@ -1445,19 +1449,31 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                   </div>
                 )}
 
+                {/* Cost breakdown: the campaign rate plus the garments */}
+                <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-slate-200 space-y-1.5 text-xs text-slate-600">
+                  <div className="flex items-center justify-between gap-3">
+                    <span>{t('advertiser.summaryCampaignRate')}</span>
+                    <span className="font-mono font-bold text-slate-900">{money(campaignCost)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span>{t('advertiser.summaryGarments', { count: displayCourierCount, price: garmentUnitPrice === null ? '…' : money(garmentUnitPrice) })}</span>
+                    <span className="font-mono font-bold text-slate-900">{garmentsCost === null ? '…' : money(garmentsCost)}</span>
+                  </div>
+                </div>
+
                 {/* Cost and CPM */}
                 <div className="grid grid-cols-2 gap-3">
                   <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-slate-200">
                     <div className="text-[10px] text-slate-500 uppercase font-bold">{t('advertiser.summaryCost')}</div>
                     <div className="text-lg font-black text-slate-900 font-mono mt-0.5">
-                      {formatCurrency ? formatCurrency(displayCost) : `$${displayCost.toLocaleString()}`}
+                      {displayCost === null ? '…' : money(displayCost)}
                     </div>
                   </div>
 
                   <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-slate-200">
                     <div className="text-[10px] text-slate-500 uppercase font-bold">{t('advertiser.summaryCpm')}</div>
                     <div className="text-lg font-black text-[#005FB8] font-mono mt-0.5">
-                      ${displayCpm}
+                      {displayCpm === null ? '…' : `$${displayCpm}`}
                     </div>
                   </div>
                 </div>
@@ -1479,10 +1495,10 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                     const hoodMetro = activeNeighborhoodStats.metroLabel;
                     setFormData(prev => ({
                       ...prev,
-                      budgetRange: smbTotalCost < 1500 
-                        ? '$500 - $1,500 (Hyperlocal 5–10 Couriers • Weekend/1-Week)'
-                        : '$1,500 - $3,500 (Neighborhood Blitz 15–25 Couriers)',
-                      notes: `Hyperlocal Micro-Tier: ${smbFleetCount} couriers, ${selectedSmbDuration.subtitle}, Location: ${hoodName} (${hoodMetro}) • Available Fleet: ${activeNeighborhoodStats.verifiedCount} verified couriers`,
+                      budgetRange: (displayCost ?? campaignCost) < 7500
+                        ? '$3,000 - $7,500 (5–10 Couriers, 1 Week)'
+                        : '$7,500 - $30,000 (10–25 Couriers, 1–2 Weeks)',
+                      notes: `Hyperlocal Micro-Tier: ${smbFleetCount} couriers, ${selectedSmbDuration.subtitle}, Garments: ${displayCourierCount} ${chosenGear?.id || 'none'}${garmentUnitPrice === null ? '' : ` at $${garmentUnitPrice.toFixed(2)} each`}, Location: ${hoodName} (${hoodMetro}) • Available Fleet: ${activeNeighborhoodStats.verifiedCount} verified couriers`,
                     }));
                   }
                 }}
@@ -1522,9 +1538,9 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                 <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-900 flex items-center justify-center font-bold">
                   <Layers className="w-5 h-5" />
                 </div>
-                <h4 className="font-bold text-slate-900 text-sm">Printed Apparel Included</h4>
+                <h4 className="font-bold text-slate-900 text-sm">Your Brand on Every Courier</h4>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Your logo, message and contact details are printed in full color on apparel couriers wear on every shift. You see how it looks before you send your inquiry.
+                  Your logo, message and contact details are printed in full color on apparel couriers wear on every shift. You see how it looks before you send your inquiry. Garments are charged separately, one per courier.
                 </p>
               </div>
 
@@ -1626,7 +1642,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                         contactPhone: '',
                         websiteUrl: '',
                         campaignObjective: 'Brand Awareness & Street Dominance',
-                        budgetRange: '$5,000 - $15,000',
+                        budgetRange: '$3,000 - $7,500 (5–10 Couriers, 1 Week)',
                         notes: '',
                       });
                     }}
@@ -1762,18 +1778,17 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                       className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#005FB8] focus:border-[#005FB8]"
                     >
                       <optgroup label="Hyperlocal Small Business Micro-Tiers">
-                        <option value="$500 - $1,500 (Hyperlocal 5–10 Couriers • Weekend/1-Week)">
-                          $500 – $1,500 ({t('advertiser.budgetSmb1')})
+                        <option value="$3,000 - $7,500 (5–10 Couriers, 1 Week)">
+                          {t('advertiser.budgetSmb1')}
                         </option>
-                        <option value="$1,500 - $3,500 (Neighborhood Blitz 15–25 Couriers)">
-                          $1,500 – $3,500 ({t('advertiser.budgetSmb2')})
+                        <option value="$7,500 - $30,000 (10–25 Couriers, 1–2 Weeks)">
+                          {t('advertiser.budgetSmb2')}
                         </option>
                       </optgroup>
                       <optgroup label="Metro Enterprise & Multi-City Campaigns">
-                        <option value="Under $5,000 (Pilot 25 Couriers)">{t('advertiser.budget1')}</option>
-                        <option value="$5,000 - $15,000 (50 - 100 Couriers)">{t('advertiser.budget2')}</option>
-                        <option value="$15,000 - $50,000 (Multi-City Fleet)">{t('advertiser.budget3')}</option>
-                        <option value="$50,000+ (National Enterprise Takeover)">{t('advertiser.budget4')}</option>
+                        <option value="$30,000 - $65,000 (25–50 Couriers, 2 Weeks)">{t('advertiser.budget1')}</option>
+                        <option value="$65,000 - $250,000 (50–100 Couriers, 2–4 Weeks)">{t('advertiser.budget2')}</option>
+                        <option value="$250,000+ (Multi-City Fleet)">{t('advertiser.budget3')}</option>
                       </optgroup>
                     </select>
                   </div>

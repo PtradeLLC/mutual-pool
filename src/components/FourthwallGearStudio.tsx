@@ -58,6 +58,8 @@ const COLOR_MAP: Record<GearColor, { label: string; hex: string; textDark: boole
   WHITE: { label: 'Clean White', hex: '#f8fafc', secondaryHex: '#e2e8f0', textDark: true },
 };
 
+const ZONE_NAMES: Record<GearPrintZone, string> = { FRONT_CHEST: 'Front', BACK_FULL: 'Back', LEFT_SLEEVE: 'Left sleeve', RIGHT_SLEEVE: 'Right sleeve', FRONT_FLAP: 'Front', CROWN: 'Front' };
+
 const INK_PALETTE = [
   { label: 'Crisp White', hex: '#ffffff' },
   { label: 'Deep Charcoal', hex: '#0f172a' },
@@ -1060,7 +1062,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                       </div>
                       <span className="text-[11px] text-slate-500 block mt-0.5">{item.category}</span>
                       <span className="text-[10.5px] text-slate-400 block mt-1 font-mono">
-                        {item.supportedZones.length} print zones: {item.supportedZones.map(z => z.label.split(' ')[0]).join(', ')}
+                        {item.supportedZones.length} print zones: {item.supportedZones.map(z => ZONE_NAMES[z.zone]).join(', ')}
                       </span>
                     </div>
                     <span className="font-mono text-xs font-bold text-slate-900 shrink-0">
