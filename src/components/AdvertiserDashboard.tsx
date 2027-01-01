@@ -1049,14 +1049,14 @@ export const AdvertiserDashboard: React.FC<AdvertiserDashboardProps> = ({
       {activeTab === 'gear' && (
         <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-xs space-y-6">
           <div>
-            <h3 className="text-lg font-black text-slate-950">Turnkey Apparel & Gear Supply Chain</h3>
+            <h3 className="text-lg font-black text-slate-950">Turnkey Apparel Supply Chain</h3>
             <p className="text-xs text-slate-500">Tracking courier merchandise kits manufactured and deployed across the active fleet</p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="max-w-sm">
             <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2">
               <div className="flex items-center justify-between text-xs text-slate-500">
-                <span className="font-bold uppercase tracking-wider text-[10px]">Heavyweight Hoodies</span>
+                <span className="font-bold uppercase tracking-wider text-[10px]">Couriers in your apparel</span>
                 <Shirt className="w-4 h-4 text-blue-600" />
               </div>
               <div className="text-2xl font-black text-slate-950 font-mono">
@@ -1065,49 +1065,7 @@ export const AdvertiserDashboard: React.FC<AdvertiserDashboardProps> = ({
               <div className={`text-xs font-bold ${metrics.totalCouriersActive > 0 ? 'text-emerald-700' : 'text-slate-500'}`}>
                 {metrics.totalCouriersActive > 0 ? `${metrics.percentTargetReached}% Deployed on Street` : '0% Deployed'}
               </div>
-              <div className="text-[11px] text-slate-500">450 GSM Fleece • 360° Front/Back/Sleeve Branding</div>
-            </div>
-
-            <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2">
-              <div className="flex items-center justify-between text-xs text-slate-500">
-                <span className="font-bold uppercase tracking-wider text-[10px]">Insulated Delivery Bags</span>
-                <Layers className="w-4 h-4 text-emerald-600" />
-              </div>
-              <div className="text-2xl font-black text-slate-950 font-mono">
-                {metrics.totalCouriersActive} / {metrics.totalCouriersTarget || 0}
-              </div>
-              <div className={`text-xs font-bold ${metrics.totalCouriersActive > 0 ? 'text-emerald-700' : 'text-slate-500'}`}>
-                {metrics.totalCouriersActive > 0 ? 'Active in Transit' : '0 Active'}
-              </div>
-              <div className="text-[11px] text-slate-500">600D Waterproof • Thermal Lined Eye-Level Billboard</div>
-            </div>
-
-            <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2">
-              <div className="flex items-center justify-between text-xs text-slate-500">
-                <span className="font-bold uppercase tracking-wider text-[10px]">Performance Jerseys</span>
-                <Shirt className="w-4 h-4 text-purple-600" />
-              </div>
-              <div className="text-2xl font-black text-slate-950 font-mono">
-                {metrics.totalCouriersActive} / {metrics.totalCouriersTarget || 0}
-              </div>
-              <div className="text-xs text-blue-700 font-bold">
-                {metrics.totalCouriersActive > 0 ? 'Active Batch' : '0 In Production'}
-              </div>
-              <div className="text-[11px] text-slate-500">Moisture-Wicking Breathable Poly-Cotton</div>
-            </div>
-
-            <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2">
-              <div className="flex items-center justify-between text-xs text-slate-500">
-                <span className="font-bold uppercase tracking-wider text-[10px]">Reflective Caps & Beanies</span>
-                <Award className="w-4 h-4 text-amber-600" />
-              </div>
-              <div className="text-2xl font-black text-slate-950 font-mono">
-                {metrics.totalCouriersActive} / {metrics.totalCouriersTarget || 0}
-              </div>
-              <div className={`text-xs font-bold ${metrics.totalCouriersActive > 0 ? 'text-emerald-700' : 'text-slate-500'}`}>
-                {metrics.totalCouriersActive > 0 ? 'Active Fleet' : '0 Active'}
-              </div>
-              <div className="text-[11px] text-slate-500">Embroidered 3D Badge • High-Vis Threading</div>
+              <div className="text-[11px] text-slate-500">Hoodies and polos with your brand on the front and back</div>
             </div>
           </div>
 
@@ -1116,7 +1074,7 @@ export const AdvertiserDashboard: React.FC<AdvertiserDashboardProps> = ({
             <div>
               <div className="font-bold">Zero Overhead Fulfillment Guaranteed</div>
               <div className="text-blue-800 text-[11px] mt-0.5 leading-relaxed">
-                MutualPool manages all garment manufacturing, embroidery, sizing intake, quality checks, and doorstep courier fulfillment. Couriers receive high-durability apparel at zero cost, ensuring high wear rates during shifts.
+                MutualPool manages garment printing, sizing intake, quality checks, and doorstep courier fulfillment. Couriers receive high-durability apparel at zero cost, ensuring high wear rates during shifts.
               </div>
             </div>
           </div>

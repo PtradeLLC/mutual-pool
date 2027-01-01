@@ -37,7 +37,7 @@ export const FOURTHWALL_GEAR_CATALOG: GearCatalogItem[] = [
     type: 'HOODIE',
     name: 'Heavyweight Fleece Courier Hoodie',
     category: 'Cold Weather Gear',
-    description: '450 GSM ultra-durable ring-spun cotton hoodie engineered for high-mileage urban delivery routes with double-layer hood and kangaroo pocket.',
+    description: 'Heavyweight fleece pullover hoodie with a kangaroo pocket, printed on the front, back and both sleeves.',
     availableColors: ['BLACK', 'STEALTH_CHARCOAL', 'NAVY', 'SAFETY_ORANGE'],
     supportedZones: [
       {
@@ -65,7 +65,7 @@ export const FOURTHWALL_GEAR_CATALOG: GearCatalogItem[] = [
         dimensions: '2.5" x 8" (750 x 2400 px)',
       },
     ],
-    materialSpec: '80% Heavyweight Cotton, 20% Polyester Fleece • Reinforced Double-Needle Stitching',
+    materialSpec: 'Cotton-blend fleece • Full-color print (DTG or DTF)',
   },
   {
     type: 'DELIVERY_BAG',
@@ -97,31 +97,31 @@ export const FOURTHWALL_GEAR_CATALOG: GearCatalogItem[] = [
   },
   {
     type: 'FLEET_POLO',
-    name: 'Breathable Technical Fleet Polo Shirt',
+    name: 'Courier Fleet Polo Shirt',
     category: 'Daily Workwear',
-    description: 'Moisture-wicking, anti-odor performance polo designed for hot delivery shifts with UV 50+ sun protection and collar stay structure.',
+    description: 'Short-sleeve pique polo for warmer shifts, printed on the chest, back and left sleeve.',
     availableColors: ['NAVY', 'BLACK', 'WHITE', 'STEALTH_CHARCOAL', 'NEON_LIME'],
     supportedZones: [
       {
         zone: 'FRONT_CHEST',
         label: 'Left Chest Sponsor Crest',
         maxCharacters: 25,
-        dimensions: '4" x 4" (1200 x 1200 px)',
+        dimensions: '3" x 3" (900 x 900 px)',
       },
       {
         zone: 'BACK_FULL',
-        label: 'Upper Back Shoulder Banner',
+        label: 'Full Back Print',
         maxCharacters: 40,
-        dimensions: '10" x 5" (3000 x 1500 px)',
+        dimensions: '15" x 18" (4500 x 5400 px)',
       },
       {
         zone: 'LEFT_SLEEVE',
-        label: 'Left Sleeve Forearm (QR Code & "ADVERTISE WITH US")',
+        label: 'Left Sleeve (QR Code & "ADVERTISE WITH US")',
         maxCharacters: 24,
-        dimensions: '3" x 10" (900 x 3000 px)',
+        dimensions: '4" x 3.5" (1200 x 1050 px)',
       },
     ],
-    materialSpec: '100% Micro-Pique Polyester • Dri-Fit Moisture Management • UPF 50+ Sun Protection',
+    materialSpec: 'Pique knit • Full-color print (DTF)',
   },
   {
     type: 'COURIER_CAP',

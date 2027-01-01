@@ -7,6 +7,7 @@ import {
   FOURTHWALL_EXTERNAL_SOURCE, FourthwallApiError, moneyValue,
   type FourthwallApi, type FwAddress, type FwExternalOrder, type FwExternalOrderRequest, type FwOrder, type FwProduct, type FwTemplateDetail,
 } from './fourthwallClient';
+import { sleevePrintProblem } from '../lib/gearOffer';
 import { catalogZonePixels, renderZoneArtwork } from './gearArtwork';
 
 // ---------------------------------------------------------------------------
@@ -17,8 +18,8 @@ const ZONE_HINTS: Record<GearPrintZone, string[]> = {
   FRONT_FLAP: ['front'],
   CROWN: ['front', 'crown'],
   BACK_FULL: ['back'],
-  LEFT_SLEEVE: ['left sleeve', 'left'],
-  RIGHT_SLEEVE: ['right sleeve', 'right'],
+  LEFT_SLEEVE: ['left sleeve', 'sleeve left', 'left'],
+  RIGHT_SLEEVE: ['right sleeve', 'sleeve right', 'right'],
 };
 
 // Matched by name only: a near-enough hex can still be the wrong color (navy
@@ -109,6 +110,9 @@ export function productProblem(design: GearDesignOrder, item: GearCatalogItem | 
   if (!item) return 'Unknown gear type.';
   if (!setup) return `Choose the Fourthwall product for "${item.name}" first (Admin > Fourthwall setup).`;
   if (!setup.colorMap[design.baseColor]) return `The Fourthwall product for "${item.name}" has no color set for ${design.baseColor}. Pick one in Fourthwall setup.`;
+  // Every garment carries "Advertise with us", the QR code and our logos.
+  const sleeve = sleevePrintProblem(setup);
+  if (sleeve) return `${sleeve} Choose another product or print area in Fourthwall setup.`;
   const zones = activeZones(design);
   if (zones.length === 0) return 'The design has no text in any print zone.';
   const missing = zones.filter(z => !setup.zoneRegions[z.zone]);
@@ -125,7 +129,10 @@ export async function createProductForDesign(api: FourthwallApi, design: GearDes
     const region = setup.zoneRegions[zone.zone]!;
     const catalogZone = item.supportedZones.find(z => z.zone === zone.zone);
     const px = setup.regionSizes[region] || catalogZonePixels(catalogZone?.dimensions) || { width: 1800, height: 1800 };
-    const art = await renderZoneArtwork(zone, px.width, px.height, design.baseColor);
+    // Small areas are described at 150 dpi; draw the sleeve and brand artwork
+    // at twice that so the logos and the QR code stay sharp.
+    const scale = (zone.brandSleeve || zone.brandKit) && Math.min(px.width, px.height) < 900 ? 2 : 1;
+    const art = await renderZoneArtwork(zone, px.width * scale, px.height * scale, design.baseColor);
     const imageId = await api.uploadImage(art.png, `${design.id}_${zone.zone.toLowerCase()}.png`, art.width, art.height);
     regions.push({ region, imageId, placementStrategy: 'AUTO' });
   }

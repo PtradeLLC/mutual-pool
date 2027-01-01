@@ -65,7 +65,7 @@ export const ActiveShiftModal: React.FC<ActiveShiftModalProps> = ({
   // Required gear items from campaign or standard preset
   const requiredGearList = campaign.gearRequired && campaign.gearRequired.length > 0
     ? campaign.gearRequired
-    : ['Branded Waterproof 45L Delivery Bag', 'Official Partner Thermal Hoodie', 'High-Visibility Reflective Armband'];
+    : ['Branded Hoodie'];
 
   // Gear verification checklist & photo state
   const [checkedGear, setCheckedGear] = useState<{ [item: string]: boolean }>({});

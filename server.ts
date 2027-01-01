@@ -94,6 +94,7 @@ import {
 import { FOURTHWALL_GEAR_CATALOG, INITIAL_GEAR_DESIGNS } from './src/services/fourthwall';
 import { createDemoFourthwall, createFourthwallClient, fourthwallConfigFromEnv, FourthwallApiError, FOURTHWALL_EXTERNAL_SOURCE, moneyValue, type FourthwallApi } from './src/server/fourthwallClient';
 import { suggestSetup, applySetupOverrides, productProblem, explainOrderProblem, createProductForDesign, sizesForColor, orderItems, parseShipTo, externalOrderRequest, placeOrderOnce, recordOrder, applyOrderStatus, orderFromWebhook, findDesignForOrder } from './src/server/gearFulfillment';
+import { gearAvailability, gearOfferProblem } from './src/lib/gearOffer';
 import { GearDesignOrder, FourthwallGearSetup, PhotoSpotCheck, CampaignShiftLog, MIN_POD_SIZE, MAX_POD_SIZE, isValidPodSize, capFormingPodSize, MAX_UNLOCKED_POD_SIZE, higherTiersUnlocked, maxPodSizeOf } from './src/types';
 import type { CreatorProfile, CreatorPool, CreatorWaitlistEntry, PartnerOrg, CreatorTaxForm, CreatorPoolCloseReason, SocialPlatform, TaxClassification, DebitAuthorizationEvidence } from './src/types';
 import { SOCIAL_PLATFORMS } from './src/types';
@@ -6486,7 +6487,7 @@ app.get(['/api/health', '/health'], (req, res) => {
       const campaignTitle = campaign.title || 'Brand Ambassador Campaign';
       const gearRequired = Array.isArray(campaign.gearRequired) && campaign.gearRequired.length > 0 
         ? campaign.gearRequired 
-        : ['Branded Waterproof 45L Delivery Bag', 'Official Partner Thermal Hoodie', 'High-Visibility Reflective Armband'];
+        : ['Branded Hoodie'];
 
       const prompt = `You are an AI Vision Verification Auditor for MutualPool Gig Delivery Ad Campaigns.
 Your job is to compare the courier's uploaded gear selfie photo against the CURRENT ACTIVE CAMPAIGN in rotation this week.
@@ -6653,7 +6654,7 @@ Output strictly a JSON object conforming to:
   // starts, surfaces a check only once it is due, verifies every selfie with
   // the vision model and decides payout eligibility at the end. Future check
   // times are never sent to the client, so couriers can't anticipate them.
-  const SHIFT_FALLBACK_GEAR = ['Branded Waterproof 45L Delivery Bag', 'Official Partner Thermal Hoodie', 'High-Visibility Reflective Armband'];
+  const SHIFT_FALLBACK_GEAR = ['Branded Hoodie'];
   const SHIFT_MAX_AGE_MS = 18 * 60 * 60 * 1000;
   const SPOT_CHECK_PASS_RATE = 0.75;
 
@@ -15113,45 +15114,41 @@ let gearDesigns: GearDesignOrder[] = loadGearDesigns();
 // new advertisers to MutualPool. Its address is MutualPool's, tagged with the
 // design (utm_content) so scans can be counted per design; only admins can
 // point it elsewhere.
-const APPAREL_SLEEVE_GEAR = new Set<string>(['WINDBREAKER', 'HOODIE', 'FLEET_POLO']);
 function sleeveQrUrlFor(designId?: string): string {
   const q = new URLSearchParams({ ref: 'sleeve_qr', utm_source: 'apparel_sleeve', utm_medium: 'courier_qr', utm_campaign: 'advertise_with_us' });
   if (designId) q.set('utm_content', designId);
-  return `${appUrl()}/?${q.toString()}`;
+  // Only https addresses are printed, and the sleeve must always print.
+  const site = isPrintableQrUrl(appUrl()) ? appUrl() : 'https://themutualpool.com';
+  return `${site}/?${q.toString()}`;
 }
 const SLEEVE_HEADLINE = 'ADVERTISE WITH US';
 const SLEEVE_TAGLINE = 'SCAN SLEEVE TO VISIT SITE';
 /**
- * Every apparel design prints "Advertise with us" and the QR code on the left
- * sleeve, pointing at MutualPool, with the MutualPool and Chris Bitoye Ventures
- * logos. Sponsors can't change or remove it; an admin's choices are kept.
+ * Every garment prints "Advertise with us" and the QR code on the left sleeve,
+ * pointing at MutualPool, with the MutualPool and Chris Bitoye Ventures logos.
+ * Nobody can change or remove it; an admin may only point the QR code elsewhere.
  */
 function lockSleeveQr(design: GearDesignOrder, adminChose: boolean): void {
-  if (!APPAREL_SLEEVE_GEAR.has(design.gearType)) return;
   if (!design.zones || typeof design.zones !== 'object') design.zones = {};
   const current = design.zones.LEFT_SLEEVE;
-  if (adminChose && current && typeof current === 'object') {
-    if (!isPrintableQrUrl(current.qrCodeUrl)) current.qrCodeUrl = sleeveQrUrlFor(design.id);
-    useStandardSleeve(current, true);
-    return;
-  }
   const z: GearDesignZoneConfig = current && typeof current === 'object'
     ? current
     : { zone: 'LEFT_SLEEVE', label: 'Left Sleeve Forearm (QR Code & "ADVERTISE WITH US")', sponsorMessage: SLEEVE_HEADLINE, fontSize: 'md', textColor: '#0f172a', badgeStyle: 'HIGH_VIS_BOX', active: true };
+  useStandardSleeve(z, adminChose, design.id);
+  design.zones.LEFT_SLEEVE = z;
+}
+
+/** Turns a zone into MutualPool's standard sleeve. */
+function useStandardSleeve(z: GearDesignZoneConfig, adminChose: boolean, designId?: string): void {
+  z.zone = 'LEFT_SLEEVE';
   z.active = true;
   z.sponsorMessage = SLEEVE_HEADLINE;
   z.subMessage = SLEEVE_TAGLINE;
   z.qrCodeEnabled = true;
   z.qrCodePosition = z.qrCodePosition || 'NEXT_TO_TEXT';
-  z.qrCodeUrl = sleeveQrUrlFor(design.id);
-  useStandardSleeve(z, false);
-  design.zones.LEFT_SLEEVE = z;
-}
-
-/** MutualPool's standard sleeve art, unless an admin gave the sleeve other words or an AI design. */
-function useStandardSleeve(z: GearDesignZoneConfig, adminChose: boolean): void {
-  if (adminChose && (String(z.sponsorMessage || '').trim().toUpperCase() !== SLEEVE_HEADLINE || z.qrCodeEnabled === false || z.artDirection || z.illustrationId)) { delete z.brandSleeve; return; }
+  if (!adminChose || !isPrintableQrUrl(z.qrCodeUrl)) z.qrCodeUrl = sleeveQrUrlFor(designId);
   z.brandSleeve = true;
+  delete z.brandKit;
   delete z.artDirection;
   delete z.illustrationId;
 }
@@ -15404,19 +15401,13 @@ function saveGearDesigns(): void {
 
 // 1. Get Fourthwall Base Apparel Catalog
 app.get(['/api/fourthwall/catalog', '/fourthwall/catalog'], (req: Request, res: Response) => {
-  // Once an admin has set up any gear in Fourthwall setup, sponsors are only
-  // offered gear types and colors that can actually be made. null = nothing
-  // set up yet (the studio then shows the whole catalog).
-  const availability = fourthwallSetups.length
-    ? Object.fromEntries(fourthwallSetups.map(s => {
-        const item = FOURTHWALL_GEAR_CATALOG.find(c => c.type === s.id);
-        return [s.id, (item?.availableColors || []).filter(c => s.colorMap[c])];
-      }).filter(([, colors]) => (colors as string[]).length > 0))
-    : null;
+  // Only gear types and colors Fourthwall can make with our sleeve print.
+  const availability = gearAvailability(FOURTHWALL_GEAR_CATALOG, fourthwallSetups);
+  const catalog = FOURTHWALL_GEAR_CATALOG.filter(c => availability[c.type]);
   res.json({
-    catalog: FOURTHWALL_GEAR_CATALOG,
+    catalog,
     // MutualPool's price per unit for each gear type (Fourthwall's cost stays here).
-    prices: gearPrices(FOURTHWALL_GEAR_CATALOG.map(c => c.type), fourthwallSetups),
+    prices: gearPrices(catalog.map(c => c.type), fourthwallSetups),
     availability,
   });
 });
@@ -15478,12 +15469,11 @@ app.post(['/api/fourthwall/designs', '/fourthwall/designs'], (req: Request, res:
     if (!catalogItem) {
       return res.status(400).json({ error: 'Unknown gearType' });
     }
-    // Once gear is set up for Fourthwall, only gear and colors that can be made.
-    if (fourthwallSetups.length) {
-      const setup = fourthwallSetups.find(s => s.id === catalogItem.type);
-      if (!setup) return res.status(400).json({ error: 'GEAR_NOT_AVAILABLE', message: `${catalogItem.name} isn't available yet.` });
-      if (!setup.colorMap[designData.baseColor || 'NEON_LIME']) return res.status(400).json({ error: 'COLOR_NOT_AVAILABLE', message: `${catalogItem.name} isn't available in that color.` });
-    }
+    // Only gear and colors that can be made.
+    const colors = gearAvailability(FOURTHWALL_GEAR_CATALOG, fourthwallSetups)[catalogItem.type];
+    if (!colors) return res.status(400).json({ error: 'GEAR_NOT_AVAILABLE', message: `${catalogItem.name} isn't available.` });
+    const baseColor = designData.baseColor || colors[0];
+    if (!colors.includes(baseColor)) return res.status(400).json({ error: 'COLOR_NOT_AVAILABLE', message: `${catalogItem.name} isn't available in that color.` });
     const qty = Math.floor(Number(designData.quantity) || 50);
     if (qty < 1 || qty > 5000) {
       return res.status(400).json({ error: 'quantity must be between 1 and 5000' });
@@ -15522,7 +15512,7 @@ app.post(['/api/fourthwall/designs', '/fourthwall/designs'], (req: Request, res:
       sponsorContactName: designData.sponsorContactName || designData.sponsorBrand,
       gearType: designData.gearType,
       gearName: catalogItem.name,
-      baseColor: designData.baseColor || 'NEON_LIME',
+      baseColor,
       quantity: qty,
       unitCostUsd: unitPrice,
       totalEstimatedCostUsd: Math.round(unitPrice * qty * 100) / 100,
@@ -15613,6 +15603,8 @@ app.post(['/api/fourthwall/designs/:id/approve', '/fourthwall/designs/:id/approv
   if (!api) return res.status(503).json({ error: 'FOURTHWALL_NOT_CONFIGURED', message: FOURTHWALL_NOT_SET_UP });
   const item = FOURTHWALL_GEAR_CATALOG.find(c => c.type === design.gearType);
   const setup = fourthwallSetups.find(x => x.id === design.gearType);
+  const owner = users.find(u => u.id === design.ownerUserId);
+  lockSleeveQr(design, Boolean(owner && (owner.isAdmin || isAdminRole(owner.role))));
   const problem = productProblem(design, item, setup);
   if (problem) return res.status(409).json({ error: 'NOT_READY', message: problem });
   if (designsBeingDispatched.has(design.id)) {
@@ -15621,8 +15613,6 @@ app.post(['/api/fourthwall/designs/:id/approve', '/fourthwall/designs/:id/approv
 
   designsBeingDispatched.add(design.id);
   try {
-    const owner = users.find(u => u.id === design.ownerUserId);
-    lockSleeveQr(design, Boolean(owner && (owner.isAdmin || isAdminRole(owner.role))));
     const product = await createProductForDesign(api, design, item!, setup!);
     const { adminNotes } = req.body || {};
     design.status = 'APPROVED';
@@ -15830,6 +15820,8 @@ app.get('/api/admin/fourthwall/setup', (req: Request, res: Response) => {
       zones: item.supportedZones.map(z => ({ zone: z.zone, label: z.label })),
       colors: item.availableColors,
       setup: fourthwallSetups.find(x => x.id === item.type) || null,
+      // Why advertisers don't see this item (null = they do).
+      notOffered: gearOfferProblem(item, fourthwallSetups.find(x => x.id === item.type)),
       pricing: (() => {
         const setup = fourthwallSetups.find(x => x.id === item.type);
         return {
@@ -15998,11 +15990,7 @@ function cleanGearZone(raw: any, label: string, who?: { userId?: string; isAdmin
   };
   checkZoneBrandKit(zone);
   // Previews show the sleeve that will really be printed (see lockSleeveQr).
-  if (zone.zone === 'LEFT_SLEEVE' && who) {
-    if (!who.isAdmin) Object.assign(zone, { sponsorMessage: SLEEVE_HEADLINE, subMessage: SLEEVE_TAGLINE, qrCodeEnabled: true, qrCodeUrl: sleeveQrUrlFor() });
-    useStandardSleeve(zone, who.isAdmin);
-    if (zone.brandSleeve && !isPrintableQrUrl(zone.qrCodeUrl)) zone.qrCodeUrl = sleeveQrUrlFor();
-  }
+  if (zone.zone === 'LEFT_SLEEVE' && who) useStandardSleeve(zone, who.isAdmin);
   return zone;
 }
 

@@ -993,8 +993,7 @@ export const en = {
   "campaigns.badge.earnExtra": "Earn $55 – $75 / Day Extra",
   "campaigns.badge.freeGear": "Free Turnkey Apparel & Gear Included",
   "campaigns.hero.title": "Brand Ambassador Ad Campaigns",
-  "campaigns.hero.desc":
-    "Get paid guaranteed daily wage supplements simply by wearing partner brand apparel and carrying insulated gear while completing your normal DoorDash, UberEats, or Instacart shifts.",
+  "campaigns.hero.desc": "Get paid daily wage supplements simply by wearing partner brand apparel while completing your normal DoorDash, UberEats, or Instacart shifts.",
   "campaigns.btn.howItWorks": "How Courier Payouts Work",
   "campaigns.btn.advertiserPortal": "Advertiser Portal & Metrics",
   "campaigns.btn.advertiseWithUs": "Advertise with Us",
@@ -1108,8 +1107,7 @@ export const en = {
   "campaigns.enroll.commitmentsTitle": "Brand Ambassador Commitments",
   "campaigns.enroll.turnkeyApparel":
     "Turnkey Campaign Apparel Shipped to Your Doorstep:",
-  "campaigns.enroll.termAgreeGear":
-    "I agree to wear the provided brand apparel and insulated bag during all active delivery shifts for the {weeks}-week campaign duration.",
+  "campaigns.enroll.termAgreeGear": "I agree to wear the provided brand apparel during all active delivery shifts for the {weeks}-week campaign duration.",
   "campaigns.enroll.termAgreeGps":
     "I agree to shift verification via delivery route check-ins and standard GPS location confirmation to validate active brand impressions.",
   "campaigns.enroll.termAgreeEarnings":
@@ -1121,8 +1119,8 @@ export const en = {
   "campaigns.enroll.btnCancel": "Cancel",
   "campaigns.enroll.btnContinue": "Continue to Sizing & Shipping",
   "campaigns.enroll.sectionSizes": "1. Select Custom Apparel Sizes",
-  "campaigns.enroll.jacketSize": "Thermal Jacket Size",
-  "campaigns.enroll.shirtSize": "Jersey / Shirt Size",
+  "campaigns.enroll.jacketSize": "Hoodie Size",
+  "campaigns.enroll.shirtSize": "Polo / Shirt Size",
   "campaigns.enroll.sizeS": "Small (S)",
   "campaigns.enroll.sizeM": "Medium (M)",
   "campaigns.enroll.sizeL": "Large (L)",
@@ -1153,8 +1151,7 @@ export const en = {
   "campaigns.create.badge": "Advertiser & Partner Portal",
   "campaigns.create.studioBadge": "Campaign Launch Studio",
   "campaigns.create.title": "Create Brand Ambassador Campaign",
-  "campaigns.create.subtitle":
-    "Deploy custom promotional streetwear and insulated gear across verified delivery fleets",
+  "campaigns.create.subtitle": "Put your brand on courier apparel across verified delivery fleets",
   "campaigns.create.quickFill": "Quick-Fill Preset Brands:",
   "campaigns.create.brandName": "Brand / Partner Name",
   "campaigns.create.brandNamePlaceholder":
@@ -1182,7 +1179,10 @@ export const en = {
     "Max verified courier ambassadors active per metro cycle",
   "campaigns.create.platforms": "Eligible Delivery Platforms",
   "campaigns.create.apparelKit": "Campaign Apparel & Promo Gear Kit",
-  "campaigns.create.gearPlaceholder": "e.g. Branded Waterproof Thermal Jacket",
+  "campaigns.create.gearHoodie": "Branded hoodie",
+  "campaigns.create.gearPolo": "Branded polo shirt",
+  "campaigns.create.errGear": "Choose at least one garment.",
+  "campaigns.create.gearNote": "\"Advertise with us\" and the MutualPool and Chris Bitoye Ventures logos are printed on the left sleeve of every garment.",
   "campaigns.create.addBtn": "Add",
   "campaigns.create.requirements": "Courier Eligibility Requirements",
   "campaigns.create.reqPlaceholder": "e.g. 50+ completed lifetime deliveries",
@@ -1946,8 +1946,7 @@ export const en = {
     "Turn Delivery Fleets into High-Impact Streetwear Billboards",
   "advertiser.heroTitle": "Partner Promo Apparel",
   "advertiser.heroSubtitle": "Built for Gig Workers. Powered by Partnerships.",
-  "advertiser.heroDesc":
-    "Equip active gig delivery couriers with premium streetwear apparel and insulated gear. Capture organic, high-frequency impressions across high-density metro downtowns while directly supporting working couriers.",
+  "advertiser.heroDesc": "Equip active gig delivery couriers with streetwear apparel that carries your brand. Capture organic, high-frequency impressions across high-density metro downtowns while directly supporting working couriers.",
   "advertiser.requestMediaKit": "Request Media Kit & Quote",
   "advertiser.estimateReach": "Estimate Campaign Reach",
 
@@ -2078,15 +2077,8 @@ export const en = {
   "advertiser.duration1Week": "1-Week Saturation (6 Days • $100/day)",
   "advertiser.duration2Week": "2-Week Flight (12 Days • $95/day)",
   "advertiser.calcWeeks": "{weeks} Weeks",
-  "advertiser.calcStep4Smb": "4. Modular Hardware & Foot-Traffic Attribution",
-  "advertiser.calcStep4Enterprise": "4. Primary Custom Apparel Garment",
-  "advertiser.gearModularSleeveName":
-    "Modular Backpack Billboard Insert (Weather-Proof)",
-  "advertiser.gearModularSleeveDesc":
-    "Amortized hardware: $0 setup fee. Includes high-contrast vinyl insert + trackable QR code.",
-  "advertiser.gearDualSponsorName": "Multi-Tenant Co-Sponsor Bag (Shared Rate)",
-  "advertiser.gearDualSponsorDesc":
-    "Co-branded with non-competing local sponsor to lower your daily rate to $75/day.",
+  "advertiser.calcStep4Smb": "4. Choose the Apparel",
+  "advertiser.calcStep4Enterprise": "4. Choose the Apparel",
 
   // Calculator Summary Card
   "advertiser.summaryBadge": "Projected Campaign Economics",
@@ -2098,13 +2090,11 @@ export const en = {
   "advertiser.summaryEarningsSub":
     "65% ($65–$97.50/day) credited directly to couriers' MutualPool accounts",
   "advertiser.summaryPlatformProfit": "Platform Margin & Ops (35%)",
-  "advertiser.summaryPlatformProfitSub":
-    "Includes hardware amortization, corridor GPS matching & QR attribution",
+  "advertiser.summaryPlatformProfitSub": "Includes printed apparel, corridor GPS matching & QR attribution",
   "advertiser.summaryEstimatedQrScans": "Est. Foot-Traffic & QR Scans",
   "advertiser.summaryCost": "Total Campaign Cost",
   "advertiser.summaryCpm": "Effective CPM",
-  "advertiser.summaryNoteSmb":
-    "Hyperlocal Self-Serve: Includes amortized modular backpack hardware, dynamic QR attribution, and verified delivery route matching.",
+  "advertiser.summaryNoteSmb": "Hyperlocal Self-Serve: Includes printed apparel, dynamic QR attribution, and verified delivery route matching.",
   "advertiser.summaryNoteEnterprise":
     "Enterprise Turnkey: Includes custom apparel screen-printing, multi-borough fulfillment, GPS route tracking, and compliance management.",
   "advertiser.summaryLockInSmb": "Book Hyperlocal Neighborhood Fleet",
@@ -2160,52 +2150,28 @@ export const en = {
   "advertiser.hood_custom": "Custom 2-Mile Local Radius (Your Storefront)",
 
   // Catalog Section
-  "advertiser.catalogBadge": "Premium Garments & Gear",
-  "advertiser.catalogTitle":
-    "Designed for Durability & Maximum Eye-Level Impact",
-  "advertiser.catalogDesc":
-    "We manufacture commercial-grade streetwear and all-weather gear that gig workers proudly wear on every shift.",
+  "advertiser.catalogBadge": "Partner Apparel",
+  "advertiser.catalogTitle": "Apparel Your Brand Can Be Printed On",
+  "advertiser.catalogDesc": "Every garment also carries \"Advertise with us\", a QR code and the MutualPool and Chris Bitoye Ventures logos on the left sleeve.",
   "advertiser.gearPlacement": "Placement:",
   "advertiser.gearMaterial": "Material:",
   "advertiser.gearVisibility": "Visibility:",
   "advertiser.gearBestFor": "Best For:",
 
   // Gear Items
-  "advertiser.gear_hoodie_name": "Heavyweight Streetwear Hoodie",
-  "advertiser.gear_hoodie_placement":
-    "Front Chest Logo + Full Back Banner + Right Sleeve",
-  "advertiser.gear_hoodie_material": "450 GSM Ultra-Durable Cotton Fleece",
+  "advertiser.gear_hoodie_name": "Courier Hoodie",
+  "advertiser.gear_hoodie_placement": "Front logo + full back print + \"Advertise with us\" sleeve",
+  "advertiser.gear_hoodie_material": "Cotton-blend fleece, full-color print",
   "advertiser.gear_hoodie_visibility": "High (360° Street Level)",
-  "advertiser.gear_hoodie_recommendedFor":
-    "Fall, Winter & Spring High-Impact Brand Launches",
+  "advertiser.gear_hoodie_recommendedFor": "Fall, winter and spring campaigns",
+  "advertiser.gear_polo_name": "Courier Polo Shirt",
+  "advertiser.gear_polo_placement": "Chest logo + full back print + \"Advertise with us\" sleeve",
+  "advertiser.gear_polo_material": "Pique knit, full-color print",
+  "advertiser.gear_polo_visibility": "High (360° Street Level)",
+  "advertiser.gear_polo_recommendedFor": "Warm-weather campaigns",
 
-  "advertiser.gear_tshirt_name": "High-Visibility Performance Tee / Jersey",
-  "advertiser.gear_tshirt_placement":
-    "Chest Emblem + Back Motto + Left & Right Sleeves",
-  "advertiser.gear_tshirt_material":
-    "Moisture-Wicking Breathable Poly-Cotton Blend",
-  "advertiser.gear_tshirt_visibility": "Maximum Summer Route Exposure",
-  "advertiser.gear_tshirt_recommendedFor":
-    "Warm Weather & Fast Delivery Couriers",
 
-  "advertiser.gear_delivery_bag_name": "Insulated Commercial Delivery Backpack",
-  "advertiser.gear_delivery_bag_placement":
-    "Triple-Sided Reflective Waterproof Brand Print",
-  "advertiser.gear_delivery_bag_material":
-    "600D Waterproof Ballistic Nylon with Thermal Lining",
-  "advertiser.gear_delivery_bag_visibility":
-    "Dominant Walking & Bike Eye-Level Billboard",
-  "advertiser.gear_delivery_bag_recommendedFor":
-    "Food, Grocery & Retail Delivery Platforms",
 
-  "advertiser.gear_cap_beanie_name": "Reflective Safety Cap & Knitted Beanie",
-  "advertiser.gear_cap_beanie_placement": "Front Embroidered 3D Brand Badge",
-  "advertiser.gear_cap_beanie_material":
-    "Reflective Threaded Cotton / Acrylic Knit",
-  "advertiser.gear_cap_beanie_visibility":
-    "High-Density Pickup & Dropoff Eye Contact",
-  "advertiser.gear_cap_beanie_recommendedFor":
-    "Year-Round Add-On Campaign Accessory",
 
   // Markets
   "advertiser.market_nyc": "New York City (Manhattan & Brooklyn)",
@@ -2271,8 +2237,7 @@ export const en = {
     "We combine route GPS shift activity with regular in-app photographic check-ins at delivery pickups and drops. Daily wage payments ($55–$75/day) are released to couriers only after qualifying route activity is recorded during active campaign hours.",
   "advertiser.faq2_q":
     "How long does it take to manufacture and fulfill campaign apparel for our fleet?",
-  "advertiser.faq2_a":
-    "Turnaround for standard campaign apparel (hoodies, tees, caps, delivery bags) is typically 10 to 14 business days from artwork approval to courier doorstep delivery.",
+  "advertiser.faq2_a": "Turnaround for campaign apparel (hoodies and polo shirts) is typically 10 to 14 business days from artwork approval to courier doorstep delivery.",
   "advertiser.faq3_q":
     "Can we target specific neighborhoods or delivery platforms?",
   "advertiser.faq3_a":

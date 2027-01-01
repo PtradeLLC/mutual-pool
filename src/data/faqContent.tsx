@@ -1885,14 +1885,14 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
       id: 'faq_ad_campaigns_apparel',
       category: 'AD_CAMPAIGNS',
       question: 'How do Brand Partner Sponsorship Campaigns work?',
-      tags: ['brand', 'campaign', 'sponsor', 'hoodie', 'delivery bag', 'daily wage', 'extra earnings'],
+      tags: ['brand', 'campaign', 'sponsor', 'hoodie', 'polo', 'daily wage', 'extra earnings'],
       answer: (
         <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
           <p>
             MutualPool partners with leading lifestyle and beverage brands to sponsor gig couriers.
           </p>
           <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
-            <li><strong>Free Sponsor Apparel:</strong> Couriers who enroll in a campaign are shipped its gear for free, such as weatherproof hoodies, insulated delivery bags and t-shirts.</li>
+            <li><strong>Free Sponsor Apparel:</strong> Couriers who enroll in a campaign are shipped its gear for free, such as a branded hoodie or polo shirt.</li>
             <li><strong>Daily Payouts per Selected Campaign:</strong> Ambassadors are paid on a daily basis (typically <strong>$55.00 to $75.00/day</strong>) based on the specific campaigns they participate in and complete qualifying delivery shifts for.</li>
             <li><strong>Paid to your bank account:</strong> Once a shift is verified, its pay is sent to the bank account you set up with Stripe, usually arriving within 2 business days. One paid shift per campaign per day.</li>
             <li><strong>Not guaranteed:</strong> a shift that fails its gear checks isn't paid, and a campaign pays only while its advertiser-funded budget lasts.</li>
@@ -1925,7 +1925,7 @@ const getFaqItemsRaw = (lang: SupportedLanguage): LocalizedFaqItem[] => {
         <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
           <p>When you enroll in a campaign, MutualPool ships you the campaign gear for free.</p>
           <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-700 pl-1">
-            <li><strong>Enrolling:</strong> under Campaigns, choose a campaign, agree to the terms, then enter a US shipping address (with a 5-digit ZIP) and your jacket and shirt sizes.</li>
+            <li><strong>Enrolling:</strong> under Campaigns, choose a campaign, agree to the terms, then enter a US shipping address (with a 5-digit ZIP) and your hoodie and shirt sizes.</li>
             <li><strong>Status:</strong> your campaign card shows "Preparing your gear", then "Shipped" with the carrier and a tracking link, then "Delivered".</li>
             <li><strong>Notifications:</strong> we tell you in the app and by email when it ships (with the tracking number) and when it's delivered. There's no tracking number until it actually ships.</li>
             <li><strong>Wrong address?</strong> Enroll again before it ships to update it; after it ships, contact support.</li>

@@ -46,7 +46,7 @@ export function parseGearDetails(body: any, fallbackName: string): { shipTo: Gea
   const s = body?.sizes || {};
   const jacketSize = str(s.jacketSize, 5).toUpperCase();
   const shirtSize = str(s.shirtSize, 5).toUpperCase();
-  if (!SIZES.includes(jacketSize) || !SIZES.includes(shirtSize)) return { error: 'Choose your jacket and shirt sizes.' };
+  if (!SIZES.includes(jacketSize) || !SIZES.includes(shirtSize)) return { error: 'Choose your hoodie and shirt sizes.' };
   return { shipTo, sizes: { jacketSize, shirtSize } };
 }
 

@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { AdCampaign } from '../types';
 import { useTranslation } from '../i18n/LanguageContext';
+import type { GearProductType } from '../types';
+import { useGearAvailability } from '../lib/useGearAvailability';
 
 interface CreateCampaignModalProps {
   isOpen: boolean;
@@ -29,29 +31,30 @@ const PRESET_BRANDS = [
   {
     name: 'Red Bull Energy',
     color: '#002B66',
-    defaultGear: ['Red Bull Thermal Hoodie', 'Branded Waterproof 45L Delivery Bag', 'Reflective Armband'],
   },
   {
     name: 'Liquid Death',
     color: '#111111',
-    defaultGear: ['Liquid Death Matte Black Windbreaker', 'Branded Helmet Decal Pack', 'Insulated Bike Cargo Bag'],
   },
   {
     name: 'Chipotle Mexican Grill',
     color: '#451400',
-    defaultGear: ['Chipotle Pro Courier Tee & Cap', 'Insulated Food Warmer Pack', 'Reflective High-Vis Vest'],
   },
   {
     name: 'Oatly Oatmilk',
     color: '#2D5A27',
-    defaultGear: ['Oatly Organic Cotton Hoodie', 'Eco-Canvas Delivery Pack', 'Handlebar Phone Mount'],
   },
   {
     name: 'Celsius Live Fit',
     color: '#E04A26',
-    defaultGear: ['Celsius Active Performance Hoodie', 'Insulated Courier Backpack', 'LED Safety Clip'],
   },
 ];
+
+// The label is saved with the campaign and used in courier gear checks.
+const CAMPAIGN_GEAR = [
+  { type: 'HOODIE', label: 'Branded Hoodie', nameKey: 'campaigns.create.gearHoodie' },
+  { type: 'FLEET_POLO', label: 'Branded Polo Shirt', nameKey: 'campaigns.create.gearPolo' },
+] as const;
 
 const METRO_OPTIONS = [
   'Chicago Metro',
@@ -95,16 +98,14 @@ export const CreateCampaignModal: React.FC<CreateCampaignModalProps> = ({
   const [durationWeeks, setDurationWeeks] = useState<number>(4);
   const [maxCouriersTarget, setMaxCouriersTarget] = useState<number>(50);
   const [impressionsTarget, setImpressionsTarget] = useState<number>(350000);
-  const [gearList, setGearList] = useState<string[]>([
-    'Branded Performance Thermal Hoodie',
-    'Commercial Grade 45L Delivery Bag',
-    'Reflective Safety Armband',
-  ]);
-  const [newGearItem, setNewGearItem] = useState('');
+  const [selectedGear, setSelectedGear] = useState<GearProductType[]>(['HOODIE']);
+  const { availability } = useGearAvailability(isOpen);
+  const offeredGear = CAMPAIGN_GEAR.filter(g => availability[g.type]?.length);
+  const gearList = offeredGear.filter(g => selectedGear.includes(g.type)).map(g => g.label);
   const [requirementsList, setRequirementsList] = useState<string[]>([
     'Active delivery courier on DoorDash, UberEats, or Grubhub',
     'Minimum 4 active delivery hours/day during campaign shift window',
-    'Must wear official campaign apparel & carry branded delivery gear',
+    'Must wear the official campaign apparel',
     'Daily in-app GPS route tracking and shift photo verification',
   ]);
   const [newRequirement, setNewRequirement] = useState('');
@@ -119,7 +120,6 @@ export const CreateCampaignModal: React.FC<CreateCampaignModalProps> = ({
     setBrandName(preset.name);
     setBrandColor(preset.color);
     setTitle(`${preset.name} Street Ambassador Fleet`);
-    setGearList(preset.defaultGear);
     setDescription(`Represent ${preset.name} during peak delivery shifts across high-density metro zones. Wear premium branded gear and earn daily supplemental income.`);
   };
 
@@ -129,15 +129,8 @@ export const CreateCampaignModal: React.FC<CreateCampaignModalProps> = ({
     );
   };
 
-  const handleAddGear = () => {
-    if (newGearItem.trim() && !gearList.includes(newGearItem.trim())) {
-      setGearList(prev => [...prev, newGearItem.trim()]);
-      setNewGearItem('');
-    }
-  };
-
-  const handleRemoveGear = (idx: number) => {
-    setGearList(prev => prev.filter((_, i) => i !== idx));
+  const toggleGear = (type: GearProductType) => {
+    setSelectedGear(prev => (prev.includes(type) ? prev.filter(g => g !== type) : [...prev, type]));
   };
 
   const handleAddRequirement = () => {
@@ -165,6 +158,11 @@ export const CreateCampaignModal: React.FC<CreateCampaignModalProps> = ({
       return;
     }
 
+    if (gearList.length === 0) {
+      setErrorMsg(t('campaigns.create.errGear'));
+      return;
+    }
+
     if (dailyPayout < 20) {
       setErrorMsg(t('campaigns.create.errPayout'));
       return;
@@ -184,7 +182,7 @@ export const CreateCampaignModal: React.FC<CreateCampaignModalProps> = ({
       bannerUrl: bannerUrl.trim() || undefined,
       description: description.trim() || `Official brand ambassador campaign for ${brandName.trim()}.`,
       requirements: requirementsList.length > 0 ? requirementsList : ['Active delivery courier', 'Wear campaign apparel during shifts'],
-      gearRequired: gearList.length > 0 ? gearList : ['Branded Delivery Bag', 'Custom Hoodie'],
+      gearRequired: gearList,
       dailyPayout,
       weeklyEstimatedEarnings: dailyPayout * 6,
       targetMetro,
@@ -485,41 +483,27 @@ export const CreateCampaignModal: React.FC<CreateCampaignModalProps> = ({
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
               {t('campaigns.create.apparelKit')}
             </label>
-            <div className="space-y-2 mb-2">
-              {gearList.map((item, idx) => (
-                <div key={idx} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                  <div className="flex items-center gap-2">
-                    <Shirt className="w-3.5 h-3.5 text-purple-600" />
-                    <span className="font-semibold text-slate-800">{item}</span>
-                  </div>
+            <div className="flex flex-wrap gap-2">
+              {offeredGear.map(g => {
+                const isSelected = selectedGear.includes(g.type);
+                return (
                   <button
+                    key={g.type}
                     type="button"
-                    onClick={() => handleRemoveGear(idx)}
-                    className="text-slate-400 hover:text-rose-600 transition-colors p-1"
+                    aria-pressed={isSelected}
+                    onClick={() => toggleGear(g.type)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
+                      isSelected
+                        ? 'bg-purple-600 text-white border-purple-600 shadow-sm'
+                        : 'bg-white text-slate-600 border-slate-300 hover:border-slate-400'
+                    }`}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Shirt className="w-3.5 h-3.5" /> {t(g.nameKey)}
                   </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                placeholder={t('campaigns.create.gearPlaceholder')}
-                value={newGearItem}
-                onChange={e => setNewGearItem(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleAddGear(); } }}
-                className="flex-1 px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
-              />
-              <button
-                type="button"
-                onClick={handleAddGear}
-                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{t('campaigns.create.addBtn')}</span>
-              </button>
-            </div>
+            <p className="text-[11px] text-slate-500 mt-1.5">{t('campaigns.create.gearNote')}</p>
           </div>
 
           {/* Requirements List */}
