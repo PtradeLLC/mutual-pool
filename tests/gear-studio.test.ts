@@ -247,7 +247,7 @@ test('AI illustrations: two options for a big print area, usable only by their o
   assert.equal(capped.body.error, 'ILLUSTRATION_LIMIT');
 });
 
-test('once gear is set up, sponsors can only design gear and colors that can be made', async () => {
+test('sponsors can only design gear and colors that can be made', async () => {
   // (The first test set up the hoodie.) An admin turns one color off.
   const off = await api('/api/admin/fourthwall/setup/HOODIE', admin, { colorMap: { SAFETY_ORANGE: '' } });
   assert.equal(off.status, 200, JSON.stringify(off.body));
@@ -255,6 +255,20 @@ test('once gear is set up, sponsors can only design gear and colors that can be 
   assert.ok(catalog.body.availability.HOODIE.includes('BLACK'));
   assert.equal(catalog.body.availability.COURIER_CAP, undefined);
   assert.ok(!catalog.body.availability.HOODIE.includes('SAFETY_ORANGE'));
+  // Not set up yet: the checked list decides, never "show everything".
+  assert.deepEqual(catalog.body.availability.FLEET_POLO, ['NAVY', 'BLACK', 'WHITE']);
+  assert.deepEqual(catalog.body.catalog.map((c: any) => c.type).sort(), ['FLEET_POLO', 'HOODIE']);
+  const jacket = await api('/api/fourthwall/designs', sponsor, { sponsorBrand: 'TestBrand', gearType: 'WINDBREAKER', baseColor: 'BLACK', quantity: 5, zones: {} });
+  assert.equal(jacket.body.error, 'GEAR_NOT_AVAILABLE');
+  const rows = (await api('/api/admin/fourthwall/setup', admin)).body.gear;
+  assert.equal(rows.find((g: any) => g.type === 'HOODIE').notOffered, null);
+  assert.match(rows.find((g: any) => g.type === 'WINDBREAKER').notOffered, /no product/);
+
+  // A hoodie whose sleeve isn't printed can't carry the logos, so it is hidden.
+  await api('/api/admin/fourthwall/setup/HOODIE', admin, { zoneRegions: { LEFT_SLEEVE: '' } });
+  assert.equal((await api('/api/fourthwall/catalog', sponsor)).body.availability.HOODIE, undefined);
+  await api('/api/admin/fourthwall/setup/HOODIE', admin, { zoneRegions: { LEFT_SLEEVE: 'left_sleeve' } });
+  assert.ok((await api('/api/fourthwall/catalog', sponsor)).body.availability.HOODIE);
 
   const zones = { CROWN: { zone: 'CROWN', label: 'Crown', sponsorMessage: 'TB', fontSize: 'md', textColor: '#ffffff', badgeStyle: 'NONE', active: true } };
   const cap = await api('/api/fourthwall/designs', sponsor, { sponsorBrand: 'TestBrand', gearType: 'COURIER_CAP', baseColor: 'BLACK', quantity: 5, zones });
@@ -331,6 +345,14 @@ test("the sleeve QR is MutualPool's: sponsors can't change it, admins can, and s
   assert.equal(noSleeve.body.design.zones.LEFT_SLEEVE?.qrCodeEnabled, true);
   const byAdmin = await api('/api/fourthwall/designs', admin, { sponsorBrand: 'SleeveBrand', gearType: 'HOODIE', baseColor: 'BLACK', quantity: 5, zones: sleeve('https://partners.example/sleeve') });
   assert.equal(byAdmin.body.design.zones.LEFT_SLEEVE.qrCodeUrl, 'https://partners.example/sleeve', 'admins can point it elsewhere');
+  // ...but the words, logos and QR code are printed on an admin's design too.
+  const adminOff = await api('/api/fourthwall/designs', admin, { sponsorBrand: 'SleeveBrand', gearType: 'FLEET_POLO', baseColor: 'WHITE', quantity: 5, zones: {
+    FRONT_CHEST: { zone: 'FRONT_CHEST', label: 'Front', sponsorMessage: 'SLEEVE TEST', fontSize: 'md', textColor: '#000000', badgeStyle: 'NONE', active: true },
+    LEFT_SLEEVE: { zone: 'LEFT_SLEEVE', label: 'Sleeve', sponsorMessage: 'OTHER WORDS', fontSize: 'md', textColor: '#000000', badgeStyle: 'NONE', active: false, qrCodeEnabled: false },
+  } });
+  assert.equal(adminOff.status, 201, JSON.stringify(adminOff.body));
+  const s3 = adminOff.body.design.zones.LEFT_SLEEVE;
+  assert.deepEqual([s3.sponsorMessage, s3.active, s3.qrCodeEnabled, s3.brandSleeve], ['ADVERTISE WITH US', true, true, true]);
 
   // Scans: once per visitor and design every 12 hours; admins see the totals.
   const scan = (designId: string) => api('/api/track/sleeve-scan', { 'content-type': 'application/json' }, { designId });

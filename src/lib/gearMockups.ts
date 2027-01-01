@@ -34,10 +34,10 @@ const ZONES: Record<GearProductType, Record<MockupView, Partial<Record<GearPrint
     front: { FRONT_FLAP: { left: 18, top: 34, width: 64, height: 45.7 } },
     back: {},
   },
-  // Chest crest 4"x4"; upper back banner 10"x5".
+  // Chest crest 3"x3"; back 15"x18".
   FLEET_POLO: {
-    front: { FRONT_CHEST: { left: 57, top: 29, width: 12, height: 12 } },
-    back: { BACK_FULL: { left: 30, top: 24, width: 40, height: 20 } },
+    front: { FRONT_CHEST: { left: 58, top: 29, width: 10, height: 10 } },
+    back: { BACK_FULL: { left: 31, top: 26, width: 38, height: 45.6 } },
   },
   // Front crown 4.5"x2.5".
   COURIER_CAP: {

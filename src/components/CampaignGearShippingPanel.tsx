@@ -125,7 +125,7 @@ export const CampaignGearShippingPanel: React.FC = () => {
                   </div>
                   <div className="bg-slate-50 rounded-lg p-2">
                     <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Sizes</div>
-                    {r.sizes ? <div className="text-slate-800">Jacket {r.sizes.jacketSize} · Shirt {r.sizes.shirtSize}</div> : <div className="text-slate-500">Not given</div>}
+                    {r.sizes ? <div className="text-slate-800">Hoodie {r.sizes.jacketSize} · Shirt {r.sizes.shirtSize}</div> : <div className="text-slate-500">Not given</div>}
                     {r.trackingNumber && (
                       <div className="mt-1 text-slate-700">
                         {r.carrier}{' '}

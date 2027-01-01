@@ -8,6 +8,8 @@ interface GearRow {
   zones: { zone: GearPrintZone; label: string }[];
   colors: GearColor[];
   setup: FourthwallGearSetup | null;
+  /** Why advertisers don't see this item; null when they do. */
+  notOffered?: string | null;
   pricing?: { unitCostUsd: number; costIsEstimate: boolean; sponsorPriceUsd: number; priceIsDefault: boolean; markupPct: number };
 }
 
@@ -171,6 +173,9 @@ export const FourthwallSetupPanel: React.FC = () => {
                     {s ? <>Printed on <strong>{s.templateName}</strong>{s.templateBrand ? ` (${s.templateBrand})` : ''}{s.minimumOrder ? ` · minimum ${s.minimumOrder}` : ''}</> : 'No Fourthwall product chosen'}
                   </div>
                 </div>
+                <span className={`ml-auto px-1.5 py-0.5 rounded text-[10px] font-bold ${row.notOffered ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-700'}`}>
+                  {row.notOffered ? 'Hidden from advertisers' : 'Shown to advertisers'}
+                </span>
                 <button
                   type="button"
                   disabled={!status?.connected}
@@ -180,6 +185,8 @@ export const FourthwallSetupPanel: React.FC = () => {
                   {s ? 'Change product' : 'Choose product'}
                 </button>
               </div>
+
+              {row.notOffered && <p className="text-[11px] text-slate-600">{row.notOffered}</p>}
 
               {searchFor === row.type && (
                 <div className="bg-slate-50 rounded-lg p-2 space-y-2">

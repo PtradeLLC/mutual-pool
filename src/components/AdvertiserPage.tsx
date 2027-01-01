@@ -20,6 +20,7 @@ import { BrandHoodie, sampleArt } from './BrandHoodie';
 import { BrandKitDesigner, BrandKitAttachment, useBrandKit } from './BrandKitDesigner';
 
 import { LegalEntityName } from './LegalEntityName';
+import { useGearAvailability } from '../lib/useGearAvailability';
 
 interface AdvertiserPageProps {
   currentUser?: User | null;
@@ -308,27 +309,11 @@ const SMB_FLEET_OPTIONS = [
   { count: 25, labelKey: 'advertiser.calcSmb25', desc: 'District-wide coverage spanning adjacent zip codes' },
 ] as const;
 
-// SMB Hardware & Co-sponsorship
-const SMB_HARDWARE_OPTIONS = [
-  {
-    id: 'modular_sleeve',
-    nameKey: 'advertiser.gearModularSleeveName',
-    descKey: 'advertiser.gearModularSleeveDesc',
-    rateDiscount: 0,
-    badge: 'Amortized Hardware • $0 Setup',
-  },
-  {
-    id: 'dual_sponsor',
-    nameKey: 'advertiser.gearDualSponsorName',
-    descKey: 'advertiser.gearDualSponsorDesc',
-    rateDiscount: 25, // $25 discount per courier/day when sharing bag with a non-competing merchant
-    badge: 'Save $25/day per courier',
-  },
-] as const;
-
+// Apparel descriptions. Only what Fourthwall can print is shown (src/lib/gearOffer.ts).
 const GEAR_ITEMS = [
   {
     id: 'hoodie',
+    type: 'HOODIE',
     nameKey: 'advertiser.gear_hoodie_name',
     placementKey: 'advertiser.gear_hoodie_placement',
     materialKey: 'advertiser.gear_hoodie_material',
@@ -336,28 +321,13 @@ const GEAR_ITEMS = [
     recommendedForKey: 'advertiser.gear_hoodie_recommendedFor',
   },
   {
-    id: 'tshirt',
-    nameKey: 'advertiser.gear_tshirt_name',
-    placementKey: 'advertiser.gear_tshirt_placement',
-    materialKey: 'advertiser.gear_tshirt_material',
-    visibilityKey: 'advertiser.gear_tshirt_visibility',
-    recommendedForKey: 'advertiser.gear_tshirt_recommendedFor',
-  },
-  {
-    id: 'delivery_bag',
-    nameKey: 'advertiser.gear_delivery_bag_name',
-    placementKey: 'advertiser.gear_delivery_bag_placement',
-    materialKey: 'advertiser.gear_delivery_bag_material',
-    visibilityKey: 'advertiser.gear_delivery_bag_visibility',
-    recommendedForKey: 'advertiser.gear_delivery_bag_recommendedFor',
-  },
-  {
-    id: 'cap_beanie',
-    nameKey: 'advertiser.gear_cap_beanie_name',
-    placementKey: 'advertiser.gear_cap_beanie_placement',
-    materialKey: 'advertiser.gear_cap_beanie_material',
-    visibilityKey: 'advertiser.gear_cap_beanie_visibility',
-    recommendedForKey: 'advertiser.gear_cap_beanie_recommendedFor',
+    id: 'polo',
+    type: 'FLEET_POLO',
+    nameKey: 'advertiser.gear_polo_name',
+    placementKey: 'advertiser.gear_polo_placement',
+    materialKey: 'advertiser.gear_polo_material',
+    visibilityKey: 'advertiser.gear_polo_visibility',
+    recommendedForKey: 'advertiser.gear_polo_recommendedFor',
   },
 ] as const;
 
@@ -405,7 +375,6 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
   const [smbNeighborhood, setSmbNeighborhood] = useState<string>(HYPERLOCAL_NEIGHBORHOODS[0].id);
   const [smbFleetCount, setSmbFleetCount] = useState<number>(10);
   const [smbDurationId, setSmbDurationId] = useState<string>('1week');
-  const [smbHardwareId, setSmbHardwareId] = useState<string>('modular_sleeve');
   const [customZipCode, setCustomZipCode] = useState<string>('');
 
   // Filtered neighborhoods based on selected metro city
@@ -491,6 +460,9 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
   const [courierCount, setCourierCount] = useState<number>(100);
   const [durationWeeks, setDurationWeeks] = useState<number>(4);
   const [selectedGear, setSelectedGear] = useState<string>('hoodie');
+  const { availability } = useGearAvailability();
+  const offeredGear = GEAR_ITEMS.filter(g => availability[g.type]?.length);
+  const chosenGear = offeredGear.find(g => g.id === selectedGear) || offeredGear[0];
   const [previewTab, setPreviewTab] = useState<'front' | 'back' | 'sleeve' | 'full'>('full');
   const [showFourthwallStudio, setShowFourthwallStudio] = useState<boolean>(false);
   const [showScannerModal, setShowScannerModal] = useState<boolean>(false);
@@ -514,16 +486,15 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
   // Economic Model Calculations
   // SMB Micro-Tier Math
   const selectedSmbDuration = SMB_DURATIONS.find(d => d.id === smbDurationId) || SMB_DURATIONS[2];
-  const selectedSmbHardware = SMB_HARDWARE_OPTIONS.find(h => h.id === smbHardwareId) || SMB_HARDWARE_OPTIONS[0];
   const smbActiveDays = selectedSmbDuration.days;
-  const smbDailyRatePerCourier = Math.max(70, selectedSmbDuration.ratePerDay - selectedSmbHardware.rateDiscount);
+  const smbDailyRatePerCourier = selectedSmbDuration.ratePerDay;
   const smbTotalCost = smbFleetCount * smbDailyRatePerCourier * smbActiveDays;
   
   // 65% of the daily rate goes directly to the courier as a verified gig stipend ($65 - $97.50 / day)
   const smbCourierDailyPayout = smbDailyRatePerCourier * 0.65;
   const smbTotalCourierEarnings = smbFleetCount * smbCourierDailyPayout * smbActiveDays;
   
-  // 35% platform gross margin covers amortized clear sleeve hardware ($3.50/insert), GPS route matching & QR attribution
+  // 35% platform gross margin covers the printed apparel, GPS route matching & QR attribution
   const smbPlatformGrossProfit = smbTotalCost - smbTotalCourierEarnings;
   
   // Hyperlocal impressions: ~1,600 high-density neighborhood impressions per courier shift
@@ -589,7 +560,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
           estimatedBudget: formData.budgetRange,
           fleetSizeTarget: displayCourierCount,
           campaignDurationWeeks: durationWeeks,
-          apparelTypes: brand.attached ? Array.from(new Set(['hoodie', selectedGear])) : [selectedGear],
+          apparelTypes: Array.from(new Set([...(brand.attached ? ['hoodie'] : []), ...(chosenGear ? [chosenGear.id] : [])])),
           customNotes: formData.notes.trim(),
           submittedAt: new Date().toISOString(),
           ...(brandKit ? { brandKit } : {}),
@@ -615,6 +586,31 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
       setIsSubmitting(false);
     }
   };
+
+  const garmentPicker = (label: string) => (
+    <div>
+      <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-2">
+        {label}
+      </label>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {offeredGear.map(item => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setSelectedGear(item.id)}
+            className={`p-3 rounded-xl text-left border transition-all cursor-pointer ${
+              chosenGear?.id === item.id
+                ? 'bg-blue-50/80 border-[#005FB8] text-slate-950'
+                : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+            }`}
+          >
+            <div className="text-xs font-bold text-slate-900">{t(item.nameKey)}</div>
+            <div className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">{t(item.placementKey)}</div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-white text-slate-900 selection:bg-[#005FB8] selection:text-white font-sans">
@@ -1288,37 +1284,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Step 4: Modular Hardware & Foot-Traffic Tracking */}
-                  <div>
-                    <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-2">
-                      {t('advertiser.calcStep4Smb')}
-                    </label>
-                    
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {SMB_HARDWARE_OPTIONS.map(hw => (
-                        <button
-                          key={hw.id}
-                          type="button"
-                          onClick={() => setSmbHardwareId(hw.id)}
-                          className={`p-3 rounded-xl text-left border transition-all cursor-pointer ${
-                            smbHardwareId === hw.id
-                              ? 'bg-amber-50/80 border-amber-500 text-slate-950'
-                              : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="text-xs font-bold text-slate-900">{t(hw.nameKey)}</div>
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                              {hw.badge}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-500 mt-1 leading-snug">
-                            {t(hw.descKey)}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                  {garmentPicker(t('advertiser.calcStep4Smb'))}
                 </>
               ) : (
                 /* Enterprise Mode Controls */
@@ -1402,29 +1368,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Apparel Gear Package */}
-                  <div>
-                    <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-2">
-                      {t('advertiser.calcStep4Enterprise')}
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {GEAR_ITEMS.map(item => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => setSelectedGear(item.id)}
-                          className={`p-3 rounded-xl text-left border transition-all cursor-pointer ${
-                            selectedGear === item.id
-                              ? 'bg-blue-50/80 border-[#005FB8] text-slate-950'
-                              : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
-                          }`}
-                        >
-                          <div className="text-xs font-bold text-slate-900">{t(item.nameKey)}</div>
-                          <div className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">{t(item.placementKey)}</div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                  {garmentPicker(t('advertiser.calcStep4Enterprise'))}
                 </>
               )}
 
@@ -1578,9 +1522,9 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                 <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-900 flex items-center justify-center font-bold">
                   <Layers className="w-5 h-5" />
                 </div>
-                <h4 className="font-bold text-slate-900 text-sm">Amortized Modular Hardware</h4>
+                <h4 className="font-bold text-slate-900 text-sm">Printed Apparel Included</h4>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Instead of paying $1,000+ for custom screen-printed textile runs, we utilize weather-proof modular backpack clear-window billboard sleeves with synthetic inserts ($3.50/unit amortized), eliminating upfront setup costs.
+                  Your logo, message and contact details are printed in full color on apparel couriers wear on every shift. You see how it looks before you send your inquiry.
                 </p>
               </div>
 
@@ -1590,7 +1534,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                 </div>
                 <h4 className="font-bold text-slate-900 text-sm">Measurable QR Foot-Traffic</h4>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Every courier billboard includes high-contrast, scannable QR codes and unique neighborhood promo codes, driving direct local foot-traffic and trackable customer redemptions right to your register.
+                  Add your website and it is printed as a QR code on the back, so people who see a courier can open your page on their phone.
                 </p>
               </div>
             </div>
@@ -1613,8 +1557,8 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {GEAR_ITEMS.map((gear, idx) => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 max-w-4xl mx-auto">
+          {offeredGear.map((gear, idx) => (
             <div
               key={gear.id}
               className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col justify-between space-y-4 shadow-sm hover:shadow-md transition-shadow"

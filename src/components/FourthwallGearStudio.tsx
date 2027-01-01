@@ -35,6 +35,7 @@ import {
 import { SleeveQRScannerModal } from './SleeveQRScannerModal';
 import { sampleArt } from './BrandHoodie';
 import { getSleeveQrUrl } from '../utils/siteUrl';
+import { useGearAvailability } from '../lib/useGearAvailability';
 import { GearAiDesigner } from './GearAiDesigner';
 import { GarmentMockup, type MockupOverlay } from './GarmentMockup';
 import { GARMENT_HEX, type ZoneArtSpec } from '../lib/gearArtSpec';
@@ -60,7 +61,7 @@ const COLOR_MAP: Record<GearColor, { label: string; hex: string; textDark: boole
 const INK_PALETTE = [
   { label: 'Crisp White', hex: '#ffffff' },
   { label: 'Deep Charcoal', hex: '#0f172a' },
-  { label: '3M Reflective Silver', hex: '#e2e8f0' },
+  { label: 'Silver', hex: '#e2e8f0' },
   { label: 'High-Vis Lime', hex: '#84cc16' },
   { label: 'Courier Orange', hex: '#f97316' },
   { label: 'Electric Blue', hex: '#38bdf8' },
@@ -79,8 +80,8 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
   // Studio step navigation: 'design' -> 'fleet' -> 'proof'
   const [activeStep, setActiveStep] = useState<'apparel' | 'design' | 'fleet'>('design');
 
-  const [selectedGearType, setSelectedGearType] = useState<GearProductType>('WINDBREAKER');
-  const [selectedColor, setSelectedColor] = useState<GearColor>('NEON_LIME');
+  const [selectedGearType, setSelectedGearType] = useState<GearProductType>('HOODIE');
+  const [selectedColor, setSelectedColor] = useState<GearColor>('BLACK');
   const [activeView, setActiveView] = useState<'front' | 'back' | 'sleeve'>('front');
   const [activeZone, setActiveZone] = useState<GearPrintZone>('FRONT_CHEST');
   const [quantity, setQuantity] = useState<number>(50);
@@ -102,19 +103,9 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
   const currentCatalogItem = FOURTHWALL_GEAR_CATALOG.find(c => c.type === selectedGearType) || FOURTHWALL_GEAR_CATALOG[0];
 
   // Gear types and colors that can be made on Fourthwall (set up by an admin).
-  // null until loaded, or when nothing is set up yet: everything is shown.
-  const [availability, setAvailability] = useState<Partial<Record<GearProductType, GearColor[]>> | null>(null);
-  // MutualPool's price per unit for each gear type (set on the server).
-  const [prices, setPrices] = useState<Partial<Record<GearProductType, number>>>({});
-  useEffect(() => {
-    fetch('/api/fourthwall/catalog')
-      .then(r => (r.ok ? r.json() : null))
-      .then(data => {
-        if (data?.availability) setAvailability(data.availability);
-        if (data?.prices) setPrices(data.prices);
-      })
-      .catch(() => {});
-  }, []);
+  // The checked list (src/lib/gearOffer.ts) until the server's answer arrives.
+  // Prices are MutualPool's, set on the server.
+  const { availability, prices } = useGearAvailability();
   // Only approved advertisers can send designs for printing (admins always can).
   const [advertiser, setAdvertiser] = useState<{ status: 'APPROVED' | 'PENDING' | 'DECLINED' | 'NONE' | 'LOADING'; signedIn?: boolean; note?: string }>({ status: isAdmin ? 'APPROVED' : 'LOADING' });
   useEffect(() => {
@@ -135,8 +126,8 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
     else toast.info('Open the advertiser page and send a campaign inquiry from "Launch Your Partner Campaign".', { title: 'Campaign inquiry' });
   };
   const priceLabel = (n: number | undefined) => (typeof n === 'number' ? `$${n.toFixed(2)}` : '…');
-  const offeredCatalog = availability ? FOURTHWALL_GEAR_CATALOG.filter(i => availability[i.type]?.length) : FOURTHWALL_GEAR_CATALOG;
-  const offeredColors = availability ? currentCatalogItem.availableColors.filter(c => availability[selectedGearType]?.includes(c)) : currentCatalogItem.availableColors;
+  const offeredCatalog = FOURTHWALL_GEAR_CATALOG.filter(i => availability[i.type]?.length);
+  const offeredColors = currentCatalogItem.availableColors.filter(c => availability[selectedGearType]?.includes(c));
 
   // Initialize zone configuration for the current gear
   const [zoneConfigs, setZoneConfigs] = useState<Record<string, GearDesignZoneConfig>>(() => {
@@ -173,7 +164,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
       const next: Record<string, GearDesignZoneConfig> = {};
       for (const z of currentCatalogItem.supportedZones) {
         if (prev[z.zone]) {
-          next[z.zone] = prev[z.zone];
+          next[z.zone] = { ...prev[z.zone], label: z.label };
         } else {
           next[z.zone] = {
             zone: z.zone,
@@ -224,7 +215,6 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
 
   // Keep the selection on gear and a color that can actually be made.
   useEffect(() => {
-    if (!availability) return;
     if (!offeredCatalog.some(i => i.type === selectedGearType)) {
       if (offeredCatalog[0]) setSelectedGearType(offeredCatalog[0].type);
       return;
@@ -263,8 +253,8 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
     });
   };
   const applyAiWording = (zone: string, headline?: string, sub?: string) => {
-    // The apparel sleeve keeps MutualPool's "Advertise with us" wording.
-    if (!isAdmin && zone === 'LEFT_SLEEVE' && ['WINDBREAKER', 'HOODIE', 'FLEET_POLO'].includes(selectedGearType)) return;
+    // The left sleeve keeps MutualPool's "Advertise with us" wording.
+    if (zone === 'LEFT_SLEEVE') return;
     setZoneConfigs(prev => {
       const z = prev[zone];
       if (!z) return prev;
@@ -288,14 +278,15 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
     });
   };
   // The chosen AI artwork for a zone on the mockup, if any.
-  // The apparel sleeve's words and QR code are MutualPool's (the server enforces it).
-  const sleeveLocked = !isAdmin && activeZone === 'LEFT_SLEEVE' && ['WINDBREAKER', 'HOODIE', 'FLEET_POLO'].includes(selectedGearType);
+  // The left sleeve's words, logos and QR code are MutualPool's (the server enforces it).
+  const sleeveLocked = activeZone === 'LEFT_SLEEVE';
   const aiArt = (zone: string) => ((zoneConfigs[zone]?.artDirection || zoneConfigs[zone]?.illustrationId) && aiPreviews[zone]) || null;
   // Print areas on the garment photo (src/components/GarmentMockup.tsx): the
   // AI artwork when there is one, otherwise the words in the chosen style.
   const MOCKUP_ZONE_ORDER: GearPrintZone[] = ['FRONT_CHEST', 'BACK_FULL', 'FRONT_FLAP', 'CROWN'];
   // The sleeve exactly as it prints on this color, drawn by the server.
-  const sleeveZone = zoneConfigs['LEFT_SLEEVE'];
+  const rightSleeve = activeZone === 'RIGHT_SLEEVE';
+  const sleeveZone = zoneConfigs[rightSleeve ? 'RIGHT_SLEEVE' : 'LEFT_SLEEVE'];
   const sleeveKey = activeView === 'sleeve' && sleeveZone ? JSON.stringify({ gearType: selectedGearType, baseColor: selectedColor, zone: sleeveZone, transparent: true }) : '';
   const [sleeveArt, setSleeveArt] = useState<string | null>(null);
   useEffect(() => {
@@ -322,6 +313,17 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
       onSelect: () => { setActiveZone(z); setActiveStep('design'); },
       content: art ? (
         <img src={art} alt="" className="w-full h-full object-contain" draggable={false} />
+      ) : small ? (
+        // A small chest print: the words are scaled to fit.
+        (() => {
+          const words = (cfg.sponsorMessage || brandName).toUpperCase().split(/\s+/).filter(Boolean);
+          const w = Math.max(4, ...words.map(x => x.length)) * 8.2 + 6;
+          return (
+            <svg viewBox={`0 0 ${w} ${words.length * 12 + 4}`} className="w-full h-full" aria-hidden="true">
+              {words.map((x, i) => <text key={i} x={w / 2} y={11 + i * 12} textAnchor="middle" fontSize="10.5" fontWeight="900" fill={boxed ? '#facc15' : cfg.textColor}>{x}</text>)}
+            </svg>
+          );
+        })()
       ) : (
         <div className="w-full h-full flex flex-col items-center justify-center text-center leading-tight px-0.5">
           <span
@@ -528,7 +530,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                       : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
                   }`}
                 >
-                  {item.name.split(' ')[0]} {item.type === 'DELIVERY_BAG' ? 'Bag' : item.name.split(' ')[1]}
+                  {item.name}
                 </button>
               ))}
             </div>
@@ -581,7 +583,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
             {/* Top Left Tag: Specs & Active Print Zone */}
             <div className="absolute top-4 left-4 z-20 flex items-center gap-2">
               <span className="text-[11px] font-mono text-slate-400 bg-slate-900/80 px-2.5 py-1 rounded-md border border-slate-800">
-                {activeView === 'sleeve' ? 'Forearm Sleeve Zone' : currentCatalogItem.category}
+                {activeView === 'sleeve' ? (rightSleeve ? 'Right Sleeve' : 'Left Sleeve') : currentCatalogItem.category}
               </span>
               <span className="text-[11px] font-mono text-emerald-400 bg-emerald-950/80 px-2 py-1 rounded-md border border-emerald-800">
                 {activeView === 'sleeve' ? 'Default Print Spec' : 'DTF 300 DPI'}
@@ -617,21 +619,20 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
             {activeView === 'sleeve' ? (
               <div 
                 onClick={() => {
-                  setActiveZone('LEFT_SLEEVE');
                   setActiveStep('design');
                 }}
                 className="relative w-full max-w-xs h-full py-2 flex flex-col items-center justify-center text-center cursor-pointer group animate-fade-in"
               >
-                {/* The printed artwork on the fabric (MutualPool's standard sleeve unless an admin changed it) */}
+                {/* The printed artwork on the fabric (MutualPool's standard sleeve) */}
                 <div
                   className="rounded-2xl px-8 py-4 mt-6 border-2 border-slate-700 shadow-2xl transition-all group-hover:border-amber-400"
                   style={{ backgroundColor: sleeveArt ? fabricHex : '#121316' }}
                 >
-                  <img src={sleeveArt || sampleArt('sleeve')} alt="Sleeve artwork: Advertise with us, QR code, MutualPool and Chris Bitoye Ventures logos" className="h-[310px] w-auto max-w-full object-contain" />
+                  <img src={sleeveArt || sampleArt('sleeve')} alt={rightSleeve ? 'Right sleeve artwork' : 'Sleeve artwork: Advertise with us, QR code, MutualPool and Chris Bitoye Ventures logos'} className="h-[310px] w-auto max-w-full object-contain" />
                 </div>
 
                 <div className="mt-2 text-[10.5px] text-amber-300 font-medium">
-                  Click to configure destination URL & print options →
+                  {rightSleeve ? 'Your brand tag' : 'Printed on every garment'}
                 </div>
               </div>
             ) : (
@@ -973,7 +974,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
               <span className={`w-2 h-2 rounded-full ${activeView === 'sleeve' ? 'bg-amber-400' : 'bg-blue-400'}`} />
               <span>
                 {activeView === 'sleeve' ? (
-                  <>Print Zone: <strong className="text-amber-300">Left Sleeve Forearm (QR Code + "ADVERTISE WITH US")</strong></>
+                  <>Print Zone: <strong className="text-amber-300">{rightSleeve ? 'Right Sleeve' : 'Left Sleeve (QR Code + "ADVERTISE WITH US")'}</strong></>
                 ) : (
                   <>Editing: <strong className="text-white">{currentZoneConfig.label}</strong></>
                 )}
@@ -1035,7 +1036,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
               <div className="border-b border-slate-200 pb-3">
                 <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">Step 1 of 3</span>
                 <h3 className="text-base font-bold text-slate-900 mt-0.5">Select Fleet Apparel</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Choose gear optimized for courier mobility and extreme weather.</p>
+                <p className="text-xs text-slate-500 mt-0.5">Apparel we can print with your brand and the "Advertise with us" sleeve.</p>
               </div>
 
               <div className="space-y-2.5">
@@ -1122,7 +1123,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                         <div>
                           <div className="flex items-center gap-1.5">
                             <span className="block font-semibold">{z.label}</span>
-                            {(z.zone === 'LEFT_SLEEVE' || z.zone === 'RIGHT_SLEEVE') && (
+                            {z.zone === 'LEFT_SLEEVE' && (
                               <span className="px-1.5 py-0.2 bg-amber-400 text-slate-950 font-black text-[9px] rounded uppercase">
                                 QR Default
                               </span>
@@ -1142,7 +1143,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
               </div>
 
               {/* Specific Sleeve QR Code Configuration Card */}
-              {(activeZone === 'LEFT_SLEEVE' || activeZone === 'RIGHT_SLEEVE') && (
+              {activeZone === 'LEFT_SLEEVE' && (
                 <div className="p-4 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 space-y-3 shadow-md animate-fade-in">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -1278,7 +1279,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                 )}
 
                 {/* Typography Scale & Badge Style */}
-                <div className={`grid grid-cols-2 gap-2 ${currentZoneConfig.artDirection ? 'opacity-40 pointer-events-none' : ''}`}>
+                <div className={`grid grid-cols-2 gap-2 ${currentZoneConfig.artDirection || sleeveLocked ? 'opacity-40 pointer-events-none' : ''}`}>
                   <div>
                     <label className="text-[10.5px] font-bold text-slate-600 block mb-1">Text Scale</label>
                     <select
@@ -1303,13 +1304,13 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                       <option value="NONE">Direct Print Lettering</option>
                       <option value="OUTLINED">Contrast Outline Border</option>
                       <option value="HIGH_VIS_BOX">High-Vis Courier Box</option>
-                      <option value="REFLECTIVE_SHIELD">3M Reflective Shield</option>
+                      <option value="REFLECTIVE_SHIELD">Bordered Shield</option>
                     </select>
                   </div>
                 </div>
 
                 {/* Ink Color Picker */}
-                <div>
+                <div className={sleeveLocked ? 'opacity-40 pointer-events-none' : ''}>
                   <label className="text-[10.5px] font-bold text-slate-600 block mb-1.5">Print Ink Color</label>
                   <div className="flex items-center gap-2 flex-wrap">
                     {INK_PALETTE.map((ink) => (
