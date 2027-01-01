@@ -86,6 +86,10 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
 
   if (!isOpen) return null;
 
+  // Uploads are saved as a path on this site (/api/avatars/...), which is not a
+  // web address a url field accepts, so the field stays empty for them.
+  const uploadedPhoto = avatarUrl.startsWith('/');
+
   const currentComputedTenure = calculateAccountAgeDays(
     joinDate ? new Date(`${joinDate}T12:00:00Z`).toISOString() : undefined,
     currentUser.accountAgeDays || 1
@@ -271,16 +275,18 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
 
           {/* Custom Avatar URL Field */}
           <div>
-            <label className="block text-xs font-bold text-[#374151] mb-1">
+            <label htmlFor="avatar-url-input" className="block text-xs font-bold text-[#374151] mb-1">
               Image URL (Optional)
             </label>
             <input
+              id="avatar-url-input"
               type="url"
-              value={avatarUrl}
+              value={uploadedPhoto ? '' : avatarUrl}
               onChange={(e) => setAvatarUrl(e.target.value)}
               placeholder="https://example.com/my-photo.jpg"
               className="w-full px-3.5 py-2 text-xs border border-gray-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-[#005FB8]"
             />
+            {uploadedPhoto && <p className="mt-1 text-[11px] text-[#6B7280]">Using your uploaded photo. Only fill this in to use an image from the web instead.</p>}
           </div>
 
           {/* Display Name */}

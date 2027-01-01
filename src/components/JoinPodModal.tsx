@@ -5,6 +5,8 @@ import { useTranslation } from '../i18n';
 import { formatCents } from '../lib/financialAwareness';
 import type { SavingsRangeView } from '../lib/financialAwareness';
 import { savingsRangeLabel } from './FinancialAwarenessModal';
+import { useDirectPayMode } from '../lib/directPayMode';
+import { InviteCodeJoin } from './InviteCodeJoin';
 
 interface PodMatch {
   pod: Pod;
@@ -30,7 +32,8 @@ interface JoinPodModalProps {
   isOpen: boolean;
   onClose: () => void;
   // The existing join flow (KYC, funds, bank authorization and agreement prompts).
-  onJoinPod: (pod: Pod) => void | Promise<void>;
+  onJoinPod: (pod: Pod, inviteCode?: string) => void | Promise<void>;
+  onCreatePod: () => void;
   joiningPodIds?: Set<string>;
   onOpenFinancialAwareness: () => void;
   onExplorePods: () => void;
@@ -39,8 +42,12 @@ interface JoinPodModalProps {
 const usd = (n: number) => formatCents(Math.round(n * 100));
 
 /** Join a Pod: MutualPool-hosted pods in the member's Savings Range. */
-export const JoinPodModal: React.FC<JoinPodModalProps> = ({ isOpen, onClose, onJoinPod, joiningPodIds, onOpenFinancialAwareness, onExplorePods }) => {
+export const JoinPodModal: React.FC<JoinPodModalProps> = ({ isOpen, onClose, onJoinPod, onCreatePod, joiningPodIds, onOpenFinancialAwareness, onExplorePods }) => {
   const { t } = useTranslation();
+  // Invite-only (Direct Pay): no matching with strangers; join with a code instead.
+  const directPay = useDirectPayMode();
+  const [inviteOnly, setInviteOnly] = useState(false);
+  const byInvite = directPay || inviteOnly;
   const [data, setData] = useState<MatchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +59,10 @@ export const JoinPodModal: React.FC<JoinPodModalProps> = ({ isOpen, onClose, onJ
     try {
       const res = await fetch('/api/savings-range/matches', { headers: { Accept: 'application/json' } });
       const body = await res.json().catch(() => null);
+      if (body?.error === 'INVITE_ONLY') {
+        setInviteOnly(true);
+        return;
+      }
       if (!res.ok || !body?.status) throw new Error('load');
       setData(body);
     } catch {
@@ -65,9 +76,9 @@ export const JoinPodModal: React.FC<JoinPodModalProps> = ({ isOpen, onClose, onJ
     if (!isOpen) return;
     setConfirmingPodId(null);
     setData(null);
-    load();
+    if (!directPay) load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
+  }, [isOpen, directPay]);
 
   if (!isOpen) return null;
 
@@ -98,10 +109,12 @@ export const JoinPodModal: React.FC<JoinPodModalProps> = ({ isOpen, onClose, onJ
         <div className="space-y-1 pr-10">
           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-blue-100 text-[#005FB8]">{t('principle.accountability')}</span>
           <h2 id="sr-title" className="text-xl font-black text-slate-950">{t('sr.title')}</h2>
-          <p className="text-xs text-slate-500">{t('sr.intro')}</p>
+          <p className="text-xs text-slate-500">{t(byInvite ? 'sr.inviteIntro' : 'sr.intro')}</p>
         </div>
 
-        <div className="mt-4 space-y-4">
+        {byInvite ? (
+          <InviteCodeJoin onJoinPod={onJoinPod} onClose={onClose} onCreatePod={onCreatePod} joiningPodIds={joiningPodIds} />
+        ) : <div className="mt-4 space-y-4">
           {loading && <div className="py-12 text-center text-xs text-slate-500">{t('sr.loading')}</div>}
 
           {!loading && error && (
@@ -214,7 +227,7 @@ export const JoinPodModal: React.FC<JoinPodModalProps> = ({ isOpen, onClose, onJ
               <Compass className="w-3.5 h-3.5" /> {t('sr.explore')}
             </button>
           )}
-        </div>
+        </div>}
       </div>
     </div>
   );

@@ -107,7 +107,7 @@ test('1. Pod Creation Flow: POST /api/pods creates a new savings pod as expected
   assert.equal(createdPod.members[0].userId, creator.id);
 });
 
-test('1b. Pods can have 2 to 20 members, chosen by the creator', async () => {
+test('1b. Pods have 2 to 20 members, or up to 50 for an experienced creator', async () => {
   const creator = makeTestUser('size_t1b');
   await fund(creator);
   const create = (sizeTier: number) => fetch(`${BASE_URL}/api/pods`, {
@@ -117,7 +117,7 @@ test('1b. Pods can have 2 to 20 members, chosen by the creator', async () => {
   });
 
   // Larger pods (and fractions or fewer than 2) are refused, so a pod's last member never waits years.
-  for (const sizeTier of [50, 100, 500, 1000, 5000, 10000, 21, 1, 0, 2.5]) {
+  for (const sizeTier of [51, 100, 500, 1000, 5000, 10000, 1, 0, 2.5]) {
     const res = await create(sizeTier);
     assert.equal(res.status, 400, `size ${sizeTier} should be refused`);
     assert.equal((await res.json()).error, 'INVALID_INPUT');

@@ -187,8 +187,8 @@ export function calculateAccountAgeDays(createdAt?: string, fallbackDays: number
 
 // Pod sizes a creator can choose: any whole number from 2 to 20, because not
 // everyone knows many people they trust. A cycle lasts one week per member, so
-// size is capped: 20 members is 20 weeks (about 5 months), and a larger pod
-// would make its last members wait years. 2 is the fewest a pod can start with.
+// size is capped. Creators who have unlocked the $50 and $100 tiers
+// (higherTiersUnlocked) can go up to MAX_UNLOCKED_POD_SIZE: 50 weeks.
 // Shared by the create form and the server check. Creator pools are always 20.
 export const MIN_POD_SIZE = 2;
 export const MAX_POD_SIZE = 20;
@@ -202,13 +202,25 @@ export const isValidPodSize = (n: unknown): n is PodSizeTier =>
 // Partner Pools (PARTNER_POOLS_SPEC.md): an admin sets the pod size for each
 // organization's pool, up to 50 members (50 weeks).
 export const MAX_PARTNER_POD_SIZE = 50;
-export const maxPodSizeOf = (pod: { partnerPool?: boolean }): number => (pod.partnerPool ? MAX_PARTNER_POD_SIZE : MAX_POD_SIZE);
+
+// 90 days on MutualPool or one completed pod unlocks the $50 and $100 weekly
+// tiers and pods of more than MAX_POD_SIZE members.
+export const MAX_UNLOCKED_POD_SIZE = 50;
+export const higherTiersUnlocked = (user: { accountAgeDays?: number; completedPodsCount?: number }): boolean =>
+  (user.accountAgeDays || 0) >= 90 || (user.completedPodsCount || 0) >= 1;
+export const maxPodSizeFor = (user: { accountAgeDays?: number; completedPodsCount?: number }): number =>
+  higherTiersUnlocked(user) ? MAX_UNLOCKED_POD_SIZE : MAX_POD_SIZE;
+
+/** The most members a pod may fill to. */
+export const maxPodSizeOf = (pod: { partnerPool?: boolean; largePod?: boolean }): number =>
+  pod.partnerPool ? MAX_PARTNER_POD_SIZE : pod.largePod ? MAX_UNLOCKED_POD_SIZE : MAX_POD_SIZE;
 
 // Pods created before the cap could be larger (50 to 10,000). Active ones keep
 // their size; one still forming is capped at MAX_POD_SIZE so it can't fill past
 // it, unless it already has more members (it can still lock early).
-export function capFormingPodSize<T extends { status?: string; partnerPool?: boolean; sizeTier: number; depositTier: number; members?: unknown[]; totalCycles?: number; weeklyPoolTarget?: number }>(pod: T): T {
-  if (pod.partnerPool) return pod; // sized by an admin, up to MAX_PARTNER_POD_SIZE
+export function capFormingPodSize<T extends { status?: string; partnerPool?: boolean; largePod?: boolean; sizeTier: number; depositTier: number; members?: unknown[]; totalCycles?: number; weeklyPoolTarget?: number }>(pod: T): T {
+  // Sized by an admin (partner pools), or by a creator who unlocked larger pods.
+  if (pod.partnerPool || pod.largePod) return pod;
   if (pod.status !== 'FORMING' || !(pod.sizeTier > MAX_POD_SIZE) || (pod.members?.length || 0) > MAX_POD_SIZE) return pod;
   return { ...pod, sizeTier: MAX_POD_SIZE, totalCycles: MAX_POD_SIZE, weeklyPoolTarget: MAX_POD_SIZE * pod.depositTier };
 }
@@ -434,6 +446,8 @@ export interface Pod {
   // The pool belongs to a partner organization (PARTNER_POOLS_SPEC.md): creatorId
   // is the organization's id, not a member's, and nobody earns the 3%.
   partnerPool?: boolean;
+  // More than MAX_POD_SIZE members, made by a creator who had unlocked that.
+  largePod?: boolean;
   // Partner pods all start together, by this date at the latest.
   startsBy?: string;
   heldSlots?: HeldSlot[];

@@ -34,15 +34,16 @@ test('people are split evenly, never into a tiny last pod', () => {
   }
 });
 
-test('50 members is for partner pods only', () => {
+test('a pod of 50 needs a partner pool, or a creator who unlocked larger pods', () => {
   assert.equal(MAX_PARTNER_POD_SIZE, 50);
   assert.equal(MAX_POD_SIZE, 20);
   assert.equal(CREATOR_POD_SIZE, 20);
-  assert.equal(isValidPodSize(50), false, 'members still create pods of up to 20');
+  assert.equal(isValidPodSize(50), false, 'not a size every member can choose');
   const pod = { status: 'FORMING', sizeTier: 50, depositTier: 20 as const, members: [] };
   assert.equal(capFormingPodSize(pod).sizeTier, 20);
   assert.equal(capFormingPodSize({ ...pod, partnerPool: true }).sizeTier, 50, 'survives a restart');
   assert.equal(safetyNetFeeFor({ depositTier: 20, sizeTier: 50, partnerPool: true }).payments, 49);
+  assert.equal(safetyNetFeeFor({ depositTier: 20, sizeTier: 50, largePod: true }).payments, 49);
   assert.equal(safetyNetFeeFor({ depositTier: 20, sizeTier: 50 }).payments, 19);
   const forming = { id: 'p', status: 'FORMING', members: Array.from({ length: 20 }, (_, i) => ({ userId: `u${i}` })) } as unknown as Pod;
   assert.equal(chooseSeat([forming], 'x').kind, 'NEW_POD');
@@ -122,5 +123,6 @@ test('Lainie and the Partners page match the approved partner terms in every lan
   assert.match(partnerPoolsBrief(true), /NO 3% host reward/);
   assert.match(partnerPoolsBrief(false), /NOT open yet/);
   assert.match(POD_SIZE_BRIEF(true), /up to 50/);
+  assert.match(POD_SIZE_BRIEF(false), /90 days on MutualPool or one completed pod/);
   assert.match(partnerPoolsBrief(true), /limit of 50 is per POD, never per pool/);
 });
