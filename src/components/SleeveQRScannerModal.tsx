@@ -8,7 +8,7 @@ import {
 import { useToast } from '../context/ToastContext';
 import { getSleeveQrUrl } from '../utils/siteUrl';
 import { CLIENT_DEMO_MODE } from '../lib/demoMode';
-import promoSleeveImg from '../assets/images/promo_hoodie_sleeve_1786902506042.jpg';
+import { BrandHoodie } from './BrandHoodie';
 import { inAppPathFor, isNativeApp, openExternal } from '../lib/native';
 
 interface SleeveQRScannerModalProps {
@@ -599,11 +599,7 @@ export const SleeveQRScannerModal: React.FC<SleeveQRScannerModalProps> = ({
                   {CLIENT_DEMO_MODE && (
                   <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <img 
-                        src={promoSleeveImg} 
-                        alt="Promo Hoodie Sleeve" 
-                        className="w-12 h-14 object-cover rounded-lg border border-slate-700 shrink-0" 
-                      />
+                      <BrandHoodie view="sleeve" label="Hoodie sleeve" className="w-12 h-14 object-cover rounded-lg border border-slate-700 shrink-0" />
                       <div>
                         <div className="text-xs font-bold text-white flex items-center gap-1.5">
                           <span>Attached Promo Sleeve Photo</span>

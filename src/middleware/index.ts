@@ -157,6 +157,22 @@ export const publicFormRateLimiter = rateLimit({
   keyGenerator: (req) => getUserOrIpKey(req),
 });
 
+// Apparel preview on the public advertiser page (drawn while the visitor types).
+export const brandPreviewRateLimiter = rateLimit({
+  ...limiterDefaults,
+  windowMs: 60 * 1000,
+  max: 40,
+  message: { error: 'RATE_LIMITED', message: 'Too many previews. Wait a moment.' },
+  keyGenerator: (req) => getUserOrIpKey(req),
+});
+export const brandLogoRateLimiter = rateLimit({
+  ...limiterDefaults,
+  windowMs: 60 * 60 * 1000,
+  max: 30,
+  message: { error: 'RATE_LIMITED', message: 'Too many uploads. Try again in an hour.' },
+  keyGenerator: (req) => getUserOrIpKey(req),
+});
+
 // Money-moving endpoints (deposits, withdrawals, joins).
 export const moneyRateLimiter = rateLimit({
   ...limiterDefaults,

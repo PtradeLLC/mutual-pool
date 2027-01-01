@@ -53,7 +53,7 @@ import { custodyMode, custodyStatus, fundFromBank, handleColumnEvent, initCustod
 import { verifyColumnSignature, getBankAccount as getColumnBankAccount } from './src/services/column';
 import { dueSweeps, weekKeyFor, runId as sweepRunId, SweepRun, SweepType } from './src/server/sweepSchedule';
 import { avatarUrlFor } from './src/utils/avatar';
-import { apiRateLimiter, authRateLimiter, aiRateLimiter, publicFormRateLimiter, moneyRateLimiter, countryContextMiddleware, validateCountryCurrency } from './src/middleware';
+import { apiRateLimiter, authRateLimiter, aiRateLimiter, publicFormRateLimiter, brandPreviewRateLimiter, brandLogoRateLimiter, moneyRateLimiter, countryContextMiddleware, validateCountryCurrency } from './src/middleware';
 import { SUPPORTED_COUNTRIES, US_CONFIG } from './src/config/countries';
 import { PaymentProviderFactory } from './src/services/payments/factory';
 import {
@@ -103,6 +103,9 @@ import { sanitizeArtSpec, GARMENT_HEX } from './src/lib/gearArtSpec';
 import { designVariants } from './src/server/gearArtDirector';
 import { renderDesignPng } from './src/server/gearDesigner';
 import { renderZoneArtwork, renderZoneImage, catalogZonePixels, isPrintableQrUrl } from './src/server/gearArtwork';
+import { renderBrandFront, renderBrandBack, setBrandLogoResolver, isPrintable } from './src/server/brandApparel';
+import { processLogo, LogoError } from './src/server/brandLogo';
+import { cleanBrandKit, hasBackPrint, normalizeWebsite, normalizePhone, MAX_LOGO_BYTES, type BrandKit } from './src/lib/brandKit';
 import { makeIllustrations, storableIllustration, setIllustrationResolver, illustrationsEnabled, canIllustrate, IllustrationError, ILLUSTRATION_MODEL } from './src/server/gearIllustration';
 import { advertiserStatus } from './src/server/advertiserApproval';
 import { parseGearDetails, applyGearUpdate, courierEnrollmentView, trackingUrl, type CampaignEnrollment } from './src/server/campaignGear';
@@ -10424,6 +10427,7 @@ app.post('/api/campaigns/advertiser-inquiry', async (req: Request, res: Response
       campaignDurationWeeks,
       apparelTypes,
       customNotes,
+      brandKit: rawBrandKit,
     } = req.body;
 
     if (!brandName || !contactEmail) {
@@ -10436,6 +10440,16 @@ app.post('/api/campaigns/advertiser-inquiry', async (req: Request, res: Response
       || (apparelTypes !== undefined && (!Array.isArray(apparelTypes) || apparelTypes.length > 20));
     if (tooLong) {
       return res.status(400).json({ error: 'One or more fields are too long or invalid.' });
+    }
+
+    // What they want printed (optional). Its logo was uploaded beforehand.
+    let brandKit: BrandKit | null = null;
+    if (rawBrandKit !== undefined && rawBrandKit !== null) {
+      brandKit = cleanBrandKit(typeof rawBrandKit === 'object' ? { ...rawBrandKit, brandName: rawBrandKit.brandName || brandName } : rawBrandKit);
+      if (!brandKit) return res.status(400).json({ error: 'INVALID_BRAND_KIT', message: 'Check your apparel details and try again.' });
+      if (rawBrandKit.websiteUrl && !normalizeWebsite(rawBrandKit.websiteUrl)) return res.status(400).json({ error: 'INVALID_WEBSITE', message: 'Check the website for the QR code, for example yourbrand.com.' });
+      if (rawBrandKit.phone && !normalizePhone(rawBrandKit.phone)) return res.status(400).json({ error: 'INVALID_PHONE', message: 'Check the phone number to print, for example (555) 010-0199.' });
+      if (brandKit.logoId && !keepBrandLogo(brandKit.logoId)) return res.status(409).json({ error: 'LOGO_EXPIRED', message: 'Please upload your logo again.' });
     }
 
     const sender = getCurrentUser(req);
@@ -10455,6 +10469,7 @@ app.post('/api/campaigns/advertiser-inquiry', async (req: Request, res: Response
       campaignDurationWeeks: Number(campaignDurationWeeks) || 4,
       apparelTypes: Array.isArray(apparelTypes) ? apparelTypes.map(String).map(s => s.slice(0, 40)) : ['hoodie'],
       customNotes: customNotes ? String(customNotes).trim() : '',
+      ...(brandKit ? { brandKit } : {}),
       submittedAt: new Date().toISOString(),
       status: 'NEW',
     };
@@ -10464,7 +10479,7 @@ app.post('/api/campaigns/advertiser-inquiry', async (req: Request, res: Response
       to: newInquiry.contactEmail,
       kind: 'advertiser_inquiry_received',
       subject: `We received your campaign inquiry for ${newInquiry.brandName}`,
-      text: `Hi ${newInquiry.contactName},\n\nThanks for your interest in running a campaign with MutualPool. We received your inquiry for ${newInquiry.brandName} and will review it shortly. We'll email you at this address once your brand is approved, so you can design courier gear and launch your campaign.\n\nThe MutualPool team\n${appUrl()}/advertise`,
+      text: `Hi ${newInquiry.contactName},\n\nThanks for your interest in running a campaign with MutualPool. We received your inquiry for ${newInquiry.brandName} and will review it shortly. We'll email you at this address once your brand is approved, so you can design courier gear and launch your campaign.${newInquiry.brandKit ? `\n\nWe also received your hoodie design: ${[newInquiry.brandKit.logoId ? 'your logo' : '', 'your brand name', newInquiry.brandKit.messageTop || newInquiry.brandKit.messageMain ? 'your message' : '', newInquiry.brandKit.websiteUrl || newInquiry.brandKit.phone || newInquiry.brandKit.location ? 'your contact details' : ''].filter(Boolean).join(', ')}. Nothing is printed until your brand is approved.` : ''}\n\nThe MutualPool team\n${appUrl()}/advertise`,
       onChange: requestFlush,
     });
     saveAdvertiserInquiries(advertiserInquiries);
@@ -10473,7 +10488,7 @@ app.post('/api/campaigns/advertiser-inquiry', async (req: Request, res: Response
     notifyAdmins({
       type: 'STATUS_CHANGE',
       title: '📣 New advertiser inquiry',
-      message: `${newInquiry.brandName} (${newInquiry.contactName}, ${newInquiry.contactEmail}) asked to launch a campaign. Approve or decline it in Admin Ops > Advertiser inquiries.`,
+      message: `${newInquiry.brandName} (${newInquiry.contactName}, ${newInquiry.contactEmail}) asked to launch a campaign${newInquiry.brandKit ? ' and sent a hoodie design' : ''}. Approve or decline it in Admin Ops > Advertiser inquiries.`,
       metadata: { advertiserInquiryId: newInquiry.id },
     });
 
@@ -15044,19 +15059,20 @@ app.post('/api/admin/advertiser-inquiries/:id/review', (req: Request, res: Respo
   inquiry.reviewedAt = new Date().toISOString();
   inquiry.reviewedBy = admin.id;
   if (note) inquiry.reviewNote = note; else delete inquiry.reviewNote;
+  const approved = decision === 'APPROVE';
+  const account = users.find(u => u.id === inquiry.userId) || users.find(u => u.emailVerified && u.email && u.email.trim().toLowerCase() === String(inquiry.contactEmail || '').trim().toLowerCase());
+  const madeDesign = inquiry.brandKit ? syncInquiryDesign(inquiry, approved, account?.id) : null;
   saveAdvertiserInquiries(advertiserInquiries);
   addAuditLog(undefined, admin.id, admin.displayName, 'CAMPAIGN_STATUS_CHANGED' as any,
     `${decision === 'APPROVE' ? 'Approved' : 'Declined'} advertiser inquiry from ${inquiry.brandName} (${inquiry.contactEmail}).`, { advertiserInquiryId: inquiry.id });
 
-  const approved = decision === 'APPROVE';
-  const account = users.find(u => u.id === inquiry.userId) || users.find(u => u.emailVerified && u.email && u.email.trim().toLowerCase() === String(inquiry.contactEmail || '').trim().toLowerCase());
   if (account) {
     createNotification({
       userId: account.id,
       type: 'STATUS_CHANGE',
       title: approved ? 'Your brand is approved to advertise' : 'Your campaign inquiry was not approved',
       message: approved
-        ? `${inquiry.brandName} is approved. You can now submit gear designs from the Custom Gear Studio.`
+        ? `${inquiry.brandName} is approved. ${madeDesign ? 'The hoodie design you sent is now being prepared for print. You can add more gear in the Custom Gear Studio.' : 'You can now submit gear designs from the Custom Gear Studio.'}`
         : `We couldn't approve ${inquiry.brandName} for a campaign right now.${note ? ` ${note}` : ''}`,
       metadata: { advertiserInquiryId: inquiry.id },
     });
@@ -15066,7 +15082,7 @@ app.post('/api/admin/advertiser-inquiries/:id/review', (req: Request, res: Respo
     kind: approved ? 'advertiser_approved' : 'advertiser_declined',
     subject: approved ? `${inquiry.brandName} is approved to advertise on MutualPool` : `Your MutualPool campaign inquiry`,
     text: approved
-      ? `Hi ${inquiry.contactName || 'there'},\n\n${inquiry.brandName} is approved to run campaigns on MutualPool. Sign in with this email address (${inquiry.contactEmail}) and open the Custom Gear Studio on the advertiser page to design your courier gear and submit it.\n\n${note ? `${note}\n\n` : ''}The MutualPool team\n${appUrl()}`
+      ? `Hi ${inquiry.contactName || 'there'},\n\n${inquiry.brandName} is approved to run campaigns on MutualPool. ${madeDesign ? 'We have the hoodie design you sent and will check it before it goes to print. To add more gear, sign in with' : 'Sign in with'} this email address (${inquiry.contactEmail}) and open the Custom Gear Studio on the advertiser page to design your courier gear and submit it.\n\n${note ? `${note}\n\n` : ''}The MutualPool team\n${appUrl()}`
       : `Hi ${inquiry.contactName || 'there'},\n\nThanks for your interest in advertising with MutualPool. We aren't able to approve a campaign for ${inquiry.brandName} right now.${note ? `\n\n${note}` : ''}\n\nYou're welcome to send a new inquiry later.\n\nThe MutualPool team\n${appUrl()}`,
     onChange: requestFlush,
   });
@@ -15107,8 +15123,8 @@ const SLEEVE_HEADLINE = 'ADVERTISE WITH US';
 const SLEEVE_TAGLINE = 'SCAN SLEEVE TO VISIT SITE';
 /**
  * Every apparel design prints "Advertise with us" and the QR code on the left
- * sleeve, pointing at MutualPool. Sponsors can restyle it (AI design) but not
- * remove it or change its words or address; an admin's choices are kept.
+ * sleeve, pointing at MutualPool, with the MutualPool and Chris Bitoye Ventures
+ * logos. Sponsors can't change or remove it; an admin's choices are kept.
  */
 function lockSleeveQr(design: GearDesignOrder, adminChose: boolean): void {
   if (!APPAREL_SLEEVE_GEAR.has(design.gearType)) return;
@@ -15116,6 +15132,7 @@ function lockSleeveQr(design: GearDesignOrder, adminChose: boolean): void {
   const current = design.zones.LEFT_SLEEVE;
   if (adminChose && current && typeof current === 'object') {
     if (!isPrintableQrUrl(current.qrCodeUrl)) current.qrCodeUrl = sleeveQrUrlFor(design.id);
+    useStandardSleeve(current, true);
     return;
   }
   const z: GearDesignZoneConfig = current && typeof current === 'object'
@@ -15127,10 +15144,183 @@ function lockSleeveQr(design: GearDesignOrder, adminChose: boolean): void {
   z.qrCodeEnabled = true;
   z.qrCodePosition = z.qrCodePosition || 'NEXT_TO_TEXT';
   z.qrCodeUrl = sleeveQrUrlFor(design.id);
-  // An AI layout made for other words no longer fits these.
-  if (z.artDirection?.lines) { const { lines: _l, accentLine: _a, ...rest } = z.artDirection; z.artDirection = rest as typeof z.artDirection; }
+  useStandardSleeve(z, false);
   design.zones.LEFT_SLEEVE = z;
 }
+
+/** MutualPool's standard sleeve art, unless an admin gave the sleeve other words or an AI design. */
+function useStandardSleeve(z: GearDesignZoneConfig, adminChose: boolean): void {
+  if (adminChose && (String(z.sponsorMessage || '').trim().toUpperCase() !== SLEEVE_HEADLINE || z.qrCodeEnabled === false || z.artDirection || z.illustrationId)) { delete z.brandSleeve; return; }
+  z.brandSleeve = true;
+  delete z.artDirection;
+  delete z.illustrationId;
+}
+
+// Logos uploaded on the Partner Promo Apparel page. New uploads stay in memory
+// for a day; one is saved when its inquiry is sent, and removed again once no
+// inquiry or design uses it.
+interface BrandLogoAsset { id: string; mimeType: 'image/webp'; width: number; height: number; bytes: number; dataBase64: string; createdAt: string }
+let brandLogos: BrandLogoAsset[] = [];
+const pendingBrandLogos = new Map<string, BrandLogoAsset>();
+const PENDING_LOGO_MS = 24 * 60 * 60 * 1000;
+const PENDING_LOGO_MAX = 80;
+const findBrandLogo = (id: string) => brandLogos.find(l => l.id === id) || pendingBrandLogos.get(id);
+setBrandLogoResolver(id => { const l = findBrandLogo(id); return l ? Buffer.from(l.dataBase64, 'base64') : null; });
+/** Saves an uploaded logo for good; false when it is no longer there. */
+function keepBrandLogo(id: string): boolean {
+  if (brandLogos.some(l => l.id === id)) return true;
+  const l = pendingBrandLogos.get(id);
+  if (!l) return false;
+  const used = new Set<string | undefined>(advertiserInquiries.map(i => i.brandKit?.logoId));
+  for (const d of gearDesigns) for (const z of Object.values(d.zones || {})) used.add(z?.brandKit?.logoId);
+  brandLogos = [...brandLogos.filter(x => used.has(x.id) || Date.now() - new Date(x.createdAt).getTime() < PENDING_LOGO_MS), l];
+  pendingBrandLogos.delete(id);
+  requestFlush();
+  return true;
+}
+
+const backMessage = (k: BrandKit) => [k.messageTop, k.messageMain].filter(Boolean).join(' ') || k.brandName;
+/** The print zones of a brand's hoodie. */
+function brandKitZones(k: BrandKit): Record<string, GearDesignZoneConfig> {
+  const base = { fontSize: 'lg' as const, textColor: '#ffffff', badgeStyle: 'NONE' as const, active: true, brandKit: k };
+  return {
+    FRONT_CHEST: { ...base, zone: 'FRONT_CHEST', label: 'Front: logo and brand name', sponsorMessage: k.brandName },
+    ...(hasBackPrint(k) ? { BACK_FULL: { ...base, zone: 'BACK_FULL' as const, label: 'Back: message and contact details', sponsorMessage: backMessage(k), ...(k.websiteUrl ? { qrCodeEnabled: true, qrCodeUrl: k.websiteUrl } : {}) } } : {}),
+  };
+}
+/** Keeps a zone's brand artwork only while it is valid and still matches the zone's words. */
+function checkZoneBrandKit(z: GearDesignZoneConfig): void {
+  if (z.zone !== 'LEFT_SLEEVE') delete z.brandSleeve;
+  if (z.brandKit === undefined) return;
+  const k = cleanBrandKit(z.brandKit);
+  const words = k && (z.zone === 'FRONT_CHEST' ? k.brandName : z.zone === 'BACK_FULL' ? backMessage(k) : null);
+  if (!k || !words || words !== String(z.sponsorMessage || '').trim() || z.artDirection || z.illustrationId) { delete z.brandKit; return; }
+  if (k.logoId && !findBrandLogo(k.logoId)) delete k.logoId;
+  z.brandKit = k;
+  // The QR code printed is the kit's website.
+  z.qrCodeEnabled = z.zone === 'BACK_FULL' && Boolean(k.websiteUrl);
+  if (z.qrCodeEnabled) z.qrCodeUrl = k.websiteUrl;
+}
+
+/**
+ * Approving a brand that sent its apparel details puts a hoodie with them in
+ * the gear approval queue; withdrawing the approval takes it out again.
+ */
+function syncInquiryDesign(inquiry: any, approved: boolean, ownerUserId: string | undefined): GearDesignOrder | null {
+  const existing = gearDesigns.find(d => d.id === inquiry.gearDesignId);
+  const nowIso = new Date().toISOString();
+  if (!approved) {
+    if (existing?.status === 'PENDING_APPROVAL') {
+      Object.assign(existing, { status: 'REJECTED', rejectedAt: nowIso, updatedAt: nowIso, adminNotes: 'The brand is not approved to advertise.' });
+      saveGearDesigns();
+    }
+    return null;
+  }
+  if (existing) {
+    if (existing.status === 'REJECTED') {
+      Object.assign(existing, { status: 'PENDING_APPROVAL', submittedAt: nowIso, updatedAt: nowIso });
+      delete existing.rejectedAt;
+      delete existing.adminNotes;
+      saveGearDesigns();
+    }
+    return existing;
+  }
+  const item = FOURTHWALL_GEAR_CATALOG.find(c => c.type === 'HOODIE')!;
+  const setup = fourthwallSetups.find(x => x.id === 'HOODIE');
+  const price = gearUnitPrice('HOODIE', setup);
+  const quantity = Math.min(5000, Math.max(1, Math.floor(Number(inquiry.fleetSizeTarget) || 50)));
+  const design: GearDesignOrder = {
+    id: `gdes_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    ...(ownerUserId ? { ownerUserId } : {}),
+    campaignId: 'camp_ad_hoc_sponsor',
+    campaignTitle: `${inquiry.brandName} Sponsored Fleet`,
+    sponsorBrand: String(inquiry.brandName).slice(0, 120),
+    sponsorContactEmail: inquiry.contactEmail,
+    sponsorContactName: inquiry.contactName,
+    gearType: 'HOODIE',
+    gearName: item.name,
+    baseColor: 'BLACK',
+    quantity,
+    unitCostUsd: price,
+    totalEstimatedCostUsd: Math.round(price * quantity * 100) / 100,
+    fourthwallUnitCostUsd: gearUnitCost('HOODIE', setup),
+    zones: brandKitZones(inquiry.brandKit),
+    status: 'PENDING_APPROVAL',
+    submittedAt: nowIso,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  lockSleeveQr(design, false);
+  gearDesigns.unshift(design);
+  inquiry.gearDesignId = design.id;
+  saveGearDesigns();
+  return design;
+}
+
+// Partner Promo Apparel page (public): upload a logo, then see it on the hoodie.
+app.post('/api/gear/brand-logo', brandLogoRateLimiter, async (req: Request, res: Response) => {
+  const match = typeof req.body?.logo === 'string' ? req.body.logo.match(/^data:image\/(?:png|jpe?g|webp);base64,([A-Za-z0-9+/=]+)$/i) : null;
+  if (!match) return res.status(400).json({ error: 'INVALID_LOGO', message: 'Choose a PNG, JPG or WebP picture.' });
+  const input = Buffer.from(match[1], 'base64');
+  if (input.length > MAX_LOGO_BYTES) return res.status(413).json({ error: 'LOGO_TOO_LARGE', message: 'The logo must be smaller than 5 MB.' });
+  try {
+    const logo = await processLogo(input);
+    const asset: BrandLogoAsset = {
+      id: `blogo_${crypto.randomBytes(16).toString('hex')}`,
+      mimeType: 'image/webp', width: logo.width, height: logo.height, bytes: logo.data.length,
+      dataBase64: logo.data.toString('base64'),
+      createdAt: new Date().toISOString(),
+    };
+    for (const [id, l] of pendingBrandLogos) {
+      if (pendingBrandLogos.size >= PENDING_LOGO_MAX || Date.now() - new Date(l.createdAt).getTime() > PENDING_LOGO_MS) pendingBrandLogos.delete(id);
+    }
+    pendingBrandLogos.set(asset.id, asset);
+    res.status(201).json({ logoId: asset.id, width: logo.width, height: logo.height, transparent: logo.transparent, dark: logo.dark, lowResolution: logo.lowResolution });
+  } catch (err) {
+    if (!(err instanceof LogoError)) console.error('[brand logo] failed:', err);
+    res.status(400).json({ error: 'INVALID_LOGO', message: err instanceof LogoError ? err.message : 'That picture could not be read. Try saving it as a PNG.' });
+  }
+});
+
+const asDataUrl = async (png: Buffer) => `data:image/webp;base64,${(await sharp(png).webp({ quality: 88 }).toBuffer()).toString('base64')}`;
+async function brandPreviews(k: BrandKit) {
+  const logo = k.logoId ? findBrandLogo(k.logoId) : undefined;
+  const [front, back] = await Promise.all([
+    renderBrandFront(k, logo ? Buffer.from(logo.dataBase64, 'base64') : null, { garment: 'BLACK', maxSide: 800 }),
+    hasBackPrint(k) ? renderBrandBack(k, { garment: 'BLACK', maxSide: 1000 }) : null,
+  ]);
+  return { front: await asDataUrl(front.png), back: back ? await asDataUrl(back.png) : null };
+}
+app.post('/api/gear/brand-preview', brandPreviewRateLimiter, async (req: Request, res: Response) => {
+  const kit = cleanBrandKit(req.body?.brandKit);
+  if (!kit) return res.status(400).json({ error: 'BRAND_NAME_REQUIRED', message: 'Enter your brand name first.' });
+  try {
+    const logoMissing = Boolean(kit.logoId && !findBrandLogo(kit.logoId));
+    res.json({
+      ...(await brandPreviews(kit)),
+      logoMissing,
+      // Letters our print fonts don't have (they are left out of the artwork).
+      unprintable: [kit.brandName, kit.messageTop, kit.messageMain, kit.location].some(x => x && !isPrintable(x)),
+    });
+  } catch (err) {
+    console.error('[brand preview] failed:', err);
+    res.status(500).json({ error: 'PREVIEW_FAILED', message: 'Could not draw the preview.' });
+  }
+});
+
+// The same pictures for the admin reviewing an inquiry, plus the logo itself.
+app.get('/api/admin/advertiser-inquiries/:id/artwork', async (req: Request, res: Response) => {
+  if (!checkIsAdmin(req)) return res.status(403).json({ error: 'Access denied. Administrator role required.' });
+  const kit = cleanBrandKit(advertiserInquiries.find(i => i.id === req.params.id)?.brandKit);
+  if (!kit) return res.status(404).json({ error: 'NOT_FOUND', message: 'No apparel details on this inquiry.' });
+  try {
+    const logo = kit.logoId ? findBrandLogo(kit.logoId) : undefined;
+    res.json({ ...(await brandPreviews(kit)), logo: logo ? `data:${logo.mimeType};base64,${logo.dataBase64}` : null });
+  } catch (err) {
+    console.error('[brand preview] failed:', err);
+    res.status(500).json({ error: 'PREVIEW_FAILED', message: 'Could not draw the preview.' });
+  }
+});
 
 // Sleeve QR scans: one aggregate document (totals per day and per design).
 interface SleeveScanStats { id: 'sleeve_scans'; total: number; byDay: Record<string, number>; byDesign: Record<string, number>; untagged: number; updatedAt: string }
@@ -15347,6 +15537,7 @@ app.post(['/api/fourthwall/designs', '/fourthwall/designs'], (req: Request, res:
     for (const z of Object.values(design.zones || {})) {
       if (!z || typeof z !== 'object') continue;
       if (z.illustrationId !== undefined && !usableIllustrationId(z.illustrationId, user.id, checkIsAdmin(req))) delete z.illustrationId;
+      checkZoneBrandKit(z);
       if (!z.artDirection) continue;
       const spec = sanitizeArtSpec(z.artDirection, z, design.baseColor);
       if (spec) z.artDirection = spec; else delete z.artDirection;
@@ -15789,7 +15980,7 @@ function cleanGearZone(raw: any, label: string, who?: { userId?: string; isAdmin
   const text = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
   const sponsorMessage = text(raw.sponsorMessage, 120);
   if (!sponsorMessage) return null;
-  return {
+  const zone: GearDesignZoneConfig = {
     zone: raw.zone,
     label,
     sponsorMessage,
@@ -15803,7 +15994,16 @@ function cleanGearZone(raw: any, label: string, who?: { userId?: string; isAdmin
     qrCodePosition: ['NEXT_TO_TEXT', 'ABOVE_TEXT', 'BELOW_TEXT'].includes(raw.qrCodePosition) ? raw.qrCodePosition : 'NEXT_TO_TEXT',
     ...(raw.artDirection ? { artDirection: raw.artDirection } : {}),
     ...(who && usableIllustrationId(raw.illustrationId, who.userId, who.isAdmin) ? { illustrationId: raw.illustrationId } : {}),
+    ...(raw.brandKit ? { brandKit: raw.brandKit } : {}),
   };
+  checkZoneBrandKit(zone);
+  // Previews show the sleeve that will really be printed (see lockSleeveQr).
+  if (zone.zone === 'LEFT_SLEEVE' && who) {
+    if (!who.isAdmin) Object.assign(zone, { sponsorMessage: SLEEVE_HEADLINE, subMessage: SLEEVE_TAGLINE, qrCodeEnabled: true, qrCodeUrl: sleeveQrUrlFor() });
+    useStandardSleeve(zone, who.isAdmin);
+    if (zone.brandSleeve && !isPrintableQrUrl(zone.qrCodeUrl)) zone.qrCodeUrl = sleeveQrUrlFor();
+  }
+  return zone;
 }
 
 // The AI art director: up to three scored design variants for the advertiser's
@@ -17022,6 +17222,7 @@ function registerPersistentState(): void {
   registerCollection({ collection: 'achCollections', get: () => achCollections, set: docs => { achCollections = docs; } });
   registerCollection({ collection: 'campaigns', get: () => campaigns, set: docs => { campaigns = docs; } });
   registerCollection({ collection: 'campaignEnrollments', get: () => campaignEnrollments, set: docs => { campaignEnrollments = docs; } });
+  registerCollection({ collection: 'brandLogos', get: () => brandLogos, set: docs => { brandLogos = docs; } });
   registerCollection({ collection: 'gearIllustrations', get: () => gearIllustrations, set: docs => { gearIllustrations = docs; } });
   registerCollection({ collection: 'sleeveScanStats', get: () => sleeveScanStats, set: docs => { sleeveScanStats = docs; } });
   registerCollection({ collection: 'sweepRuns', get: () => sweepRuns, set: docs => { sweepRuns = docs; } });

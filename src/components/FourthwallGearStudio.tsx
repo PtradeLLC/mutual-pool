@@ -30,12 +30,10 @@ import {
   RotateCw,
   QrCode,
   Scan,
-  Megaphone,
   Clock
 } from 'lucide-react';
-import QRCode from 'qrcode';
-import { SleeveQRGenerator } from './SleeveQRGenerator';
 import { SleeveQRScannerModal } from './SleeveQRScannerModal';
+import { sampleArt } from './BrandHoodie';
 import { getSleeveQrUrl } from '../utils/siteUrl';
 import { GearAiDesigner } from './GearAiDesigner';
 import { GarmentMockup, type MockupOverlay } from './GarmentMockup';
@@ -99,21 +97,6 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
   // Sleeve QR Code URL and live data URL
   const defaultSleeveUrl = getSleeveQrUrl();
   const [sleeveQrUrl, setSleeveQrUrl] = useState<string>(defaultSleeveUrl);
-  const [sleeveQrDataUrl, setSleeveQrDataUrl] = useState<string>('');
-
-  useEffect(() => {
-    let cancelled = false;
-    QRCode.toDataURL(sleeveQrUrl, {
-      width: 400,
-      margin: 1,
-      errorCorrectionLevel: 'M',
-    }).then(url => {
-      if (!cancelled) setSleeveQrDataUrl(url);
-    }).catch(err => {
-      console.warn('Failed to generate sleeve QR:', err);
-    });
-    return () => { cancelled = true; };
-  }, [sleeveQrUrl]);
 
   // Active gear catalog configuration
   const currentCatalogItem = FOURTHWALL_GEAR_CATALOG.find(c => c.type === selectedGearType) || FOURTHWALL_GEAR_CATALOG[0];
@@ -311,6 +294,22 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
   // Print areas on the garment photo (src/components/GarmentMockup.tsx): the
   // AI artwork when there is one, otherwise the words in the chosen style.
   const MOCKUP_ZONE_ORDER: GearPrintZone[] = ['FRONT_CHEST', 'BACK_FULL', 'FRONT_FLAP', 'CROWN'];
+  // The sleeve exactly as it prints on this color, drawn by the server.
+  const sleeveZone = zoneConfigs['LEFT_SLEEVE'];
+  const sleeveKey = activeView === 'sleeve' && sleeveZone ? JSON.stringify({ gearType: selectedGearType, baseColor: selectedColor, zone: sleeveZone, transparent: true }) : '';
+  const [sleeveArt, setSleeveArt] = useState<string | null>(null);
+  useEffect(() => {
+    if (!sleeveKey) return;
+    const abort = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch('/api/gear/artwork-preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: sleeveKey, signal: abort.signal });
+        const data = await res.json().catch(() => ({}));
+        if (!abort.signal.aborted) setSleeveArt(res.ok && data.image ? data.image : null);
+      } catch { /* keeps the picture already shown */ }
+    }, 400);
+    return () => { clearTimeout(timer); abort.abort(); };
+  }, [sleeveKey]);
   const mockupOverlays: MockupOverlay[] = MOCKUP_ZONE_ORDER.filter(z => zoneConfigs[z]?.active).map(z => {
     const cfg = zoneConfigs[z];
     const art = aiArt(z);
@@ -623,57 +622,12 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
                 }}
                 className="relative w-full max-w-xs h-full py-2 flex flex-col items-center justify-center text-center cursor-pointer group animate-fade-in"
               >
-                {/* Sleeve Mockup Container styled to match the attached photo */}
-                <div 
-                  className="w-full max-w-[270px] rounded-2xl p-5 border-2 border-slate-700 shadow-2xl relative overflow-hidden flex flex-col items-center text-center transition-all group-hover:border-amber-400 group-hover:scale-[1.02]"
-                  style={{ backgroundColor: fabricHex }}
+                {/* The printed artwork on the fabric (MutualPool's standard sleeve unless an admin changed it) */}
+                <div
+                  className="rounded-2xl px-8 py-4 mt-6 border-2 border-slate-700 shadow-2xl transition-all group-hover:border-amber-400"
+                  style={{ backgroundColor: sleeveArt ? fabricHex : '#121316' }}
                 >
-                  {/* Subtle weave texture */}
-                  <div className="absolute inset-0 bg-gradient-to-br from-white/10 via-transparent to-black/50 pointer-events-none" />
-
-                  {/* Ribbed wrist cuff at bottom */}
-                  <div className="absolute bottom-0 left-0 right-0 h-4 border-t border-slate-700/80 bg-slate-950/60" />
-
-                  {/* Forearm stitch guides */}
-                  <div className="absolute top-0 bottom-0 left-3 w-px border-l border-dashed border-slate-700/60" />
-                  <div className="absolute top-0 bottom-0 right-3 w-px border-r border-dashed border-slate-700/60" />
-
-                  {/* Megaphone Icon in High-Vis Yellow Badge */}
-                  <div className="relative z-10 mb-2.5">
-                    <div className="p-2.5 rounded-full bg-amber-400 text-slate-950 shadow-md">
-                      <Megaphone className="w-5 h-5 fill-slate-950 text-slate-950" />
-                    </div>
-                  </div>
-
-                  {/* Bold Headline: ADVERTISE WITH US */}
-                  <div className="relative z-10 mb-3 tracking-tighter leading-none select-none">
-                    <span className="block font-black text-2xl text-white uppercase tracking-tight">
-                      {zoneConfigs['LEFT_SLEEVE']?.sponsorMessage?.split(' ')[0] || 'ADVERTISE'}
-                    </span>
-                    <span className="block font-black text-2xl text-amber-400 uppercase tracking-tight mt-0.5">
-                      {zoneConfigs['LEFT_SLEEVE']?.sponsorMessage?.split(' ').slice(1).join(' ') || 'WITH US'}
-                    </span>
-                  </div>
-
-                  {/* Printed Scannable QR Code */}
-                  <div className="relative z-10 p-2 bg-white rounded-xl shadow-xl border border-slate-200">
-                    {sleeveQrDataUrl ? (
-                      <img 
-                        src={sleeveQrDataUrl} 
-                        alt="Sleeve QR Code" 
-                        className="w-28 h-28 sm:w-32 sm:h-32 object-contain block"
-                      />
-                    ) : (
-                      <div className="w-28 h-28 sm:w-32 sm:h-32 bg-slate-200 animate-pulse rounded" />
-                    )}
-                    <div className="mt-1 text-[8.5px] font-black uppercase tracking-wider text-slate-900 font-mono">
-                      Scan with phone camera
-                    </div>
-                  </div>
-
-                  <div className="relative z-10 mt-2.5 text-[9.5px] font-mono text-slate-300 bg-slate-950/70 px-2 py-0.5 rounded">
-                    Printed by default on all courier sleeves
-                  </div>
+                  <img src={sleeveArt || sampleArt('sleeve')} alt="Sleeve artwork: Advertise with us, QR code, MutualPool and Chris Bitoye Ventures logos" className="h-[310px] w-auto max-w-full object-contain" />
                 </div>
 
                 <div className="mt-2 text-[10.5px] text-amber-300 font-medium">
@@ -1070,20 +1024,6 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
             </div>
           </div>
 
-          {/* Default Sleeve QR Code Generator & Print Asset Spec */}
-          <SleeveQRGenerator
-            brandName={brandName}
-            fabricColor={fabricHex}
-            accentColor="#FACC15"
-            targetUrl={sleeveQrUrl}
-            editable={isAdmin}
-            onUrlChange={(url) => {
-              if (!isAdmin) return;
-              setSleeveQrUrl(url);
-              updateActiveZoneField('qrCodeUrl', url);
-            }}
-            onOpenScanner={() => setShowScannerModal(true)}
-          />
         </div>
 
         {/* Right Column: Dynamic Step-by-Step Configuration Panels (5 cols) */}
@@ -1327,7 +1267,7 @@ export const FourthwallGearStudio: React.FC<FourthwallGearStudioProps> = ({
 
                 {sleeveLocked && (
                   <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-md p-2">
-                    Set by MutualPool: every courier sleeve carries "Advertise with us" and a QR code to MutualPool. You can restyle it with the AI designer; your brand's message goes on the chest, back and other print areas.
+                    Set by MutualPool: every courier sleeve carries "Advertise with us" and a QR code to MutualPool, with the MutualPool and Chris Bitoye Ventures logos. Your brand's message goes on the chest, back and other print areas.
                   </p>
                 )}
 

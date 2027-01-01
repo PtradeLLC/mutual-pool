@@ -16,11 +16,9 @@ import {
 } from 'lucide-react';
 import { FourthwallGearStudio } from './FourthwallGearStudio';
 import { SleeveQRScannerModal } from './SleeveQRScannerModal';
-import { ApparelSleeveMockup } from './ApparelSleeveMockup';
+import { BrandHoodie, sampleArt } from './BrandHoodie';
+import { BrandKitDesigner, BrandKitAttachment, useBrandKit } from './BrandKitDesigner';
 
-import promoFrontImg from '../assets/images/promo_hoodie_front_1786902471783.jpg';
-import promoBackImg from '../assets/images/promo_hoodie_back_1786902490265.jpg';
-import promoSleeveImg from '../assets/images/promo_hoodie_sleeve_1786902506042.jpg';
 import { LegalEntityName } from './LegalEntityName';
 
 interface AdvertiserPageProps {
@@ -493,7 +491,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
   const [courierCount, setCourierCount] = useState<number>(100);
   const [durationWeeks, setDurationWeeks] = useState<number>(4);
   const [selectedGear, setSelectedGear] = useState<string>('hoodie');
-  const [previewTab, setPreviewTab] = useState<'front' | 'back' | 'sleeve' | 'full' | 'mockup'>('full');
+  const [previewTab, setPreviewTab] = useState<'front' | 'back' | 'sleeve' | 'full'>('full');
   const [showFourthwallStudio, setShowFourthwallStudio] = useState<boolean>(false);
   const [showScannerModal, setShowScannerModal] = useState<boolean>(false);
 
@@ -508,6 +506,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
     budgetRange: '$500 - $1,500 (Hyperlocal 5–10 Couriers • Weekend/1-Week)',
     notes: '',
   });
+  const brand = useBrandKit(formData.brandName, formData.websiteUrl);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -567,11 +566,16 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
       return;
     }
 
+    if (brand.attached && (brand.badWebsite || brand.badPhone)) {
+      setErrorMsg(t(brand.badWebsite ? 'brandKit.websiteBad' : 'brandKit.phoneBad'));
+      return;
+    }
+
     setIsSubmitting(true);
     setErrorMsg(null);
 
     try {
-      const response = await fetch('/api/campaigns/advertiser-inquiry', {
+      const send = (brandKit?: ReturnType<typeof brand.kit>) => fetch('/api/campaigns/advertiser-inquiry', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -583,13 +587,17 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
           targetMarkets: [selectedMarket],
           campaignObjective: formData.campaignObjective,
           estimatedBudget: formData.budgetRange,
-          fleetSizeTarget: courierCount,
+          fleetSizeTarget: displayCourierCount,
           campaignDurationWeeks: durationWeeks,
-          apparelTypes: [selectedGear],
+          apparelTypes: brand.attached ? Array.from(new Set(['hoodie', selectedGear])) : [selectedGear],
           customNotes: formData.notes.trim(),
           submittedAt: new Date().toISOString(),
+          ...(brandKit ? { brandKit } : {}),
         }),
       });
+      let response = await send(brand.attached ? brand.kit() : undefined);
+      // The server keeps an unsent logo for a day: after that, send it again.
+      if (response.status === 409 && brand.attached) response = await send(await brand.renewLogo());
 
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
@@ -798,7 +806,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                   }`}
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>{showFourthwallStudio ? 'View Real Photo Gallery' : 'Open Custom Gear Studio'}</span>
+                  <span>{showFourthwallStudio ? t('brandKit.backToHoodie') : t('brandKit.openStudio')}</span>
                 </button>
 
                 <button
@@ -849,16 +857,6 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                       <QrCode className="w-3.5 h-3.5 text-amber-400" />
                       <span>{t('advertiser.sleeveDetail')}</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewTab('mockup')}
-                      className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-                        previewTab === 'mockup' ? 'bg-slate-200 ring-1 ring-inset ring-slate-300 text-slate-900 shadow-xs' : 'hover:text-slate-950'
-                      }`}
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                      <span>{t('advertiser.sleeveMockup')}</span>
-                    </button>
                   </div>
                 )}
               </div>
@@ -874,187 +872,50 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                 />
               </div>
             ) : previewTab === 'full' ? (
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch">
-                  
-                  {/* Panel 1: Front View (Span 5) */}
-                  <div className="md:col-span-5 bg-slate-950 rounded-2xl overflow-hidden border border-slate-200 relative group flex flex-col shadow-sm">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-stretch">
+                {([['front', 1], ['back', 2], ['sleeve', 3]] as const).map(([view, n]) => (
+                  <div key={view} className="bg-slate-950 rounded-2xl overflow-hidden border border-slate-200 relative flex flex-col shadow-sm">
                     <div className="absolute top-4 left-4 z-10">
                       <span className="px-3 py-1 rounded-md bg-black/75 backdrop-blur-md text-white font-mono font-bold text-xs tracking-wider border border-white/20 uppercase">
-                        {t('advertiser.panel1Badge')}
+                        {t(`advertiser.panel${n}Badge` as 'advertiser.panel1Badge')}
                       </span>
                     </div>
-                    <div className="relative aspect-4/5 w-full bg-slate-950 flex items-center justify-center overflow-hidden">
-                      <img
-                        src={promoFrontImg}
-                        alt="Front View of Partner Promo Hoodie"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-transparent opacity-60 pointer-events-none" />
-                    </div>
-                    <div className="p-4 border-t border-slate-800 bg-slate-900 space-y-1">
-                      <div className="text-xs font-bold text-amber-400 uppercase tracking-wide">
-                        {t('advertiser.panel1Title')}
-                      </div>
-                      <p className="text-xs text-slate-200 font-medium">
-                        {t('advertiser.panel1Desc')}
-                      </p>
+                    <BrandHoodie view={view} art={view === 'sleeve' ? undefined : brand.art?.[view]} label={t(`advertiser.panel${n}Title` as 'advertiser.panel1Title')} className="block w-full aspect-4/5" />
+                    <div className="p-4 border-t border-slate-800 bg-slate-900 space-y-1 flex-1">
+                      <div className="text-xs font-bold text-amber-400 uppercase tracking-wide">{t(`advertiser.panel${n}Title` as 'advertiser.panel1Title')}</div>
+                      <p className="text-xs text-slate-200 font-medium">{t(`advertiser.panel${n}Desc` as 'advertiser.panel1Desc')}</p>
                     </div>
                   </div>
-
-                  {/* Panel 2: Back View (Span 4) */}
-                  <div className="md:col-span-4 bg-slate-950 rounded-2xl overflow-hidden border border-slate-200 relative group flex flex-col shadow-sm">
-                    <div className="absolute top-4 left-4 z-10">
-                      <span className="px-3 py-1 rounded-md bg-black/75 backdrop-blur-md text-white font-mono font-bold text-xs tracking-wider border border-white/20 uppercase">
-                        {t('advertiser.panel2Badge')}
-                      </span>
-                    </div>
-                    <div className="relative aspect-4/5 w-full bg-slate-950 flex items-center justify-center overflow-hidden">
-                      <img
-                        src={promoBackImg}
-                        alt="Back View of Partner Promo Hoodie"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-transparent opacity-60 pointer-events-none" />
-                    </div>
-                    <div className="p-4 border-t border-slate-800 bg-slate-900 space-y-1">
-                      <div className="text-xs font-bold text-amber-400 uppercase tracking-wide">
-                        {t('advertiser.panel2Title')}
-                      </div>
-                      <p className="text-xs text-slate-200 font-medium">
-                        {t('advertiser.panel2Desc')}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Panel 3: Sleeve Detail (Span 3) with Default QR Code Badge */}
-                  <div className="md:col-span-3 bg-slate-950 rounded-2xl overflow-hidden border border-slate-200 relative group flex flex-col shadow-sm">
-                    <div className="absolute top-4 left-4 z-10 flex flex-col gap-1.5">
-                      <span className="px-3 py-1 rounded-md bg-black/75 backdrop-blur-md text-white font-mono font-bold text-xs tracking-wider border border-white/20 uppercase">
-                        {t('advertiser.panel3Badge')}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 font-black text-[10px] tracking-wider uppercase flex items-center gap-1 shadow-sm">
-                        <QrCode className="w-3 h-3" />
-                        Default QR Print
-                      </span>
-                    </div>
-                    <div className="relative aspect-4/5 w-full bg-slate-950 flex items-center justify-center overflow-hidden">
-                      <img
-                        src={promoSleeveImg}
-                        alt="Sleeve Detail of Partner Promo Hoodie"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-transparent opacity-60 pointer-events-none" />
-                    </div>
-                    <div className="p-4 border-t border-slate-800 bg-slate-900 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div className="text-xs font-bold text-amber-400 uppercase tracking-wide">
-                          {t('advertiser.panel3Title')}
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setPreviewTab('mockup')}
-                            className="px-2 py-0.5 rounded bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[10px] transition-colors flex items-center gap-1 cursor-pointer"
-                            title="Open interactive 3D sleeve mockup"
-                          >
-                            <Sparkles className="w-3 h-3 text-slate-950" />
-                            <span>3D Mock-up</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setShowScannerModal(true)}
-                            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-[10px] transition-colors flex items-center gap-1 cursor-pointer"
-                          >
-                            <Scan className="w-3 h-3" />
-                            <span>Scan</span>
-                          </button>
-                        </div>
-                      </div>
-                      <p className="text-xs text-slate-200 font-medium">
-                        {t('advertiser.panel3Desc')}
-                      </p>
-                    </div>
-                  </div>
-
-                </div>
-
-              </div>
-            ) : previewTab === 'front' ? (
-              <div className="max-w-2xl mx-auto rounded-2xl overflow-hidden border border-slate-200 bg-slate-950">
-                <img src={promoFrontImg} alt="Front View" className="w-full object-cover aspect-3/4" />
-                <div className="p-4 bg-slate-900 text-center">
-                  <h3 className="font-bold text-white text-base">{t('advertiser.frontViewDetailTitle')}</h3>
-                  <p className="text-xs text-slate-300 mt-1">{t('advertiser.frontViewDetailDesc')}</p>
-                </div>
-              </div>
-            ) : previewTab === 'back' ? (
-              <div className="max-w-2xl mx-auto rounded-2xl overflow-hidden border border-slate-200 bg-slate-950">
-                <img src={promoBackImg} alt="Back View" className="w-full object-cover aspect-3/4" />
-                <div className="p-4 bg-slate-900 text-center">
-                  <h3 className="font-bold text-white text-base">{t('advertiser.backViewDetailTitle')}</h3>
-                  <p className="text-xs text-slate-300 mt-1">{t('advertiser.backViewDetailDesc')}</p>
-                </div>
-              </div>
-            ) : previewTab === 'mockup' ? (
-              /* Dedicated Interactive Apparel Sleeve Mockup Visualization View */
-              <div className="space-y-6">
-                <ApparelSleeveMockup
-                  brandName={formData.brandName || 'MutualPool Fleet'}
-                  sleeveText="ADVERTISE WITH US"
-                  targetUrl={formData.websiteUrl || undefined}
-                  onOpenScanner={() => setShowScannerModal(true)}
-                />
-
-                <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2.5 rounded-xl bg-amber-400/20 text-amber-400 border border-amber-400/30">
-                      <QrCode className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="font-bold text-white">Authentic Garment Photoshoot Reference</div>
-                      <div className="text-slate-400 text-[11px]">Compare this interactive mock-up against real-life courier production photos.</div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewTab('sleeve')}
-                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer shrink-0"
-                  >
-                    <span>View Real Sleeve Photoshoot</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                ))}
               </div>
             ) : (
-              /* Sleeve Detail Tab: Split Layout with Sleeve Photo + Interactive Mockup & Spec */
-              <div className="space-y-6">
-                <ApparelSleeveMockup
-                  brandName={formData.brandName || 'MutualPool Fleet'}
-                  sleeveText="ADVERTISE WITH US"
-                  targetUrl={formData.websiteUrl || undefined}
-                  onOpenScanner={() => setShowScannerModal(true)}
-                />
-
-                <div className="pt-2">
-                  <div className="max-w-md mx-auto rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 shadow-xl relative">
-                    <div className="absolute top-4 left-4 z-10 flex flex-col gap-1.5">
-                      <span className="px-3 py-1 rounded-md bg-black/80 backdrop-blur-md text-white font-mono font-bold text-xs tracking-wider border border-white/20 uppercase">
-                        Sleeve Forearm Print
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 font-black text-[10px] tracking-wider uppercase flex items-center gap-1 shadow-sm">
-                        <QrCode className="w-3 h-3" />
-                        Default QR Print
-                      </span>
-                    </div>
-                    <img src={promoSleeveImg} alt="Sleeve Detail" className="w-full object-cover aspect-4/5" />
-                    <div className="p-4 bg-slate-900 text-center border-t border-slate-800">
-                      <h3 className="font-bold text-white text-base">{t('advertiser.sleeveViewDetailTitle')}</h3>
-                      <p className="text-xs text-slate-300 mt-1">{t('advertiser.sleeveViewDetailDesc')}</p>
-                    </div>
+              /* One view: on the hoodie, and the artwork by itself */
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-950">
+                  <BrandHoodie view={previewTab} art={previewTab === 'sleeve' ? undefined : brand.art?.[previewTab]} label={t(`advertiser.${previewTab}ViewDetailTitle` as 'advertiser.frontViewDetailTitle')} className="block w-full aspect-4/5" />
+                </div>
+                <div className="rounded-2xl border border-slate-200 bg-[#121316] p-5 flex flex-col gap-4">
+                  <div className="flex-1 min-h-0 flex items-center justify-center">
+                    {previewTab === 'back' && brand.art?.back === null
+                      ? <p className="text-sm text-slate-300 text-center">{t('brandKit.backEmpty')}</p>
+                      : <img src={(previewTab === 'sleeve' ? null : brand.art?.[previewTab]) || sampleArt(previewTab)} alt={t('brandKit.print')} className="max-h-[520px] max-w-full object-contain" />}
+                  </div>
+                  <div className="text-center">
+                    <h3 className="font-bold text-white text-base">{t(`advertiser.${previewTab}ViewDetailTitle` as 'advertiser.frontViewDetailTitle')}</h3>
+                    <p className="text-xs text-slate-300 mt-1">{t(`advertiser.${previewTab}ViewDetailDesc` as 'advertiser.frontViewDetailDesc')}</p>
                   </div>
                 </div>
               </div>
+            )}
+
+            {!showFourthwallStudio && (
+              <BrandKitDesigner
+                brand={brand}
+                brandName={formData.brandName}
+                websiteUrl={formData.websiteUrl}
+                onBrandName={v => setFormData(f => ({ ...f, brandName: v }))}
+                onWebsite={v => setFormData(f => ({ ...f, websiteUrl: v }))}
+              />
             )}
 
             {/* Quick Metrics Bar Under Showcase */}
@@ -1813,6 +1674,7 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                     type="button"
                     onClick={() => {
                       setSubmittedSuccess(false);
+                      brand.reset();
                       setFormData({
                         brandName: '',
                         contactName: currentUser?.displayName || '',
@@ -1868,7 +1730,9 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                       {t('advertiser.websiteUrlLabel')}
                     </label>
                     <input
-                      type="url"
+                      type="text"
+                      inputMode="url"
+                      autoCapitalize="none"
                       name="websiteUrl"
                       placeholder={t('advertiser.websiteUrlPlaceholder')}
                       value={formData.websiteUrl}
@@ -1984,6 +1848,8 @@ export const AdvertiserPage: React.FC<AdvertiserPageProps> = ({
                     className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#005FB8] focus:border-[#005FB8]"
                   />
                 </div>
+
+                <BrandKitAttachment brand={brand} />
 
                 <div className="pt-2">
                   <button

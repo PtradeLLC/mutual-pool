@@ -118,7 +118,7 @@ function subBlock(font: FontName, text: string, color: string, headMin: number, 
   };
 }
 
-function iconSvg(name: string, x: number, y: number, size: number, color: string): string {
+export function iconSvg(name: string, x: number, y: number, size: number, color: string): string {
   const data = GEAR_ICON_DATA[name];
   if (!data) return '';
   const k = size / 24;
